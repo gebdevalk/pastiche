@@ -556,6 +556,23 @@ use: math
 72 72 4 1024
 ```
 
+## Working at the prompt
+
+`see` shows how a word was written.
+
+```forth
+: area ( r -- a )  dup * 3 * ;
+see area
+```
+
+```text
+: area ( r -- a )  dup * 3 * ;
+```
+
+`edit area` opens that text in your editor (`$EDITOR`); save and close, and the new version
+is in use. `save "shapes.pstc"` writes what you have defined to a file, for `load` or for the
+command line.
+
 ## Scripts
 
 A file that starts with `#!` can be run as a program. `args` gives its arguments and `exit`

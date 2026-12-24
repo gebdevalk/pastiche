@@ -77,6 +77,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `dup` | `( x -- x x )` | copy the top item |
 | `each` | `( arr quot -- )` | run quot on every item |
 | `each-pair` | `( m quot -- )` | run quot ( value key -- ) for every entry of a map |
+| `edit` | `( -- )` | `edit name` opens it in $VISUAL or $EDITOR and loads what you save |
 | `emit` | `( n -- )` | print the character with code n |
 | `error?` | `( x -- ? )` | is it an error, `error.name` |
 | `exact` | `( x -- x' )` | a decimal as the fraction it stands for (0.9 is 9/10) |
@@ -150,6 +151,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `refer` | `( -- )` | `refer name as k` allows k/word |
 | `rot` | `( a b c -- b c a )` | Stack words built from the kernel's dup drop swap over >r r> |
 | `run-tasks` | `( -- )` | run the spawned tasks until each has come to its end |
+| `save` | `( -- )` | `save "file"` writes what has been defined to a file |
+| `see` | `( -- )` | `see name` shows the source of a word, `see :Name` of a type |
 | `seed` | `( n -- )` | the same n gives the same random numbers |
 | `set-box` | `( x box -- )` | change what it holds |
 | `sleep` | `( ms -- )` | wait; in a task only the task waits |
