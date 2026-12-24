@@ -618,7 +618,7 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .vec => .vec,
         .map => .map,
         .@"error" => .@"error",
-        .any => null,
+        .any, .none => null,
     };
 }
 

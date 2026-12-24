@@ -162,7 +162,7 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             break :blk true;
         },
         .record => |x| blk: {
-            if (b != .record or b.record.type != x.type) break :blk false;
+            if (b != .record or b.record.type != x.type or b.record.tag != x.tag) break :blk false;
             for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
@@ -911,6 +911,7 @@ pub const Vm = struct {
         // `#note{` opens a struct
         if (w.len > 2 and w[0] == '#' and w[w.len - 1] == '{') {
             const t = self.structs.get(w[1 .. w.len - 1]) orelse return error.UnknownWord;
+            if (t.is_union) return error.TypeMismatch;
             return self.openBrace(.{ .record = t });
         }
         const found = self.lookup(w);
@@ -1188,7 +1189,14 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .boolean => |b| try w.writeAll(if (b) "true" else "false"),
         .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
         .quot => try w.writeAll("'( ... )"),
-        .record => |r| {
+        // as it is written: the value, then the variant's word
+        .record => |r| if (r.type.is_union) {
+            for (r.values) |x| {
+                try writeValueDepth(w, x, true, depth + 1);
+                try w.writeByte(' ');
+            }
+            try w.print("{s}.{s}", .{ r.type.name, r.type.fields[r.tag] });
+        } else {
             try w.print("#{s}{{", .{r.type.name});
             for (r.values, 0..) |x, i| {
                 if (i != 0) try w.writeByte(' ');

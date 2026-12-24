@@ -854,3 +854,18 @@ test "load runs a file, and files it loads are found from where it is" {
     try testing.expectError(error.Syntax, expectFileOut("", try std.fmt.bufPrint(&src2, "\"{s}/open.fth\" load", .{dir})));
     try testing.expectError(error.FileFailed, expectFileOut("", "\"no/such.fth\" load"));
 }
+
+test "a tagged union is one of its variants, and match picks by it" {
+    const shape = "union: :Shape circle :Num label :Str none ; " ++
+        ": show ( s -- ) { :circle '( dup * . ) :label '( print ) :none '( \"-\" print ) } match ; ";
+    try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
+    try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
+        "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
+    try expectOut("1 Shape.none ", shape ++ "Shape.none { :circle '( drop ) :else '( 1 . . ) } match");
+    try expectErr(error.TypeMismatch, shape ++ "\"x\" Shape.circle");
+    try expectErr(error.Failed, shape ++ "Shape.none { :circle '( ) :label '( ) } match");
+    try expectErr(error.Failed, shape ++ "Shape.none { :square '( ) :else '( ) } match");
+    try expectErr(error.TypeMismatch, shape ++ "#Shape{ 1 }");
+    try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
+    try expectErr(error.Syntax, "union: Shape a ;");
+}

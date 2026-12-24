@@ -76,6 +76,8 @@ const table = [_]Entry{
     .{ "mark>map", markMap },
     .{ "mark>struct", markStruct },
     .{ "field", fieldP },
+    .{ "variant", variantP },
+    .{ "match", matchP },
     .{ "nth", nth },
     .{ "conj", conj },
     .{ "pop-last", popLast },
@@ -146,6 +148,7 @@ const immediates = [_]Entry{
     .{ "{", openMap },
     .{ "}", closeCurly },
     .{ "struct:", structP },
+    .{ "union:", unionP },
     .{ "try", tryP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
@@ -176,16 +179,107 @@ fn openMap(vm: *Vm) Error!void {
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
-/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
-fn structP(vm: *Vm) Error!void {
-    const records = vm_mod.records;
-    if (vm.builders.items.len != 0) return error.Syntax;
+/// the `:Name` after `struct:` or `union:`, without its colon
+fn typeWritten(vm: *Vm) Error![]const u8 {
     const written = try vm.nextWordToken();
     if (written.len < 2 or written[0] != ':' or !std.ascii.isUpper(written[1])) {
         vm.err_token = "a type is written :Name, as in struct: :Note";
         return error.Syntax;
     }
-    const name = try vm.a.dupe(u8, written[1..]);
+    return vm.a.dupe(u8, written[1..]);
+}
+fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
+    const records = vm_mod.records;
+    return for (std.enums.values(records.FieldKind)) |k| {
+        if (k != .none and written.len > 1 and written[0] == ':' and std.mem.eql(u8, records.typeName(k), written[1..])) break k;
+    } else null;
+}
+/// `union: :Name  variant :Kind  bare ... ;`: declare a tagged union, and the word
+/// `Name.variant` that makes each one
+fn unionP(vm: *Vm) Error!void {
+    const records = vm_mod.records;
+    if (vm.builders.items.len != 0) return error.Syntax;
+    const name = try typeWritten(vm);
+    var fields: std.ArrayList([]const u8) = .empty;
+    var kinds: std.ArrayList(records.FieldKind) = .empty;
+    var word = try vm.nextWordToken();
+    while (!std.mem.eql(u8, word, ";")) {
+        vm.err_token = word;
+        if (word[0] == ':') return error.Syntax;
+        const variant = try vm.intern(word);
+        for (fields.items) |f| if (f.ptr == variant.ptr) return error.Syntax;
+        try fields.append(vm.a, variant);
+        word = try vm.nextWordToken();
+        if (word.len > 1 and word[0] == ':') {
+            vm.err_token = word;
+            try kinds.append(vm.a, kindWritten(word) orelse return error.UnknownWord);
+            word = try vm.nextWordToken();
+        } else try kinds.append(vm.a, .none);
+    }
+    if (fields.items.len == 0) return error.Syntax;
+    const t = try vm.a.create(records.Type);
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .is_union = true };
+    for (fields.items, 0..) |f, i| {
+        const of = try vm.a.create(records.Record);
+        of.* = .{ .type = t, .values = &.{}, .tag = @intCast(i) };
+        const ops = try vm.a.dupe(vm_mod.Op, &.{ .{ .push = .{ .record = of } }, .{ .call = vm.kernel.words.get("variant").? } });
+        const code = try vm.a.create(vm_mod.Code);
+        code.* = .{ .ops = ops, .nslots = 0 };
+        (try vm.getOrCreateWord(try std.fmt.allocPrint(vm.a, "{s}.{s}", .{ name, f }))).impl = .{ .code = code };
+    }
+    try vm.structs.put(vm.a, name, t);
+}
+/// ( x? of -- union )  `of` says which variant, and whether it takes a value
+fn variantP(vm: *Vm) Error!void {
+    const of = switch (try vm.pop()) {
+        .record => |r| r,
+        else => return error.TypeMismatch,
+    };
+    if (!of.type.is_union) return error.TypeMismatch;
+    const kind = of.type.kinds[of.tag];
+    if (kind == .none) return vm.push(.{ .record = of });
+    const x = try vm.pop();
+    if (!kind.admits(x)) return error.TypeMismatch;
+    const r = try vm.a.create(vm_mod.records.Record);
+    r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
+    try vm.push(.{ .record = r });
+}
+/// ( union map -- ... )  run the quotation under the variant's keyword, on the value it
+/// carries. Every variant needs one, unless `:else` takes the rest and gets the union.
+fn matchP(vm: *Vm) Error!void {
+    const arms = try popMap(vm);
+    const x = try vm.pop();
+    const r = switch (x) {
+        .record => |r| if (r.type.is_union) r else return error.TypeMismatch,
+        else => return error.TypeMismatch,
+    };
+    const other = arms.get(.{ .kw = try vm.intern("else") });
+    var named: usize = 0;
+    var mine: ?Value = null;
+    for (r.type.fields, 0..) |f, i| {
+        const arm = arms.get(.{ .kw = f });
+        if (arm != null) named += 1 else if (other == null) {
+            vm.err_token = try std.fmt.allocPrint(vm.a, "match: no arm for {s}.{s}", .{ r.type.name, f });
+            return error.Failed;
+        }
+        if (i == r.tag) mine = arm;
+    }
+    if (arms.count != named + @intFromBool(other != null)) {
+        vm.err_token = try std.fmt.allocPrint(vm.a, "match: an arm that is no variant of {s}", .{r.type.name});
+        return error.Failed;
+    }
+    const arm = mine orelse other.?;
+    if (arm != .quot) return error.TypeMismatch;
+    if (mine != null) {
+        for (r.values) |v| try vm.push(v);
+    } else try vm.push(x);
+    try vm.callClosure(arm.quot);
+}
+/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
+fn structP(vm: *Vm) Error!void {
+    const records = vm_mod.records;
+    if (vm.builders.items.len != 0) return error.Syntax;
+    const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     while (true) {
@@ -196,9 +290,7 @@ fn structP(vm: *Vm) Error!void {
         const kind = try vm.nextWordToken();
         vm.err_token = kind;
         try fields.append(vm.a, field);
-        try kinds.append(vm.a, for (std.enums.values(records.FieldKind)) |k| {
-            if (kind.len > 1 and kind[0] == ':' and std.mem.eql(u8, records.typeName(k), kind[1..])) break k;
-        } else return error.UnknownWord);
+        try kinds.append(vm.a, kindWritten(kind) orelse return error.UnknownWord);
     }
     // every name is checked before any word is made, so a refused struct leaves none
     const accessors = try vm.a.alloc([]const u8, fields.items.len);
@@ -844,7 +936,7 @@ fn assoc(vm: *Vm) Error!void {
             try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
         },
         .record => |r| {
-            if (key != .kw) return error.TypeMismatch;
+            if (key != .kw or r.type.is_union) return error.TypeMismatch;
             const i = r.type.find(key.kw) orelse return error.OutOfRange;
             if (!r.type.kinds[i].admits(x)) return error.TypeMismatch;
             const items = try vm.a.dupe(Value, r.values);
@@ -969,7 +1061,7 @@ fn fieldP(vm: *Vm) Error!void {
         .record => |r| r,
         else => return error.TypeMismatch,
     };
-    if (k != .kw) return error.TypeMismatch;
+    if (k != .kw or r.type.is_union) return error.TypeMismatch;
     try vm.push(r.values[r.type.find(k.kw) orelse return error.OutOfRange]);
 }
 
