@@ -119,6 +119,8 @@
 : first   ( arr -- x )             0 nth ;
 \ the last item
 : last    ( arr -- x )             dup length 1 - nth ;
+\ the lines of a text; a last newline ends the last line and starts no other
+: lines ( str -- vec )  "\n" split dup last "" = '( pop-last drop ) when ;
 \ the items added up
 : sum     ( arr -- n )             0 '( + ) fold ;
 \ the numbers 0 to n-1

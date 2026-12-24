@@ -14,7 +14,7 @@ const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error" };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error", ok };
 
 /// What stopped an inference.
 const Stop = error{
@@ -222,6 +222,7 @@ const Checker = struct {
             .word => c.item(.word),
             // nil stands for "none" of anything
             .nil => c.item(null),
+            .ok => c.item(.ok),
             .quot => |q| blk: {
                 const curried = try c.a.alloc(Item, q.curried.len);
                 for (curried, q.curried) |*x, y| x.* = try c.literal(y);
@@ -245,7 +246,7 @@ const Checker = struct {
                 .@"try" => {
                     const x = try c.pop();
                     if (c.kindOf(x.ty) == .@"error") return error.Diverge;
-                    try c.push(x);
+                    if (c.kindOf(x.ty) != .ok) try c.push(x);
                 },
                 .local_get => |i| {
                     if (i >= locals.len) return c.giveUp("a local from outside");
@@ -594,6 +595,12 @@ const Checker = struct {
                 }
                 try c.push(try c.item(kind));
             },
+            .catch_ => {
+                _ = try c.popKind(.quot);
+                const x = try c.pop();
+                // `ok` is dropped; an error's place is taken by what the handler gives
+                if (c.kindOf(x.ty) != .ok) try c.push(try c.item(null));
+            },
             .fail => {
                 _ = try c.popKind(.str);
                 return error.Diverge;
@@ -638,11 +645,12 @@ fn kindLetter(ch: u8) ?Kind {
         'v' => .vec,
         'x' => .box,
         'm' => .map,
+        'o' => .ok,
         else => null,
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail, catch_ };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -654,7 +662,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>struct", .make }, .{ "field", .field },
-    .{ "fail", .fail },          .{ "assoc", .assoc },
+    .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
 });
 
 const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
@@ -677,9 +685,11 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
     .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
-    .{ "write-file", "s s --" },   .{ "append-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
+    .{ "write-file", "s s -- o" },   .{ "append-file", "s s -- o" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
     .{ "sleep-until", "n --" },    .{ "spawn", ". --" },       .{ "yield", "--" },
-    .{ "run-tasks", "--" },      .{ "error?", ". -- b" },     .{ "catch", ". . -- ." },
+    .{ "run-tasks", "--" },      .{ "error?", ". -- b" },     .{ "ok", "-- o" },
+    .{ "split", "s s -- v" },      .{ "join", "v s -- s" },     .{ "trim", "s -- s" },
+    .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
 });
 
 /// those of `math` that are not `n -- n`

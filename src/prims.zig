@@ -128,6 +128,15 @@ const table = [_]Entry{
     // errors are values
     .{ "catch", catchP },
     .{ "error?", errorQ },
+    .{ "ok", okP },
+    // text, input, the program
+    .{ "split", splitP },
+    .{ "join", joinP },
+    .{ "trim", trimP },
+    .{ "read-line", readLine },
+    .{ "args", argsP },
+    .{ "exit", exitP },
+    .{ "load", loadP },
 };
 
 /// The syntax. These run while compiling, in whatever vocabulary resolves them.
@@ -659,8 +668,82 @@ fn toStr(vm: *Vm) Error!void {
 }
 fn strToInt(vm: *Vm) Error!void {
     const s = try vm.popStr();
-    const n = std.fmt.parseInt(i64, s, 10) catch return error.TypeMismatch;
+    const n = std.fmt.parseInt(i64, s, 10) catch return vm.push(.{ .@"error" = try vm.intern("invalid-number") });
     try vm.push(.{ .int = n });
+}
+
+fn okP(vm: *Vm) Error!void {
+    try vm.push(.ok);
+}
+/// ( str sep -- vec )  the parts between each sep; an empty sep gives every byte
+fn splitP(vm: *Vm) Error!void {
+    const sep = try vm.popStr();
+    const s = try vm.popStr();
+    var parts: std.ArrayList(Value) = .empty;
+    if (sep.len == 0) {
+        for (0..s.len) |i| try parts.append(vm.a, .{ .str = s[i..][0..1] });
+    } else {
+        var it = std.mem.splitSequence(u8, s, sep);
+        while (it.next()) |p| try parts.append(vm.a, .{ .str = p });
+    }
+    try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, parts.items)));
+}
+/// ( vec sep -- str )
+fn joinP(vm: *Vm) Error!void {
+    const sep = try vm.popStr();
+    const v = try popVec(vm);
+    var out: std.ArrayList(u8) = .empty;
+    for (0..v.len) |i| {
+        const x = v.get(i);
+        if (x != .str) return error.TypeMismatch;
+        if (i != 0) try out.appendSlice(vm.a, sep);
+        try out.appendSlice(vm.a, x.str);
+    }
+    try vm.push(.{ .str = out.items });
+}
+/// ( str -- str )
+fn trimP(vm: *Vm) Error!void {
+    try vm.push(.{ .str = std.mem.trim(u8, try vm.popStr(), " \t\r\n") });
+}
+/// ( -- line )  without its newline; `error.end-of-input` when there is no more
+fn readLine(vm: *Vm) Error!void {
+    try vm.out.flush();
+    var line: std.ArrayList(u8) = .empty;
+    var byte: [1]u8 = undefined;
+    while (true) {
+        // a byte at a time: nothing past the line is taken from the input
+        const n = std.c.read(vm.input, &byte, 1);
+        if (n < 0) return error.FileFailed;
+        if (n == 0) {
+            if (line.items.len == 0) return vm.push(.{ .@"error" = try vm.intern("end-of-input") });
+            break;
+        }
+        if (byte[0] == '\n') break;
+        try line.append(vm.a, byte[0]);
+    }
+    try vm.push(.{ .str = line.items });
+}
+/// ( -- vec )  what the program was given on its command line
+fn argsP(vm: *Vm) Error!void {
+    var v: Vec = .empty;
+    for (vm.args) |x| v = try v.push(vm.a, .{ .str = x });
+    try vm.push(try vecValue(vm, v));
+}
+/// ( n -- )  end the program with this status
+fn exitP(vm: *Vm) Error!void {
+    vm.exit_code = std.math.cast(u8, try vm.popInt()) orelse return error.OutOfRange;
+    return error.Quit;
+}
+/// ( path -- )  run a source file; a relative path is from the file that says `load`
+fn loadP(vm: *Vm) Error!void {
+    const given = try vm.popStr();
+    const io = vm.io orelse return error.FileFailed;
+    const path = if (std.fs.path.isAbsolute(given) or vm.dir.len == 0) given else try std.fs.path.join(vm.a, &.{ vm.dir, given });
+    const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch {
+        vm.err_token = given;
+        return error.FileFailed;
+    };
+    try vm.load(path, src);
 }
 
 // ---------------------------------------------------------------- output --
@@ -1108,8 +1191,11 @@ fn errorValue(vm: *Vm, zig_name: []const u8) Error!Value {
 /// ( x quot -- x' )  Zig's `catch`: an error is handed to quot, anything else stays
 fn catchP(vm: *Vm) Error!void {
     const q = try vm.popQuot();
-    const x = try vm.peek();
-    if (x == .@"error") try vm.callClosure(q);
+    switch (try vm.peek()) {
+        .@"error" => try vm.callClosure(q),
+        .ok => _ = try vm.pop(),
+        else => {},
+    }
 }
 /// ( x -- ? )
 fn errorQ(vm: *Vm) Error!void {
@@ -1121,7 +1207,8 @@ fn writeFile(vm: *Vm) Error!void {
     const path = try vm.popStr();
     const text = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return error.FileFailed;
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    try vm.push(.ok);
 }
 
 /// ( text path -- )  add to the end of a file, made if it is not there
@@ -1129,10 +1216,11 @@ fn appendFile(vm: *Vm) Error!void {
     const path = try vm.popStr();
     const text = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
-    const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch return error.FileFailed;
+    const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
     defer file.close(io);
-    const end = file.length(io) catch return error.FileFailed;
-    file.writePositionalAll(io, text, end) catch return error.FileFailed;
+    const end = file.length(io) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    file.writePositionalAll(io, text, end) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    try vm.push(.ok);
 }
 
 fn sleep(vm: *Vm) Error!void {

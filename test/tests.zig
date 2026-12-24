@@ -392,7 +392,7 @@ test "words that were never exercised" {
     try expectOut("m kernel\n", "in: m in: kernel use: m vocabs");
     // strings to numbers
     try expectOut("42 -7 ", "\"42\" str>int . \"-7\" str>int .");
-    try expectErr(error.TypeMismatch, "\"x\" str>int");
+    try expectOut("error.invalid-number ", "\"x\" str>int .");
     // leaving
     try expectErr(error.Quit, "1 bye 2");
 }
@@ -806,4 +806,51 @@ test "memory is collected without being asked" {
     // millions of vectors, one in ten thousand kept
     try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i conj kept ! ) '( [ i i i ] drop ) if ) loop " ++
         "mem 100000000 < . kept @ length . kept @ last 2990000 = .");
+}
+
+test "words that can fail leave ok or an error" {
+    try expectFileOut("error.file-not-found ", "\"x\" \"no/such/dir/file\" write-file .");
+    try expectFileOut("saved ", ":: save ( path -- r ) \"x\" path write-file try \"saved \" print ok ; \".zig-cache/tmp/w\" save '( drop ) catch");
+    try expectOut("ok :Ok 1 ", "ok dup . type-of . 1 ok '( drop 2 ) catch .");
+    // nothing is left by `try` when all went well
+    try expectOut("1 ", ": f ok try 1 ; f .");
+}
+
+test "split, join, trim and lines" {
+    try expectOut("[\"a\" \"b\" \"\"] a+b+ ", "\"a,b,\" \",\" split dup . \"+\" join .");
+    try expectOut("[\"a\" \"b\"] ", "\"a\\nb\\n\" lines .");
+    try expectOut("[] [\"a\" \"b\"] x ", "\"\" lines . \"ab\" \"\" split . \"  x \" trim .");
+}
+
+test "read-line reads lines until the input ends" {
+    var fds: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(0, std.c.pipe(&fds));
+    const text = "one\ntwo";
+    _ = std.c.write(fds[1], text, text.len);
+    _ = std.c.close(fds[1]);
+    defer _ = std.c.close(fds[0]);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    vm.input = fds[0];
+    try vm.eval("read-line . read-line . read-line .");
+    try testing.expectEqualStrings("one two error.end-of-input ", aw.written());
+}
+
+test "load runs a file, and files it loads are found from where it is" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.fth", .data = "\"b.fth\" load : twice double double ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b.fth", .data = ": double 2 * ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "open.fth", .data = ": never-ended 1" });
+    var buf: [256]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var src: [1024]u8 = undefined;
+    try expectFileOut("12 ", try std.fmt.bufPrint(&src, "\"{s}/a.fth\" load 3 twice .", .{dir}));
+    var src2: [1024]u8 = undefined;
+    try testing.expectError(error.Syntax, expectFileOut("", try std.fmt.bufPrint(&src2, "\"{s}/open.fth\" load", .{dir})));
+    try testing.expectError(error.FileFailed, expectFileOut("", "\"no/such.fth\" load"));
 }

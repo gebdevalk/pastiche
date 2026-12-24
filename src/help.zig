@@ -134,8 +134,16 @@ const kernel = [_]Entry{
     .{ "catch", "( x quot -- x' )  if x is an error, quot ( err -- value ) gives a value for it" },
     .{ "error?", "( x -- ? )  is it an error, `error.name`" },
     .{ "read-file", "( path -- text )  a whole file, or an error such as error.file-not-found" },
-    .{ "write-file", "( text path -- )  write a file" },
-    .{ "append-file", "( text path -- )  add to the end of a file" },
+    .{ "write-file", "( text path -- ok|error )  write a file" },
+    .{ "append-file", "( text path -- ok|error )  add to the end of a file" },
+    .{ "ok", "( -- ok )  done, with nothing to give; `try` and `catch` drop it" },
+    .{ "split", "( str sep -- vec )  the parts between each sep" },
+    .{ "join", "( vec sep -- str )  the strings with sep between them" },
+    .{ "trim", "( str -- str )  without blanks at either end" },
+    .{ "read-line", "( -- line )  a line of input, or error.end-of-input" },
+    .{ "args", "( -- vec )  what the program was given on its command line" },
+    .{ "exit", "( n -- )  end the program with status n" },
+    .{ "load", "( path -- )  run a source file, found from the file that loads it" },
 };
 
 const math = [_]Entry{

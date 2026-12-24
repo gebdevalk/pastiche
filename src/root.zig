@@ -25,7 +25,11 @@ fn lineOf(src: []const u8, off: usize) usize {
 /// (after resetting the VM so it can keep going).
 pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
     v.eval(src) catch |e| {
-        if (e == error.Quit) std.process.exit(0);
+        // the caller ends the program, once what was printed is out
+        if (e == error.Quit) {
+            v.quit = true;
+            return false;
+        }
         // a file says where: name:line:column
         var where: [32]u8 = undefined;
         const at: []const u8 = if (std.mem.eql(u8, name, "error")) "" else blk: {
@@ -47,6 +51,7 @@ pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
                 .{ name, at, vm.errorMessage(e), v.err_token },
             ) catch {},
         }
+        if (v.load_note.len > 0) v.out.print("{s}\n", .{v.load_note}) catch {};
         v.reset();
         return false;
     };

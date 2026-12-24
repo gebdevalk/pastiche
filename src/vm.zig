@@ -69,6 +69,8 @@ pub const Value = union(enum) {
     /// An error, as in Zig: a name and nothing more (`error.file-not-found`). Words
     /// return it like any value; names are interned as keywords are.
     @"error": []const u8,
+    /// what a word that can fail and has nothing to give leaves when it did not
+    ok,
     word: *Word,
     nil,
 };
@@ -165,6 +167,7 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             break :blk true;
         },
         .nil => b == .nil,
+        .ok => b == .ok,
     };
 }
 
@@ -306,6 +309,18 @@ pub const Vm = struct {
     running: ?*tasks_mod.Task = null,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
+    /// what the program was started with, and how it is to end
+    args: []const []const u8 = &.{},
+    quit: bool = false,
+    exit_code: u8 = 0,
+    /// where `read-line` reads
+    input: std.posix.fd_t = 0,
+    /// the directory of the source being run, for `load`
+    dir: []const u8 = "",
+    /// how many `load`s are running, and where the innermost one failed
+    loading: usize = 0,
+    load_note: []const u8 = "",
+
     /// bytes in use at which to collect
     gc_limit: usize = gc_floor,
 
@@ -570,8 +585,10 @@ pub const Vm = struct {
                         ip += 1;
                         switch (op) {
                             .push => |v| try self.push(v),
-                            .@"try" => if (try self.peek() == .@"error") {
-                                ip = @intCast(ops.len);
+                            .@"try" => switch (try self.peek()) {
+                                .@"error" => ip = @intCast(ops.len),
+                                .ok => self.stack.items.len -= 1,
+                                else => {},
                             },
                             .call => |w| {
                                 if (coverage.enabled) w.hits.* += 1;
@@ -797,6 +814,41 @@ pub const Vm = struct {
         while (try lx.next(self.a)) |tok| try self.feed(tok);
     }
 
+    /// `load`: run a file's source inside the program that asks for it. Its `use:` and
+    /// `in:` end with it.
+    pub fn load(self: *Vm, path: []const u8, src: []const u8) Error!void {
+        const saved = try self.saveVocabs();
+        const dir = self.dir;
+        const private = self.private_mode;
+        const open = .{ self.builders.items.len, self.braces.items.len, self.data.open.items.len };
+        self.dir = std.fs.path.dirname(path) orelse "";
+        self.loading += 1;
+        defer {
+            self.loading -= 1;
+            self.dir = dir;
+            self.private_mode = private;
+            self.restoreVocabs(saved);
+        }
+        errdefer {
+            self.builders.shrinkRetainingCapacity(open[0]);
+            self.braces.shrinkRetainingCapacity(open[1]);
+            self.data.open.shrinkRetainingCapacity(open[2]);
+        }
+        errdefer |e| if (e != error.Quit and self.load_note.len == 0) self.noteLoad(path, src);
+        try self.eval(src);
+        if (self.builders.items.len != open[0] or self.braces.items.len != open[1] or self.data.open.items.len != open[2]) {
+            self.err_token = "unterminated definition, quotation or bracket";
+            return error.Syntax;
+        }
+    }
+
+    fn noteLoad(self: *Vm, path: []const u8, src: []const u8) void {
+        const off = @min(self.err_offset, src.len);
+        const ln = std.mem.count(u8, src[0..off], "\n") + 1;
+        const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
+        self.load_note = std.fmt.allocPrint(self.a, "  in {s}:{d}:{d}", .{ path, ln, col }) catch "";
+    }
+
     /// True while a `:`, `'(` or bracket is still open.
     pub fn incomplete(self: *const Vm) bool {
         return self.builders.items.len != 0 or self.data.open.items.len != 0 or self.braces.items.len != 0;
@@ -817,6 +869,7 @@ pub const Vm = struct {
         self.fp = 0;
         self.frames.clearRetainingCapacity();
         self.tasks.clearRetainingCapacity();
+        self.load_note = "";
         self.order.clearRetainingCapacity();
         self.current = self.kernel;
     }
@@ -979,6 +1032,11 @@ pub const Vm = struct {
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
         const scope = self.currentScope();
+        // the names at the top belong to the prompt and the file it started with
+        if (self.loading != 0 and self.builders.items.len == 0) {
+            self.err_token = ":> at the top of a loaded file";
+            return error.Syntax;
+        }
         const idx = try scope.declare(self.a, name);
         if (self.builders.items.len == 0) {
             // top-level frame grows as locals are declared
@@ -1161,6 +1219,7 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .@"error" => |n| try w.print("error.{s}", .{n}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
         .nil => try w.writeAll("nil"),
+        .ok => try w.writeAll("ok"),
     }
 }
 
