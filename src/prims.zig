@@ -4,6 +4,7 @@ const Io = std.Io;
 const help = @import("help.zig");
 const types = @import("types.zig");
 const vm_mod = @import("vm.zig");
+const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
@@ -120,6 +121,10 @@ const table = [_]Entry{
     .{ "sleep", sleep },
     .{ "clock-start", clockStart },
     .{ "sleep-until", sleepUntil },
+    // tasks
+    .{ "spawn", spawnP },
+    .{ "yield", yieldP },
+    .{ "run-tasks", runTasks },
 };
 
 /// The syntax. These run while compiling, in whatever vocabulary resolves them.
@@ -1101,6 +1106,8 @@ fn appendFile(vm: *Vm) Error!void {
 fn sleep(vm: *Vm) Error!void {
     const ms = try vm.popInt();
     if (ms < 0) return error.OutOfRange;
+    // in a task, only the task waits
+    if (try tasks.sleep(vm, @as(i128, ms) * std.time.ns_per_ms)) return;
     try vm.out.flush();
     var ts: std.c.timespec = .{
         .sec = @intCast(@divTrunc(ms, 1000)),
@@ -1111,7 +1118,7 @@ fn sleep(vm: *Vm) Error!void {
 
 var clock_origin: i128 = 0;
 
-fn nowNs() i128 {
+pub fn nowNs() i128 {
     var ts: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &ts);
     return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
@@ -1130,12 +1137,25 @@ fn startClock() void {
 /// moment on the clock, not for a length of time, keeps a long run from drifting.
 fn sleepUntil(vm: *Vm) Error!void {
     const ms = try vm.popInt();
+    const at_ns = clock_origin + @as(i128, ms) * std.time.ns_per_ms;
+    if (try tasks.sleepUntil(vm, at_ns)) return;
     try vm.out.flush();
-    waitUntil(ms);
+    waitNs(at_ns);
 }
-/// wait until `ms` after the clock was started
-fn waitUntil(ms: i64) void {
-    const left = clock_origin + @as(i128, ms) * std.time.ns_per_ms - nowNs();
+/// ( quot -- )  a new task
+fn spawnP(vm: *Vm) Error!void {
+    try tasks.spawn(vm, try vm.popQuot());
+}
+/// ( -- )  let the other tasks that are due run
+fn yieldP(vm: *Vm) Error!void {
+    try tasks.yield(vm);
+}
+fn runTasks(vm: *Vm) Error!void {
+    try tasks.runAll(vm);
+}
+/// wait until a moment on the monotonic clock
+pub fn waitNs(moment: i128) void {
+    const left = moment - nowNs();
     if (left <= 0) return;
     var ts: std.c.timespec = .{
         .sec = @intCast(@divTrunc(left, std.time.ns_per_s)),

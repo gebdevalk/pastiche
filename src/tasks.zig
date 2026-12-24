@@ -1,0 +1,173 @@
+//! Tasks: coroutines that take turns. A task has stacks of its own and runs until it
+//! says `yield`, `sleep` or `sleep-until`, or comes to its end; nothing interrupts it.
+//! The one whose moment came first runs next, so tasks that only yield go round in turn
+//! and tasks that sleep wake in order of time.
+//!
+//! A task that goes on too long without stopping is interrupted, but only between two
+//! passes of a loop or where a word calls itself or another as the last thing it does:
+//! what one pass does is never cut in two.
+//!
+//! A task's `time` is the moment it last meant to wake. `sleep` counts from there, not
+//! from when the task got to run, so a voice does not drift.
+//!
+//! The running task's stacks are swapped with the VM's, so the primitives need not know
+//! about tasks, and meanwhile the task holds those of whoever called `run-tasks`.
+const std = @import("std");
+const vm_mod = @import("vm.zig");
+const prims = @import("prims.zig");
+const Vm = vm_mod.Vm;
+const Value = vm_mod.Value;
+const Error = vm_mod.Error;
+
+const stack_size = 1024;
+const rstack_size = 256;
+const marks_size = 64;
+const locals_size = 1024;
+const max_depth = 1024;
+/// how long a task may go on before it is interrupted
+const slice = std.time.ns_per_ms;
+
+/// the parts of the VM each task has for itself
+const own = .{ "stack", "rstack", "marks", "ls", "fp", "frames" };
+
+pub const Task = struct {
+    stack: std.ArrayList(Value) = .empty,
+    rstack: std.ArrayList(Value) = .empty,
+    marks: std.ArrayList(usize) = .empty,
+    ls: std.ArrayList(Value) = .empty,
+    fp: usize = 0,
+    frames: std.ArrayList(vm_mod.Frame) = .empty,
+    /// the moment it is due, on the monotonic clock
+    wake: i128 = 0,
+    /// which of two due at the same moment stopped first
+    seq: u64 = 0,
+    /// what `sleep` counts from
+    time: i128 = 0,
+};
+
+fn swap(vm: *Vm, t: *Task) void {
+    inline for (own) |f| std.mem.swap(@TypeOf(@field(vm, f)), &@field(vm, f), &@field(t, f));
+}
+
+fn schedule(vm: *Vm, t: *Task, wake: i128) void {
+    vm.turns += 1;
+    t.wake = wake;
+    t.seq = vm.turns;
+}
+
+/// A new task that will run `q`.
+pub fn spawn(vm: *Vm, q: *vm_mod.Closure) Error!void {
+    const t = try vm.a.create(Task);
+    t.* = .{};
+    try t.stack.ensureTotalCapacityPrecise(vm.a, stack_size);
+    try t.rstack.ensureTotalCapacityPrecise(vm.a, rstack_size);
+    try t.marks.ensureTotalCapacityPrecise(vm.a, marks_size);
+    try t.ls.ensureTotalCapacityPrecise(vm.a, locals_size);
+    try t.frames.ensureTotalCapacityPrecise(vm.a, max_depth);
+    {
+        swap(vm, t);
+        defer swap(vm, t);
+        try vm.callClosure(q);
+    }
+    // one made by a task keeps that task's time
+    t.time = if (vm.running) |parent| parent.time else 0;
+    schedule(vm, t, prims.nowNs());
+    try vm.tasks.append(vm.a, t);
+}
+
+/// Stop the running task until `wake`, or behind the others that are due if that has
+/// passed.
+fn stop(vm: *Vm, t: *Task, wake: i128) Error!void {
+    schedule(vm, t, @max(wake, prims.nowNs()));
+    try vm.pushPause();
+}
+
+/// `yield`: outside a task there is nothing to do.
+pub fn yield(vm: *Vm) Error!void {
+    const t = vm.running orelse return;
+    t.time = prims.nowNs();
+    try stop(vm, t, t.time);
+}
+
+/// `sleep` in a task. False outside one.
+pub fn sleep(vm: *Vm, ns: i128) Error!bool {
+    const t = vm.running orelse return false;
+    t.time += ns;
+    try stop(vm, t, t.time);
+    return true;
+}
+
+/// `sleep-until` in a task. False outside one.
+pub fn sleepUntil(vm: *Vm, moment: i128) Error!bool {
+    const t = vm.running orelse return false;
+    t.time = moment;
+    try stop(vm, t, moment);
+    return true;
+}
+
+/// Called where a task may be interrupted: stop it if it has had its share.
+pub fn interrupt(vm: *Vm) Error!bool {
+    const t = vm.running orelse return false;
+    if (prims.nowNs() < vm.slice_end) return false;
+    try stop(vm, t, 0);
+    return true;
+}
+
+/// Run the tasks until every one has come to its end.
+pub fn runAll(vm: *Vm) Error!void {
+    if (vm.running != null) {
+        vm.err_token = "run-tasks inside a task";
+        return error.Syntax;
+    }
+    // what was spawned before now starts from the same moment
+    const start = prims.nowNs();
+    for (vm.tasks.items) |t| t.time = start;
+    errdefer vm.tasks.clearRetainingCapacity();
+    while (vm.tasks.items.len > 0) {
+        var next: usize = 0;
+        for (vm.tasks.items, 0..) |t, i| {
+            const best = vm.tasks.items[next];
+            if (t.wake < best.wake or (t.wake == best.wake and t.seq < best.seq)) next = i;
+        }
+        const t = vm.tasks.items[next];
+        if (t.wake > prims.nowNs()) {
+            try vm.out.flush();
+            prims.waitNs(t.wake);
+        }
+        const done = done: {
+            vm.running = t;
+            swap(vm, t);
+            defer {
+                swap(vm, t);
+                vm.running = null;
+            }
+            const before = t.seq;
+            vm.slice_end = prims.nowNs() + slice;
+            const token = vm.err_token;
+            vm.resumeFrames() catch |e| switch (e) {
+                error.Quit, error.OutOfMemory => return e,
+                // the others go on
+                else => {
+                    try report(vm, e, token);
+                    vm.err_token = token;
+                    break :done true;
+                },
+            };
+            // it came to its end if it did not stop
+            break :done t.seq == before;
+        };
+        if (done) {
+            _ = vm.tasks.orderedRemove(next);
+            inline for (.{ "stack", "rstack", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
+            vm.a.destroy(t);
+        }
+    }
+}
+
+/// Say what ended a task, with the word it was about when the error names one.
+fn report(vm: *Vm, e: Error, token_before: []const u8) Error!void {
+    const about = vm.err_token;
+    if (about.ptr == token_before.ptr) {
+        vm.out.print("task: {s}\n", .{vm_mod.errorMessage(e)}) catch return error.Failed;
+    } else vm.out.print("task: {s} (near '{s}')\n", .{ vm_mod.errorMessage(e), about }) catch return error.Failed;
+}
