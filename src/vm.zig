@@ -14,6 +14,7 @@ pub const rational = @import("rational.zig");
 pub const coverage = @import("coverage.zig");
 pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
+const prims = @import("prims.zig");
 const tasks_mod = @import("tasks.zig");
 const types = @import("types.zig");
 pub const records = @import("record.zig");
@@ -392,7 +393,10 @@ pub const Vm = struct {
     /// operations, where every live value is on a stack or in a frame.
     inline fn maybeCollect(self: *Vm) Error!void {
         if (self.heap) |heap| if (heap.used >= self.gc_limit) {
+            const began = prims.nowNs();
             try self.collect();
+            // the pause is not the running task's doing, so its turn is that much longer
+            if (self.running != null) self.slice_end += prims.nowNs() - began;
             self.gc_limit = @max(gc_floor, heap.used *| 2);
         };
     }
