@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>A Pastiche tutorial</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      background-color: #1a1a1a;
+      border: none;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+    /* CSS for syntax highlighting */
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    .sourceCode { overflow: visible; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { display: inline-block; text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { color: #008000; } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { color: #008000; font-weight: bold; } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+  <style>
+    :root { color-scheme: light dark; --ink: #1f2328; --paper: #ffffff; --soft: #f4f5f7; --line: #d8dce1; --link: #0b5cad; }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e4e6ea; --paper: #16181c; --soft: #21252b; --line: #363b43; --link: #79b8ff; }
+    }
+    html { background: var(--paper); color: var(--ink); }
+    body { font: 17px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+    a { color: var(--link); }
+    code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .9em; }
+    :not(pre) > code { background: var(--soft); padding: .1em .3em; border-radius: 3px; }
+    pre { background: var(--soft); padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+    div.sourceCode, pre.sourceCode { background: var(--soft); color: inherit; }
+    pre.sourceCode { padding: .8em 1em; }
+    pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
+    table { border-collapse: collapse; display: block; overflow-x: auto; }
+    th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
+  </style>
+</head>
+<body>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#a-pastiche-tutorial" id="toc-a-pastiche-tutorial">A
+Pastiche tutorial</a>
+<ul>
+<li><a href="#getting-started" id="toc-getting-started">Getting
+started</a></li>
+<li><a href="#the-stack" id="toc-the-stack">The stack</a></li>
+<li><a href="#numbers-and-types" id="toc-numbers-and-types">Numbers and
+types</a></li>
+<li><a href="#words" id="toc-words">Words</a></li>
+<li><a href="#choosing-and-repeating"
+id="toc-choosing-and-repeating">Choosing and repeating</a></li>
+<li><a href="#quotations" id="toc-quotations">Quotations</a></li>
+<li><a href="#text" id="toc-text">Text</a></li>
+<li><a href="#vectors-and-maps" id="toc-vectors-and-maps">Vectors and
+maps</a></li>
+<li><a href="#state" id="toc-state">State</a></li>
+<li><a href="#structs" id="toc-structs">Structs</a></li>
+<li><a href="#tagged-unions-and-match"
+id="toc-tagged-unions-and-match">Tagged unions and match</a></li>
+<li><a href="#what-is-checked" id="toc-what-is-checked">What is
+checked</a></li>
+<li><a href="#pure-words" id="toc-pure-words">Pure words</a></li>
+<li><a href="#errors" id="toc-errors">Errors</a></li>
+<li><a href="#files-and-input" id="toc-files-and-input">Files and
+input</a></li>
+<li><a href="#tasks" id="toc-tasks">Tasks</a></li>
+<li><a href="#vocabularies" id="toc-vocabularies">Vocabularies</a></li>
+<li><a href="#scripts" id="toc-scripts">Scripts</a></li>
+<li><a href="#where-next" id="toc-where-next">Where next</a></li>
+</ul></li>
+</ul>
+</nav>
+<h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
+<p>Pastiche is a small stack language. This tutorial goes through it one
+idea at a time. The examples are run by
+<code>docs/check-tutorial.py</code>, so the output shown is what you
+get.</p>
+<p>Within a chapter, later examples use what earlier ones defined.</p>
+<h2 id="getting-started">Getting started</h2>
+<p>Build it with Zig 0.16 and start the prompt:</p>
+<div class="sourceCode" id="cb1"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="ex">zig</span> build</span></code></pre></div>
+<div class="sourceCode" id="cb2"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./zig-out/bin/pastiche</span></span></code></pre></div>
+<p>The prompt <code>pstc&lt;0&gt;</code> shows how many values are on
+the stack. Type a line and press Enter. To run a file instead, give its
+name (source files end in <code>.pstc</code>):</p>
+<div class="sourceCode" id="cb3"><pre
+class="sourceCode bash"><code class="sourceCode bash"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="ex">./zig-out/bin/pastiche</span> song.pstc</span></code></pre></div>
+<p>At the prompt, <code>help name</code> explains a word,
+<code>apropos text</code> searches the words and <code>bye</code>
+leaves.</p>
+<h2 id="the-stack">The stack</h2>
+<p>A number puts itself on the stack. A word takes what it needs from
+the top and leaves its result there. <code>.</code> takes the top value
+and prints it.</p>
+<pre class="forth"><code>3 4 + .</code></pre>
+<pre class="text"><code>7</code></pre>
+<p>So the operator comes after its arguments, and no brackets are
+needed: <code>(2 + 3) * 4</code> is</p>
+<pre class="forth"><code>2 3 + 4 * .</code></pre>
+<pre class="text"><code>20</code></pre>
+<p><code>.s</code> shows the whole stack without changing it, the top on
+the right.</p>
+<pre class="forth"><code>1 2 3 .s cr
+drop drop drop</code></pre>
+<pre class="text"><code>&lt;3&gt; 1 2 3</code></pre>
+<p>A few words only move values about:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th>Before</th>
+<th>After</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>dup</code></td>
+<td><code>a</code></td>
+<td><code>a a</code></td>
+</tr>
+<tr class="even">
+<td><code>drop</code></td>
+<td><code>a</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>swap</code></td>
+<td><code>a b</code></td>
+<td><code>b a</code></td>
+</tr>
+<tr class="even">
+<td><code>over</code></td>
+<td><code>a b</code></td>
+<td><code>a b a</code></td>
+</tr>
+<tr class="odd">
+<td><code>rot</code></td>
+<td><code>a b c</code></td>
+<td><code>b c a</code></td>
+</tr>
+<tr class="even">
+<td><code>nip</code></td>
+<td><code>a b</code></td>
+<td><code>b</code></td>
+</tr>
+</tbody>
+</table>
+<pre class="forth"><code>1 2 swap . . cr
+5 dup * . cr
+1 2 3 rot . . .</code></pre>
+<pre class="text"><code>1 2
+25
+1 3 2</code></pre>
+<p>A comment runs from <code>\</code> to the end of the line, or sits
+between <code>(</code> and <code>)</code>.</p>
+<h2 id="numbers-and-types">Numbers and types</h2>
+<p>Whole numbers, exact fractions and decimals are different types.</p>
+<pre class="forth"><code>7 2 / . cr            \ whole numbers give a whole number
+7 2 ratio . cr        \ an exact fraction
+1/4 1/4 + 1/2 + . cr  \ fractions stay exact
+0.5 3 * .             \ a decimal</code></pre>
+<pre class="text"><code>3
+7/2
+1/1
+1.5</code></pre>
+<p><code>type-of</code> gives a value's type as a keyword. Types are
+written with a capital.</p>
+<pre class="forth"><code>42 type-of .  1/4 type-of .  &quot;hi&quot; type-of .  :pitch type-of .
+true type-of .  [ 1 2 ] type-of .</code></pre>
+<pre class="text"><code>:Int :Rat :Str :Kw :Bool :Vec</code></pre>
+<p><code>:pitch</code> is a keyword: a name that stands for itself.
+<code>true</code> and <code>false</code> come from comparisons such as
+<code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>,
+<code>&gt;=</code>, and combine with <code>and</code>, <code>or</code>,
+<code>not</code>.</p>
+<pre class="forth"><code>3 4 &lt; .  3 4 = .  true false or .  true not .</code></pre>
+<pre class="text"><code>true false true false</code></pre>
+<h2 id="words">Words</h2>
+<p><code>: name ... ;</code> defines a word. The comment
+<code>( before -- after )</code> says what it takes and leaves.</p>
+<pre class="forth"><code>: square ( n -- n*n )  dup * ;
+: sum-of-squares ( a b -- n )  square swap square + ;
+3 4 sum-of-squares .</code></pre>
+<pre class="text"><code>25</code></pre>
+<p>When shuffling the stack gets hard to follow, name the inputs with
+<code>::</code>, or name a value in the middle of a word with
+<code>to</code>.</p>
+<pre class="forth"><code>:: hypot2 ( a b -- n )  a a *  b b *  + ;
+: average ( a b -- n )  + to total  total 2 ratio ;
+3 4 hypot2 .  3 4 average .</code></pre>
+<pre class="text"><code>25 7/2</code></pre>
+<p><code>to</code> makes a local the first time and changes it after
+that.</p>
+<h2 id="choosing-and-repeating">Choosing and repeating</h2>
+<p><code>if</code> takes a boolean and two quotations (code between
+<code>'(</code> and <code>)</code>), and runs one of them.</p>
+<pre class="forth"><code>: sign ( n -- str )
+    dup 0 &gt; &#39;( drop &quot;positive&quot; ) &#39;( 0 &lt; &#39;( &quot;negative&quot; ) &#39;( &quot;zero&quot; ) if ) if ;
+5 sign .  -2 sign .  0 sign .</code></pre>
+<pre class="text"><code>positive negative zero</code></pre>
+<p><code>when</code> and <code>unless</code> take just one
+quotation.</p>
+<pre class="forth"><code>3 0 &gt; &#39;( &quot;yes &quot; print ) when
+3 0 &gt; &#39;( &quot;not printed&quot; print ) unless</code></pre>
+<pre class="text"><code>yes</code></pre>
+<p><code>times</code> runs a quotation a number of times.
+<code>loop</code> counts: <code>limit start quotation</code>, with the
+number in <code>i</code>. The limit is not included. <code>+loop</code>
+takes a step.</p>
+<pre class="forth"><code>3 &#39;( &quot;la &quot; print ) times cr
+4 0 &#39;( i . ) loop cr
+10 0 3 &#39;( i . ) +loop</code></pre>
+<pre class="text"><code>la la la
+0 1 2 3
+0 3 6 9</code></pre>
+<p>In nested loops <code>j</code> is the index of the loop outside this
+one.</p>
+<pre class="forth"><code>3 1 &#39;( 3 1 &#39;( j i * . ) loop cr ) loop</code></pre>
+<pre class="text"><code>1 2
+2 4</code></pre>
+<p><code>while</code> takes a condition and a body.</p>
+<pre class="forth"><code>1 &#39;( dup 100 &lt; ) &#39;( 2 * ) while .</code></pre>
+<pre class="text"><code>128</code></pre>
+<p>A word may also call itself. When that is the last thing it does, it
+takes no extra room, so it can go on as long as you like.</p>
+<pre class="forth"><code>: countdown ( n -- )  dup 0 = &#39;( drop &quot;go&quot; print ) &#39;( dup . 1- countdown ) if ;
+3 countdown</code></pre>
+<pre class="text"><code>3 2 1 go</code></pre>
+<h2 id="quotations">Quotations</h2>
+<p>A quotation is code held as a value. <code>call</code> runs it, and
+words such as <code>map</code>, <code>filter</code>, <code>fold</code>
+and <code>each</code> take one.</p>
+<pre class="forth"><code>3 4 &#39;( + ) call .
+[ 1 2 3 4 ] &#39;( dup * ) map . cr
+[ 1 2 3 4 ] &#39;( 2 mod 0 = ) filter . cr
+[ 1 2 3 4 ] 0 &#39;( + ) fold .</code></pre>
+<pre class="text"><code>7 [1 4 9 16]
+[2 4]
+10</code></pre>
+<p>A header names what the quotation takes from the stack:</p>
+<pre class="forth"><code>[ 1 2 3 ] &#39;( x | x x * 1 + ) map .</code></pre>
+<pre class="text"><code>[2 5 10]</code></pre>
+<p>A quotation reads the locals around it, with the value they had when
+it was made. It cannot change them.</p>
+<pre class="forth"><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
+:: adder ( n -- quot )  &#39;( n + ) ;
+[ 1 2 3 ] 10 scale .
+100 adder to add100   5 add100 call .</code></pre>
+<pre class="text"><code>[10 20 30] 105</code></pre>
+<p><code>curry</code> puts a value in front of a quotation, and
+<code>dip</code>, <code>keep</code> and <code>bi</code> rearrange the
+stack around one.</p>
+<pre class="forth"><code>5 &#39;( * ) curry to times5   6 times5 call .
+7 &#39;( 1 + ) &#39;( 2 * ) bi . .</code></pre>
+<pre class="text"><code>30 14 8</code></pre>
+<h2 id="text">Text</h2>
+<pre class="forth"><code>&quot;past&quot; &quot;iche&quot; concat .
+&quot;a,b,c&quot; &quot;,&quot; split .
+[ &quot;x&quot; &quot;y&quot; &quot;z&quot; ] &quot;-&quot; join .
+&quot;  trimmed  &quot; trim print &quot;|&quot; print cr
+&quot;pastiche&quot; length .  &quot;pastiche&quot; 0 4 substr .
+&quot;42&quot; str&gt;int 1 + .  42 &gt;str &quot; items&quot; concat print</code></pre>
+<pre class="text"><code>pastiche [&quot;a&quot; &quot;b&quot; &quot;c&quot;] x-y-z trimmed|
+8 past 43 42 items</code></pre>
+<h2 id="vectors-and-maps">Vectors and maps</h2>
+<p><code>[ ]</code> makes a vector and <code>{ }</code> a map of keys
+and values. What stands between them is run.</p>
+<pre class="forth"><code>[ 1 2 3 ] to v
+v length .  v 0 nth .  v last .  v sum . cr
+{ :pitch 60 :dur 1/4 } to note
+note :pitch at . .
+note :vel 100 at-or .</code></pre>
+<pre class="text"><code>3 1 3 6
+true 60 100</code></pre>
+<p><code>at</code> leaves the value and then whether the key was there,
+so the flag prints first.</p>
+<p>Vectors and maps <strong>never change</strong>. <code>conj</code>,
+<code>assoc</code>, <code>dissoc</code> and <code>pop-last</code> give a
+new one and leave the old one as it was. The new one shares most of the
+old, so this is cheap.</p>
+<pre class="forth"><code>v 4 conj . v . cr
+v 0 99 assoc . v . cr
+note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
+[ 1 2 ] [ 3 4 ] append .
+10 iota .</code></pre>
+<pre class="text"><code>[1 2 3 4] [1 2 3]
+[99 2 3] [1 2 3]
+62 60
+[1 2 3 4] [0 1 2 3 4 5 6 7 8 9]</code></pre>
+<p><code>'[ ]</code> is a list that is read and not run:</p>
+<pre class="forth"><code>&#39;[ 1 :a &quot;two&quot; ] .</code></pre>
+<pre class="text"><code>[1 :a &quot;two&quot;]</code></pre>
+<h2 id="state">State</h2>
+<p>When something really has to change, put it in a box. <code>@</code>
+reads it, <code>!</code> writes it and <code>+!</code> adds to it.
+<code>variable</code> makes a named box, <code>constant</code> a named
+value.</p>
+<pre class="forth"><code>variable beats
+120 constant tempo
+4 beats !
+2 beats +!
+beats @ .  tempo .</code></pre>
+<pre class="text"><code>6 120</code></pre>
+<p>A quotation can share a box with the words around it, which is how a
+loop collects a result:</p>
+<pre class="forth"><code>:: total ( v -- n )  0 &lt;box&gt; to acc  v &#39;( acc +! ) each  acc @ ;
+[ 5 6 7 ] total .</code></pre>
+<pre class="text"><code>18</code></pre>
+<h2 id="structs">Structs</h2>
+<p>A struct has named fields, each of a declared kind.
+<code>.field</code> reads one and <code>assoc</code> makes a changed
+copy.</p>
+<pre class="forth"><code>struct: :Note  pitch :Num  dur :Num ;
+#Note{ 60 1/4 } to n
+n .pitch .  n .dur .
+n :pitch 72 assoc .  n .
+n type-of .</code></pre>
+<pre class="text"><code>60 1/4 #Note{72 1/4} #Note{60 1/4} :Note</code></pre>
+<h2 id="tagged-unions-and-match">Tagged unions and match</h2>
+<p>A union is one of several variants, each with a value or with none.
+<code>match</code> runs the quotation for the variant, which gets the
+value. Every variant needs one, or give <code>:else</code>.</p>
+<pre class="forth"><code>union: :Event  note :Num  chord :Vec  rest ;
+: describe ( event -- )
+    { :note  &#39;( &quot;note &quot; print . )
+      :chord &#39;( &quot;chord &quot; print . )
+      :rest  &#39;( &quot;rest &quot; print ) }
+    match cr ;
+60 Event.note describe
+[ 60 64 67 ] Event.chord describe
+Event.rest describe</code></pre>
+<pre class="text"><code>note 60
+chord [60 64 67]
+rest</code></pre>
+<h2 id="what-is-checked">What is checked</h2>
+<p>A definition's types are worked out as you make it.
+<code>type name</code> shows them.</p>
+<pre class="forth"><code>: double ( n -- n )  2 * ;
+type double</code></pre>
+<pre class="text"><code>double ( :Num -- :Num )</code></pre>
+<p>A definition that can never work is refused:</p>
+<pre class="forth"><code>: broken &quot;a&quot; 1 + ;</code></pre>
+<pre class="text"><code>type mismatch in &#39;broken&#39;: expected :Num, found :Str</code></pre>
+<p>Code typed straight at the prompt is not checked, and some things
+cannot be followed; <code>type</code> says so when that is the case.</p>
+<h2 id="pure-words">Pure words</h2>
+<p><code>pure</code> after a definition checks that nothing in it has an
+effect: no printing, files, tasks, chance or boxes. It refuses the word
+if something does.</p>
+<pre class="forth"><code>: cube ( n -- n )  dup dup * * ; pure
+3 cube .</code></pre>
+<pre class="text"><code>27</code></pre>
+<pre class="forth"><code>: shout  &quot;hey&quot; print ; pure</code></pre>
+<pre class="text"><code>failed (near &#39;shout is not pure: print has an effect&#39;)</code></pre>
+<h2 id="errors">Errors</h2>
+<p>An error is a value with a name, <code>error.like-this</code>. There
+are no exceptions: a word that can fail leaves a result or an error, and
+you decide what to do.</p>
+<pre class="forth"><code>&quot;abc&quot; str&gt;int .
+&quot;abc&quot; str&gt;int &#39;( drop 0 ) catch .
+&quot;12&quot; str&gt;int &#39;( drop 0 ) catch .</code></pre>
+<pre class="text"><code>error.invalid-number 0 12</code></pre>
+<p>In a definition, <code>try</code> leaves the word at once when the
+top of the stack is an error.</p>
+<pre class="forth"><code>:: twice-of ( str -- n )  str str&gt;int try  2 * ;
+&quot;21&quot; twice-of .  &quot;x&quot; twice-of .</code></pre>
+<pre class="text"><code>42 error.invalid-number</code></pre>
+<p>A mistake in the program itself, such as taking from an empty stack,
+stops it.</p>
+<pre class="forth"><code>drop</code></pre>
+<pre class="text"><code>stack underflow (near &#39;drop&#39;)</code></pre>
+<h2 id="files-and-input">Files and input</h2>
+<p><code>write-file</code>, <code>append-file</code> and
+<code>read-file</code> leave <code>ok</code>, the text, or an error.</p>
+<pre class="forth"><code>&quot;one\ntwo\n&quot; &quot;/tmp/pastiche-tutorial.txt&quot; write-file .
+&quot;/tmp/pastiche-tutorial.txt&quot; read-file lines .
+&quot;/no/such/file&quot; read-file error? .</code></pre>
+<pre class="text"><code>ok [&quot;one&quot; &quot;two&quot;] true</code></pre>
+<p><code>read-line</code> reads a line you type, or gives
+<code>error.end-of-input</code>. <code>"other.pstc" load</code> runs
+another source file, found beside the file that loads it.</p>
+<pre><code>: greet  &quot;name? &quot; print  read-line &quot;hello &quot; swap concat print cr ;</code></pre>
+<h2 id="tasks">Tasks</h2>
+<p><code>spawn</code> makes a task from a quotation and
+<code>run-tasks</code> runs all tasks until they end. A task that sleeps
+lets the others go on, so two voices keep their own time:</p>
+<pre class="forth"><code>&#39;( 2 &#39;( &quot;kick &quot; print 200 sleep ) times ) spawn
+&#39;( 4 &#39;( &quot;hat &quot; print 100 sleep ) times ) spawn
+run-tasks</code></pre>
+<pre class="text"><code>kick hat hat kick hat hat</code></pre>
+<p>A task starts with an empty stack. It can read the locals around its
+quotation, and tasks share through boxes.</p>
+<h2 id="vocabularies">Vocabularies</h2>
+<p>Words live in vocabularies. <code>in:</code> says where new words go,
+<code>use:</code> searches one, and <code>vocab/word</code> names a word
+directly. <code>math</code> comes with Pastiche.</p>
+<pre class="forth"><code>in: music
+: octave ( pitch -- pitch )  12 + ;
+in: kernel
+60 music/octave .
+use: music
+60 octave .
+use: math
+16 sqrt .  2 10 pow .</code></pre>
+<pre class="text"><code>72 72 4 1024</code></pre>
+<h2 id="scripts">Scripts</h2>
+<p>A file that starts with <code>#!</code> can be run as a program.
+<code>args</code> gives its arguments and <code>exit</code> ends it with
+a status.</p>
+<pre><code>#!/usr/bin/env pastiche
+args &#39;( &quot;hello &quot; print print cr ) each
+0 exit</code></pre>
+<h2 id="where-next">Where next</h2>
+<ul>
+<li><a href="reference.html">Language reference</a>: the rules, in
+short.</li>
+<li><a href="words.html">Every word</a>: what each takes and
+leaves.</li>
+</ul>
+</body>
+</html>

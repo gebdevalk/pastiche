@@ -1,0 +1,573 @@
+# A Pastiche tutorial
+
+Pastiche is a small stack language. This tutorial goes through it one idea at a time. The
+examples are run by `docs/check-tutorial.py`, so the output shown is what you get.
+
+Within a chapter, later examples use what earlier ones defined.
+
+## Getting started
+
+Build it with Zig 0.16 and start the prompt:
+
+```bash
+zig build
+```
+
+```bash
+./zig-out/bin/pastiche
+```
+
+The prompt `pstc<0>` shows how many values are on the stack. Type a line and press Enter.
+To run a file instead, give its name (source files end in `.pstc`):
+
+```bash
+./zig-out/bin/pastiche song.pstc
+```
+
+At the prompt, `help name` explains a word, `apropos text` searches the words and `bye` leaves.
+
+## The stack
+
+A number puts itself on the stack. A word takes what it needs from the top and leaves its
+result there. `.` takes the top value and prints it.
+
+```forth
+3 4 + .
+```
+
+```text
+7
+```
+
+So the operator comes after its arguments, and no brackets are needed: `(2 + 3) * 4` is
+
+```forth
+2 3 + 4 * .
+```
+
+```text
+20
+```
+
+`.s` shows the whole stack without changing it, the top on the right.
+
+```forth
+1 2 3 .s cr
+drop drop drop
+```
+
+```text
+<3> 1 2 3
+```
+
+A few words only move values about:
+
+| Word | Before | After |
+|---|---|---|
+| `dup` | `a` | `a a` |
+| `drop` | `a` | |
+| `swap` | `a b` | `b a` |
+| `over` | `a b` | `a b a` |
+| `rot` | `a b c` | `b c a` |
+| `nip` | `a b` | `b` |
+
+```forth
+1 2 swap . . cr
+5 dup * . cr
+1 2 3 rot . . .
+```
+
+```text
+1 2
+25
+1 3 2
+```
+
+A comment runs from `\` to the end of the line, or sits between `(` and `)`.
+
+## Numbers and types
+
+Whole numbers, exact fractions and decimals are different types.
+
+```forth
+7 2 / . cr            \ whole numbers give a whole number
+7 2 ratio . cr        \ an exact fraction
+1/4 1/4 + 1/2 + . cr  \ fractions stay exact
+0.5 3 * .             \ a decimal
+```
+
+```text
+3
+7/2
+1/1
+1.5
+```
+
+`type-of` gives a value's type as a keyword. Types are written with a capital.
+
+```forth
+42 type-of .  1/4 type-of .  "hi" type-of .  :pitch type-of .
+true type-of .  [ 1 2 ] type-of .
+```
+
+```text
+:Int :Rat :Str :Kw :Bool :Vec
+```
+
+`:pitch` is a keyword: a name that stands for itself. `true` and `false` come from
+comparisons such as `=`, `<>`, `<`, `>=`, and combine with `and`, `or`, `not`.
+
+```forth
+3 4 < .  3 4 = .  true false or .  true not .
+```
+
+```text
+true false true false
+```
+
+## Words
+
+`: name ... ;` defines a word. The comment `( before -- after )` says what it takes and
+leaves.
+
+```forth
+: square ( n -- n*n )  dup * ;
+: sum-of-squares ( a b -- n )  square swap square + ;
+3 4 sum-of-squares .
+```
+
+```text
+25
+```
+
+When shuffling the stack gets hard to follow, name the inputs with `::`, or name a value in
+the middle of a word with `to`.
+
+```forth
+:: hypot2 ( a b -- n )  a a *  b b *  + ;
+: average ( a b -- n )  + to total  total 2 ratio ;
+3 4 hypot2 .  3 4 average .
+```
+
+```text
+25 7/2
+```
+
+`to` makes a local the first time and changes it after that.
+
+## Choosing and repeating
+
+`if` takes a boolean and two quotations (code between `'(` and `)`), and runs one of them.
+
+```forth
+: sign ( n -- str )
+    dup 0 > '( drop "positive" ) '( 0 < '( "negative" ) '( "zero" ) if ) if ;
+5 sign .  -2 sign .  0 sign .
+```
+
+```text
+positive negative zero
+```
+
+`when` and `unless` take just one quotation.
+
+```forth
+3 0 > '( "yes " print ) when
+3 0 > '( "not printed" print ) unless
+```
+
+```text
+yes
+```
+
+`times` runs a quotation a number of times. `loop` counts: `limit start quotation`, with the
+number in `i`. The limit is not included. `+loop` takes a step.
+
+```forth
+3 '( "la " print ) times cr
+4 0 '( i . ) loop cr
+10 0 3 '( i . ) +loop
+```
+
+```text
+la la la
+0 1 2 3
+0 3 6 9
+```
+
+In nested loops `j` is the index of the loop outside this one.
+
+```forth
+3 1 '( 3 1 '( j i * . ) loop cr ) loop
+```
+
+```text
+1 2
+2 4
+```
+
+`while` takes a condition and a body.
+
+```forth
+1 '( dup 100 < ) '( 2 * ) while .
+```
+
+```text
+128
+```
+
+A word may also call itself. When that is the last thing it does, it takes no extra room, so
+it can go on as long as you like.
+
+```forth
+: countdown ( n -- )  dup 0 = '( drop "go" print ) '( dup . 1- countdown ) if ;
+3 countdown
+```
+
+```text
+3 2 1 go
+```
+
+## Quotations
+
+A quotation is code held as a value. `call` runs it, and words such as `map`, `filter`,
+`fold` and `each` take one.
+
+```forth
+3 4 '( + ) call .
+[ 1 2 3 4 ] '( dup * ) map . cr
+[ 1 2 3 4 ] '( 2 mod 0 = ) filter . cr
+[ 1 2 3 4 ] 0 '( + ) fold .
+```
+
+```text
+7 [1 4 9 16]
+[2 4]
+10
+```
+
+A header names what the quotation takes from the stack:
+
+```forth
+[ 1 2 3 ] '( x | x x * 1 + ) map .
+```
+
+```text
+[2 5 10]
+```
+
+A quotation reads the locals around it, with the value they had when it was made. It cannot
+change them.
+
+```forth
+:: scale ( v k -- v' )  v '( k * ) map ;
+:: adder ( n -- quot )  '( n + ) ;
+[ 1 2 3 ] 10 scale .
+100 adder to add100   5 add100 call .
+```
+
+```text
+[10 20 30] 105
+```
+
+`curry` puts a value in front of a quotation, and `dip`, `keep` and `bi` rearrange the stack
+around one.
+
+```forth
+5 '( * ) curry to times5   6 times5 call .
+7 '( 1 + ) '( 2 * ) bi . .
+```
+
+```text
+30 14 8
+```
+
+## Text
+
+```forth
+"past" "iche" concat .
+"a,b,c" "," split .
+[ "x" "y" "z" ] "-" join .
+"  trimmed  " trim print "|" print cr
+"pastiche" length .  "pastiche" 0 4 substr .
+"42" str>int 1 + .  42 >str " items" concat print
+```
+
+```text
+pastiche ["a" "b" "c"] x-y-z trimmed|
+8 past 43 42 items
+```
+
+## Vectors and maps
+
+`[ ]` makes a vector and `{ }` a map of keys and values. What stands between them is run.
+
+```forth
+[ 1 2 3 ] to v
+v length .  v 0 nth .  v last .  v sum . cr
+{ :pitch 60 :dur 1/4 } to note
+note :pitch at . .
+note :vel 100 at-or .
+```
+
+```text
+3 1 3 6
+true 60 100
+```
+
+`at` leaves the value and then whether the key was there, so the flag prints first.
+
+Vectors and maps **never change**. `conj`, `assoc`, `dissoc` and `pop-last` give a new one and
+leave the old one as it was. The new one shares most of the old, so this is cheap.
+
+```forth
+v 4 conj . v . cr
+v 0 99 assoc . v . cr
+note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
+[ 1 2 ] [ 3 4 ] append .
+10 iota .
+```
+
+```text
+[1 2 3 4] [1 2 3]
+[99 2 3] [1 2 3]
+62 60
+[1 2 3 4] [0 1 2 3 4 5 6 7 8 9]
+```
+
+`'[ ]` is a list that is read and not run:
+
+```forth
+'[ 1 :a "two" ] .
+```
+
+```text
+[1 :a "two"]
+```
+
+## State
+
+When something really has to change, put it in a box. `@` reads it, `!` writes it and `+!`
+adds to it. `variable` makes a named box, `constant` a named value.
+
+```forth
+variable beats
+120 constant tempo
+4 beats !
+2 beats +!
+beats @ .  tempo .
+```
+
+```text
+6 120
+```
+
+A quotation can share a box with the words around it, which is how a loop collects a result:
+
+```forth
+:: total ( v -- n )  0 <box> to acc  v '( acc +! ) each  acc @ ;
+[ 5 6 7 ] total .
+```
+
+```text
+18
+```
+
+## Structs
+
+A struct has named fields, each of a declared kind. `.field` reads one and `assoc` makes a
+changed copy.
+
+```forth
+struct: :Note  pitch :Num  dur :Num ;
+#Note{ 60 1/4 } to n
+n .pitch .  n .dur .
+n :pitch 72 assoc .  n .
+n type-of .
+```
+
+```text
+60 1/4 #Note{72 1/4} #Note{60 1/4} :Note
+```
+
+## Tagged unions and match
+
+A union is one of several variants, each with a value or with none. `match` runs the
+quotation for the variant, which gets the value. Every variant needs one, or give `:else`.
+
+```forth
+union: :Event  note :Num  chord :Vec  rest ;
+: describe ( event -- )
+    { :note  '( "note " print . )
+      :chord '( "chord " print . )
+      :rest  '( "rest " print ) }
+    match cr ;
+60 Event.note describe
+[ 60 64 67 ] Event.chord describe
+Event.rest describe
+```
+
+```text
+note 60
+chord [60 64 67]
+rest
+```
+
+## What is checked
+
+A definition's types are worked out as you make it. `type name` shows them.
+
+```forth
+: double ( n -- n )  2 * ;
+type double
+```
+
+```text
+double ( :Num -- :Num )
+```
+
+A definition that can never work is refused:
+
+```forth
+: broken "a" 1 + ;
+```
+
+```text
+type mismatch in 'broken': expected :Num, found :Str
+```
+
+Code typed straight at the prompt is not checked, and some things cannot be followed; `type`
+says so when that is the case.
+
+## Pure words
+
+`pure` after a definition checks that nothing in it has an effect: no printing, files, tasks,
+chance or boxes. It refuses the word if something does.
+
+```forth
+: cube ( n -- n )  dup dup * * ; pure
+3 cube .
+```
+
+```text
+27
+```
+
+```forth
+: shout  "hey" print ; pure
+```
+
+```text
+failed (near 'shout is not pure: print has an effect')
+```
+
+## Errors
+
+An error is a value with a name, `error.like-this`. There are no exceptions: a word that can
+fail leaves a result or an error, and you decide what to do.
+
+```forth
+"abc" str>int .
+"abc" str>int '( drop 0 ) catch .
+"12" str>int '( drop 0 ) catch .
+```
+
+```text
+error.invalid-number 0 12
+```
+
+In a definition, `try` leaves the word at once when the top of the stack is an error.
+
+```forth
+:: twice-of ( str -- n )  str str>int try  2 * ;
+"21" twice-of .  "x" twice-of .
+```
+
+```text
+42 error.invalid-number
+```
+
+A mistake in the program itself, such as taking from an empty stack, stops it.
+
+```forth
+drop
+```
+
+```text
+stack underflow (near 'drop')
+```
+
+## Files and input
+
+`write-file`, `append-file` and `read-file` leave `ok`, the text, or an error.
+
+```forth
+"one\ntwo\n" "/tmp/pastiche-tutorial.txt" write-file .
+"/tmp/pastiche-tutorial.txt" read-file lines .
+"/no/such/file" read-file error? .
+```
+
+```text
+ok ["one" "two"] true
+```
+
+`read-line` reads a line you type, or gives `error.end-of-input`. `"other.pstc" load` runs
+another source file, found beside the file that loads it.
+
+```
+: greet  "name? " print  read-line "hello " swap concat print cr ;
+```
+
+## Tasks
+
+`spawn` makes a task from a quotation and `run-tasks` runs all tasks until they end. A task
+that sleeps lets the others go on, so two voices keep their own time:
+
+```forth
+'( 2 '( "kick " print 200 sleep ) times ) spawn
+'( 4 '( "hat " print 100 sleep ) times ) spawn
+run-tasks
+```
+
+```text
+kick hat hat kick hat hat
+```
+
+A task starts with an empty stack. It can read the locals around its quotation, and tasks
+share through boxes.
+
+## Vocabularies
+
+Words live in vocabularies. `in:` says where new words go, `use:` searches one, and
+`vocab/word` names a word directly. `math` comes with Pastiche.
+
+```forth
+in: music
+: octave ( pitch -- pitch )  12 + ;
+in: kernel
+60 music/octave .
+use: music
+60 octave .
+use: math
+16 sqrt .  2 10 pow .
+```
+
+```text
+72 72 4 1024
+```
+
+## Scripts
+
+A file that starts with `#!` can be run as a program. `args` gives its arguments and `exit`
+ends it with a status.
+
+```
+#!/usr/bin/env pastiche
+args '( "hello " print print cr ) each
+0 exit
+```
+
+## Where next
+
+- [Language reference](reference.md): the rules, in short.
+- [Every word](words.md): what each takes and leaves.

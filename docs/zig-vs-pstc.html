@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Which Zig could be written in Pastiche?</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      background-color: #1a1a1a;
+      border: none;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <style>
+    :root { color-scheme: light dark; --ink: #1f2328; --paper: #ffffff; --soft: #f4f5f7; --line: #d8dce1; --link: #0b5cad; }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e4e6ea; --paper: #16181c; --soft: #21252b; --line: #363b43; --link: #79b8ff; }
+    }
+    html { background: var(--paper); color: var(--ink); }
+    body { font: 17px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+    a { color: var(--link); }
+    code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .9em; }
+    :not(pre) > code { background: var(--soft); padding: .1em .3em; border-radius: 3px; }
+    pre { background: var(--soft); padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+    div.sourceCode, pre.sourceCode { background: var(--soft); color: inherit; }
+    pre.sourceCode { padding: .8em 1em; }
+    pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
+    table { border-collapse: collapse; display: block; overflow-x: auto; }
+    th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
+  </style>
+</head>
+<body>
+<h1 id="which-zig-could-be-written-in-pastiche">Which Zig could be
+written in Pastiche?</h1>
+<p>A trial, not a change: the candidates were written in
+<code>.pstc</code> under names ending in <code>*</code> (listed at the
+end), checked against the Zig words on a few inputs, and timed. Nothing
+in the interpreter was altered.</p>
+<h2 id="short-answer">Short answer</h2>
+<p>Little is worth moving. The words that move at small cost are a
+handful of one-liners. The words with real code in them become 6 to 100
+times slower, and several lose type checking. All the candidates
+together are about 80 lines of Zig out of about 5,900.</p>
+<h2 id="measured">Measured</h2>
+<p>Time for one call, ReleaseFast, best of 5, with the empty loop
+subtracted. The smallest figures are within a few nanoseconds of
+noise.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th>Input</th>
+<th>Zig</th>
+<th>Pastiche</th>
+<th>Slower by</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>over</code></td>
+<td></td>
+<td>17 ns</td>
+<td>25 ns</td>
+<td>1.5x</td>
+</tr>
+<tr class="even">
+<td><code>r@</code></td>
+<td></td>
+<td>21 ns</td>
+<td>36 ns</td>
+<td>1.7x</td>
+</tr>
+<tr class="odd">
+<td><code>not</code></td>
+<td>a boolean</td>
+<td>12 ns</td>
+<td>28 ns</td>
+<td>2.3x</td>
+</tr>
+<tr class="even">
+<td><code>join</code></td>
+<td>10 short strings</td>
+<td>174 ns</td>
+<td>1.0 us</td>
+<td>6x</td>
+</tr>
+<tr class="odd">
+<td><code>catch</code></td>
+<td>a value that is no error</td>
+<td>11 ns</td>
+<td>82 ns</td>
+<td>8x</td>
+</tr>
+<tr class="even">
+<td><code>gcd</code></td>
+<td>1071 462</td>
+<td>21 ns</td>
+<td>238 ns</td>
+<td>11x</td>
+</tr>
+<tr class="odd">
+<td><code>lcm</code></td>
+<td>1071 462</td>
+<td>23 ns</td>
+<td>375 ns</td>
+<td>17x</td>
+</tr>
+<tr class="even">
+<td><code>split</code></td>
+<td>10 parts</td>
+<td>792 ns</td>
+<td>14 us</td>
+<td>17x</td>
+</tr>
+<tr class="odd">
+<td><code>trim</code></td>
+<td>8 blanks</td>
+<td>41 ns</td>
+<td>1.9 us</td>
+<td>47x</td>
+</tr>
+<tr class="even">
+<td><code>trim</code></td>
+<td>400 blanks</td>
+<td>1.2 us</td>
+<td>78 us</td>
+<td>64x</td>
+</tr>
+<tr class="odd">
+<td><code>sort</code></td>
+<td>1000 numbers</td>
+<td>0.14 ms</td>
+<td>13.9 ms</td>
+<td>98x</td>
+</tr>
+</tbody>
+</table>
+<p><code>cr</code> (<code>10 emit</code>) was not timed: printing dwarfs
+the call.</p>
+<h2 id="three-groups">Three groups</h2>
+<h3 id="1-could-move-small-cost-as-clear-or-clearer">1. Could move:
+small cost, as clear or clearer</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th>In Pastiche</th>
+<th>Catch</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>over</code></td>
+<td><code>1 pick</code></td>
+<td>used everywhere, so 1.5x is felt</td>
+</tr>
+<tr class="even">
+<td><code>r@</code></td>
+<td><code>r&gt; dup &gt;r</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>cr</code></td>
+<td><code>10 emit</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>ceiling</code> (math)</td>
+<td><code>negate floor negate</code></td>
+<td>not timed</td>
+</tr>
+<tr class="odd">
+<td><code>trunc</code> (math)</td>
+<td>floor or ceiling by sign</td>
+<td>not timed</td>
+</tr>
+<tr class="even">
+<td><code>pi</code> <code>tau</code> <code>e</code></td>
+<td>constants</td>
+<td><code>e</code> and <code>pi</code> lose nothing if written in
+full</td>
+</tr>
+</tbody>
+</table>
+<h3 id="2-can-move-at-a-price">2. Can move, at a price</h3>
+<p><code>gcd</code> <code>lcm</code> <code>not</code> <code>catch</code>
+<code>trim</code> <code>join</code> <code>split</code> <code>sort</code>
+<code>sort-by</code> <code>&gt;map</code> <code>ident?</code>
+<code>str-loose</code>. (<code>sort-by</code>, <code>&gt;map</code>,
+<code>ident?</code> and <code>str-loose</code> were not written or
+timed.)</p>
+<h3 id="3-cannot-move-as-the-language-stands">3. Cannot move as the
+language stands</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Zig</th>
+<th>Needs what Pastiche lacks</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>vm</code>, <code>lexer</code>, <code>heap</code></td>
+<td>it is the machine</td>
+</tr>
+<tr class="even">
+<td><code>pvec</code>, <code>pmap</code>, <code>rational</code>,
+strings</td>
+<td>raw memory and bits</td>
+</tr>
+<tr class="odd">
+<td><code>dup</code> <code>drop</code> <code>swap</code>
+<code>pick</code> <code>&gt;r</code> <code>if</code> <code>call</code>
+<code>curry</code></td>
+<td>the base the rest is built on</td>
+</tr>
+<tr class="even">
+<td>files, time, <code>read-line</code>, <code>exit</code></td>
+<td>system calls</td>
+</tr>
+<tr class="odd">
+<td><code>tasks</code></td>
+<td>swapping stacks</td>
+</tr>
+<tr class="even">
+<td><code>types</code>, <code>pure</code>, <code>help</code></td>
+<td>reading compiled words and listing them</td>
+</tr>
+<tr class="odd">
+<td><code>struct:</code> <code>union:</code></td>
+<td>a primitive that makes a type</td>
+</tr>
+<tr class="even">
+<td><code>match</code></td>
+<td>a primitive that gives a value's variant name</td>
+</tr>
+</tbody>
+</table>
+<p><code>times</code>, <code>while</code> and <code>loop</code> could be
+written as words that call themselves, but <code>i</code>,
+<code>j</code>, <code>k</code> and task interruption depend on the loop
+frames.</p>
+<h2 id="readability">Readability</h2>
+<p>It goes both ways. <code>gcd</code> is better in Pastiche:</p>
+<pre class="forth"><code>: gcd* ( a b -- g )  dup 0 = &#39;( drop abs ) &#39;( swap over mod gcd* ) if ;</code></pre>
+<p><code>split</code> was the worst case. When this trial was first made
+a quotation could not see the locals around it, and it took layers of
+<code>curry</code> to hand them in; that version was also 30 times
+slower than Zig. Quotations now read the locals around them, and it is
+about as readable as its 12 lines of Zig:</p>
+<pre class="forth"><code>:: split* ( s sep -- v )
+    [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
+    s length sep length - 1+  0
+    &#39;( i start @ &gt;=  s i sep length substr sep =  and
+       &#39;( out @  s start @  i start @ -  substr  conj out !
+          i sep length + start ! ) when )
+    loop
+    out @  s start @ s length start @ - substr  conj ;</code></pre>
+<p><code>merge</code> and <code>join*</code> in the trial code below
+were written before that and still use <code>curry</code>.</p>
+<h2 id="what-else-would-change">What else would change</h2>
+<ul>
+<li><strong>Type checking gets weaker.</strong> The checker has a
+signature for each Zig word. It infers <code>join*</code> as
+<code>( a b -- c )</code> and <code>sort*</code> as
+<code>( a -- a )</code>, where it knows <code>:Vec</code> and
+<code>:Str</code> for the originals, and it cannot infer
+<code>catch*</code> at all. Every definition that used
+<code>catch</code> would go unchecked.</li>
+<li><strong><code>pure</code> would refuse some.</strong>
+<code>split</code> and <code>sort</code> as written build their result
+in a box, so they would need to be on the trusted list in
+<code>src/pure.zig</code>.</li>
+<li><strong>Behaviour differs.</strong> <code>not</code>,
+<code>and</code> and <code>or</code> also work on the bits of whole
+numbers; the Pastiche <code>not*</code> takes only booleans, and the bit
+forms cannot reasonably be written.</li>
+<li><strong>Error messages</strong> name the word where things went
+wrong, which may be a helper inside rather than the word you
+called.</li>
+</ul>
+<h2 id="recommendation">Recommendation</h2>
+<p>Keep the Zig. If the aim is more of the language in itself,
+<code>r@</code>, <code>cr</code>, <code>ceiling</code>,
+<code>trunc</code> and the constants are harmless to move, for hardly
+any gain. Closures, which this trial first recommended, are done. They
+do not change the speed verdict.</p>
+<h2 id="the-trial-code">The trial code</h2>
+<pre class="forth"><code>: over* ( a b -- a b a )  1 pick ;
+: r@*  ( -- x )  r&gt; dup &gt;r ;
+: cr*  ( -- )  10 emit ;
+: not* ( ? -- ? )  &#39;( false ) &#39;( true ) if ;
+: gcd* ( a b -- g )  dup 0 = &#39;( drop abs ) &#39;( swap over mod gcd* ) if ;
+:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = &#39;( drop ) &#39;( / ) if ;
+: catch* ( x quot -- x&#39; )
+    over type-of dup :Error =
+    &#39;( drop call ) &#39;( :Ok = &#39;( 2drop ) &#39;( drop ) if ) if ;
+
+: blank? ( c -- ? )  dup &quot; &quot; = over &quot;\t&quot; = or swap &quot;\n&quot; = or ;
+: trim-left ( s -- s )
+    dup length 0 &gt; &#39;( dup 0 1 substr blank? ) &#39;( false ) if
+    &#39;( 1 over length 1- substr trim-left ) &#39;( ) if ;
+: trim-right ( s -- s )
+    dup length 0 &gt; &#39;( dup dup length 1- 1 substr blank? ) &#39;( false ) if
+    &#39;( 0 over length 1- substr trim-right ) &#39;( ) if ;
+: trim* ( s -- s )  trim-left trim-right ;
+
+:: join-rest ( v sep -- s )
+    v 0 nth  v length 1  sep v &#39;( sep v | sep concat v i nth concat ) curry curry loop ;
+: join* ( v sep -- s )  over length 0 = &#39;( 2drop &quot;&quot; ) &#39;( join-rest ) if ;
+
+:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  conj  out ! ;
+:: split* ( s sep -- v )
+    [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
+    s length sep length - 1+  0
+    &#39;( i start @ &gt;=  s i sep length substr sep =  and
+       &#39;( out @  s start @  i start @ -  substr  conj out !
+          i sep length + start ! ) when )
+    loop
+    out @  s start @ s length start @ - substr  conj ;
+
+:: slice ( v lo hi -- w )  [ ]  hi lo  v &#39;( v | v i nth conj ) curry  loop ;
+:: take ( v i out -- )  out @  v i @ nth  conj out !  1 i +! ;
+:: rest-of ( v i out -- )  out @  v i @ v length slice  append  out ! ;
+:: merge ( a b -- c )
+    [ ] &lt;box&gt; to out   0 &lt;box&gt; to i   0 &lt;box&gt; to j
+    a i b j &#39;( a i b j | i @ a length &lt;  j @ b length &lt;  and ) curry curry curry curry
+    a i b j out &#39;( a i b j out |
+        b j @ nth  a i @ nth  &lt;
+        b j out &#39;( take ) curry curry curry
+        a i out &#39;( take ) curry curry curry
+        if ) curry curry curry curry curry
+    while
+    a i out rest-of   b j out rest-of
+    out @ ;
+: sort* ( v -- v )
+    dup length 2 &lt;
+    &#39;( )
+    &#39;( dup 0 over length 2 / slice sort*  swap dup length 2 / over length slice sort*  merge )
+    if ;</code></pre>
+</body>
+</html>
