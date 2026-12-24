@@ -72,5 +72,6 @@ test {
     _ = @import("rational.zig");
     _ = @import("pvec.zig");
     _ = @import("pmap.zig");
+    _ = @import("heap.zig");
 }
 pub const help = @import("help.zig");
