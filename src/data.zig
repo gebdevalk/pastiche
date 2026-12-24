@@ -1,7 +1,7 @@
 //! Data lists, `'[ ... ]`. What is inside is read, not run: numbers, ratios,
 //! keywords, strings, nil, true and false, `./.` (the value before again) and lists
-//! inside, as `'[ ]` or `( )`. Each time it is reached it makes a new array, so
-//! changing one does not change what is written.
+//! inside, as `'[ ]` or `( )`. Each time it is reached it makes a vector,
+//! which, as every vector, never changes.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const rational = @import("rational.zig");
@@ -54,7 +54,7 @@ pub fn feed(vm: *Vm, tok: Token) Error!void {
     if (std.mem.eql(u8, w, "\\")) return (vm.lex orelse return error.Syntax).skipLine();
     while (w.len > 0 and w[0] == '(') : (w = w[1..]) try nest(vm, ')');
     if (w.len == 0) return;
-    if (std.mem.eql(u8, w, "'[")) return nest(vm, ']');
+    if (std.mem.eql(u8, w, "'[") or std.mem.eql(u8, w, "[")) return nest(vm, ']');
     if (std.mem.eql(u8, w, "]")) return close(vm, ']');
     if (std.mem.eql(u8, w, ")")) return close(vm, ')');
     if (std.mem.eql(u8, w, "nil")) return emitValue(vm, .nil);

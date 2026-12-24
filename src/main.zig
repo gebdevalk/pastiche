@@ -59,7 +59,7 @@ pub fn main(init: std.process.Init) !void {
                 std.process.exit(1);
             }
             if (vm.incomplete()) {
-                try out.print("{s}: unterminated definition or quotation\n", .{path});
+                try out.print("{s}: unterminated definition, quotation or bracket\n", .{path});
                 try out.flush();
                 std.process.exit(1);
             }

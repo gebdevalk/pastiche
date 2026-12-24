@@ -32,7 +32,7 @@ around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the
 | `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
 | `#note{ 60 1/4 }` | struct, after `struct: note pitch num dur num ;` |
 | `'( dup * )` | quotation: code held back |
-| `'[ 1 :a x ]` | data held back: read, not run |
+| `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
 | `:name` | keyword |
 | `( a -- b )` | stack effect comment (`\` comments to the end of the line) |

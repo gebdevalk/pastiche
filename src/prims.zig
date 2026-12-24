@@ -174,12 +174,16 @@ fn structP(vm: *Vm) Error!void {
         try fields.append(vm.a, field);
         try kinds.append(vm.a, std.meta.stringToEnum(records.FieldKind, kind) orelse return error.UnknownWord);
     }
-    for (fields.items) |f| {
-        const accessor = try std.fmt.allocPrint(vm.a, ".{s}", .{f});
-        if (vm.lookup(accessor)) |w| if (w.impl == .prim or w.impl == .immediate) {
-            vm.err_token = accessor;
+    // every name is checked before any word is made, so a refused struct leaves none
+    const accessors = try vm.a.alloc([]const u8, fields.items.len);
+    for (accessors, fields.items) |*accessor, f| {
+        accessor.* = try std.fmt.allocPrint(vm.a, ".{s}", .{f});
+        if (vm.lookup(accessor.*)) |w| if (w.impl == .prim or w.impl == .immediate) {
+            vm.err_token = accessor.*;
             return error.Syntax;
         };
+    }
+    for (accessors, fields.items) |accessor, f| {
         const ops = try vm.a.dupe(vm_mod.Op, &.{ .{ .push = .{ .kw = f } }, .{ .call = vm.kernel.words.get("field").? } });
         const code = try vm.a.create(vm_mod.Code);
         code.* = .{ .ops = ops, .nslots = 0 };
@@ -468,7 +472,7 @@ fn sortP(vm: *Vm) Error!void {
     if (failed) return error.TypeMismatch;
     try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, items)));
 }
-/// ( arr keys -- arr' )  the items in the order of their keys (arrays compare
+/// ( vec keys -- vec' )  the items in the order of their keys (vectors compare
 /// element by element); items with equal keys stay in their order
 fn sortBy(vm: *Vm) Error!void {
     const keys_ = try itemsOf(vm, try popVec(vm));
@@ -598,7 +602,7 @@ fn curry(vm: *Vm) Error!void {
 
 // --------------------------------------------------------------- strings --
 
-/// ( seq -- n )  string, array or map
+/// ( seq -- n )  string, vector or map
 fn length(vm: *Vm) Error!void {
     const n: usize = switch (try vm.pop()) {
         .str => |s| s.len,
@@ -834,13 +838,12 @@ fn markMap(vm: *Vm) Error!void {
     vm.stack.shrinkRetainingCapacity(mark);
     try vm.push(m);
 }
-/// ( ... name -- struct )  the fields since the mark
+/// ( ... of -- struct )  the fields since the mark; `of` carries the declaration
 fn markStruct(vm: *Vm) Error!void {
-    const name = switch (try vm.pop()) {
-        .kw => |k| k,
+    const t = switch (try vm.pop()) {
+        .record => |r| r.type,
         else => return error.TypeMismatch,
     };
-    const t = vm.structs.get(name) orelse return error.UnknownWord;
     const mark = vm.marks.pop() orelse return error.Syntax;
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const given = vm.stack.items[mark..];
@@ -1046,7 +1049,7 @@ fn startsWith(vm: *Vm) Error!void {
     const s = try vm.popStr();
     try vm.push(.{ .boolean = std.mem.startsWith(u8, s, p) });
 }
-/// ( x -- kw )  :int :boolean :str :quot :arr :box :map :kw :word :nil
+/// ( x -- kw )  :int :rat :float :boolean :str :quot :vec :box :map :kw :word :nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
     // a struct's type is its own name

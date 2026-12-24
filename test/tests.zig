@@ -654,6 +654,11 @@ test "literals: vectors run their contents, maps are written as maps" {
     try expectOut("[1 2] ", ": f ( -- v ) [ 1 2 ] ; f .");
     try expectErr(error.Syntax, "[ 1 }");
     try expectErr(error.Syntax, "{ 1 ]");
+    // a bracket closes in the body that opened it
+    try expectErr(error.Syntax, ": f [ 1 ;");
+    try expectErr(error.Syntax, "'( { :a 1 ) call");
+    try expectErr(error.Syntax, "[ : f ] ;");
+    try expectOut("[1] ", "[ : f 1 ; f ] .");
 }
 
 test "structs" {
@@ -667,4 +672,53 @@ test "structs" {
     try expectErr(error.TypeMismatch, note ++ ": b #note{ 60 } ;");
     try expectErr(error.TypeMismatch, note ++ "struct: rest dur num ; : c #note{ 60 1 } .dur drop #note{ 60 1 } :vel 1 assoc ;");
     try expectErr(error.UnknownWord, "#nope{ 1 }");
+    // declaring a name again leaves what is compiled as it was
+    try expectOut("#p{1} #p{2 3} ", "struct: p x num ; : mk #p{ 1 } ; struct: p x num y num ; mk . #p{ 2 3 } .");
+    try expectErr(error.TypeMismatch, note ++ ": d #note{ 60 1 } :pitch \"x\" assoc ;");
+    try expectOut("#note{62 1} ", note ++ ": e #note{ 60 1 } :pitch 62 assoc ; e .");
+}
+
+test "a refused redefinition leaves the old word as it was" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try vm.eval(": m postpone dup ; immediate");
+    const m = vm.lookup("m").?;
+    const doc = m.doc;
+    // refused by the type check, and part way through the body
+    try testing.expectError(error.TypeMismatch, vm.eval(": m \"x\" 1 + ;"));
+    try testing.expect(m.imm);
+    try testing.expectEqualStrings(doc, m.doc);
+    vm.reset();
+    try testing.expectError(error.UnknownWord, vm.eval(": m nope ;"));
+    vm.reset();
+    try testing.expect(m.imm);
+    try testing.expectEqualStrings(doc, m.doc);
+}
+
+test "a loop body may change what kind a value is" {
+    try expectOut("xy ", ": f 0 1 '( drop \"x\" ) times \"y\" concat ; f .");
+    try expectOut("xy ", ": f 0 >r 1 '( r> drop \"x\" >r ) times r> \"y\" concat ; f .");
+    // one that keeps the kind is still checked
+    try expectErr(error.TypeMismatch, ": f 0 3 '( 1 + ) times \"y\" concat ;");
+}
+
+test "a refused struct leaves no field words" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try testing.expectError(error.Syntax, vm.eval("struct: p x num s num ;"));
+    try testing.expect(vm.lookup(".x") == null);
+}
+
+test "data lists hold vectors written as [ ]" {
+    try expectOut("[[1 2] :a] ", "'[ [ 1 2 ] :a ] .");
+    try expectOut("[[[3]]] ", "'[[[3]]] .");
+    try expectErr(error.Syntax, "'[ [ 1 ) ]");
 }
