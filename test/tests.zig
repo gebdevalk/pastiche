@@ -157,7 +157,7 @@ test "errors" {
     try expectErr(error.UnknownWord, "nope");
     try expectErr(error.TypeMismatch, "\"a\" 1 +");
     try expectErr(error.DivideByZero, "1 0 /");
-    try expectErr(error.CallDepth, ": loop loop ; loop");
+    try expectErr(error.CallDepth, ": loop loop 1 drop ; loop");
     try expectErr(error.Syntax, ")");
     try expectErr(error.TypeMismatch, "5 @");
     try expectErr(error.OutOfRange, "[ 1 ] 5 nth");
@@ -459,7 +459,7 @@ test "errors and what they leave behind" {
 
 test "the fixed capacities" {
     // the locals of all live frames together
-    try expectErr(error.StackOverflow, ":: deep ( a b c d -- ) 1 2 3 4 deep ; 1 2 3 4 deep");
+    try expectErr(error.StackOverflow, ":: deep ( a b c d -- ) 1 2 3 4 deep 1 drop ; 1 2 3 4 deep");
     // open `{` marks
     try expectErr(error.StackOverflow, "[ " ** 65);
     try expectOut("[] ", "[ " ** 40 ++ "] " ** 40 ++ "drop [ ] .");
@@ -737,4 +737,41 @@ test "append-file adds to the end" {
     const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/log", .{tmp.sub_path});
     var src: [1024]u8 = undefined;
     try expectFileOut("one two ", try std.fmt.bufPrint(&src, "\"one \" \"{s}\" append-file \"two\" \"{s}\" append-file \"{s}\" read-file .", .{ path, path, path }));
+}
+
+test "tasks take turns at yield" {
+    try expectOut("1 2 1 2 1 ", "'( 3 '( 1 . yield ) times ) spawn '( 2 '( 2 . yield ) times ) spawn run-tasks");
+    // each has its own stack, locals and loop index; curry hands it values
+    try expectOut("10 20 11 21 0 ", ":: count ( from -- ) 2 0 '( ) loop from . yield from 1 + . ; 10 '( count ) curry spawn 20 '( count ) curry spawn run-tasks depth .");
+    try expectOut("0 0 1 1 ", "'( 2 0 '( i . yield ) loop ) spawn '( 2 0 '( i . yield ) loop ) spawn run-tasks");
+    // a task may spawn more, and they share boxes
+    try expectOut("2 ", "0 <box> constant n '( '( 1 n +! ) spawn yield 1 n +! ) spawn run-tasks n @ .");
+    // outside a task there is nothing to give way to
+    try expectOut("1 2 ", "1 . yield 2 . run-tasks");
+}
+
+test "tasks sleep on their own and wake in order of time" {
+    try expectOut("b a c ", "'( 30 sleep \"a \" print ) spawn '( 10 sleep \"b \" print 40 sleep \"c \" print ) spawn run-tasks");
+    try expectOut("b a ", "clock-start '( 20 sleep-until \"a \" print ) spawn '( 10 sleep-until \"b \" print ) spawn run-tasks");
+}
+
+test "an error ends only its own task" {
+    try expectOut("task: type mismatch\non ", "'( \"x\" 1 + ) spawn '( yield \"on \" print ) spawn run-tasks");
+    try expectOut("task: syntax error (near 'run-tasks inside a task')\n", "'( run-tasks ) spawn run-tasks");
+}
+
+test "a task that never yields is interrupted" {
+    const flag = "0 <box> constant done ";
+    try expectOut("seen ", flag ++ "'( '( done @ 0 = ) '( ) while \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
+    try expectOut("seen ", flag ++ ": wait done @ 0 = '( wait ) '( \"seen \" print ) if ; '( wait ) spawn '( 1 done ! ) spawn run-tasks");
+}
+
+test "a word that ends by calling itself runs in constant depth" {
+    const count = ": count dup 0 > '( 1 - count ) '( . ) if ; ";
+    try expectOut("0 ", count ++ "100000 count");
+    try expectOut("0 ", count ++ "'( 100000 count ) spawn run-tasks");
+}
+
+test "tasks survive a collection" {
+    try expectFileOut("[1 2] [1 2] ", "'( [ 1 2 ] yield . ) spawn '( [ 1 2 ] gc yield gc . ) spawn run-tasks");
 }

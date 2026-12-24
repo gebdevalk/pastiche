@@ -14,6 +14,7 @@ pub const rational = @import("rational.zig");
 pub const coverage = @import("coverage.zig");
 pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
+const tasks_mod = @import("tasks.zig");
 const types = @import("types.zig");
 pub const records = @import("record.zig");
 
@@ -183,8 +184,8 @@ pub const Op = union(enum) {
 /// One activation on the call-frame stack. `code` frames run ops; the other
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
-const Frame = struct {
-    kind: enum(u8) { code, times, while_cond, while_test, counted } = .code,
+pub const Frame = struct {
+    kind: enum(u8) { code, times, while_cond, while_test, counted, pause } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
@@ -292,6 +293,14 @@ pub const Vm = struct {
     fp: usize = 0,
     frames: std.ArrayList(Frame) = .empty,
 
+    /// spawned and not yet at their end (tasks.zig)
+    tasks: std.ArrayList(*tasks_mod.Task) = .empty,
+    running: ?*tasks_mod.Task = null,
+    /// counts the times a task has stopped, to keep them in order
+    turns: u64 = 0,
+    /// when the running task is to be interrupted
+    slice_end: i128 = 0,
+
     // compiler state
     /// the `'[ ]` being read, if any
     data: data_lists.State = .{},
@@ -345,6 +354,9 @@ pub const Vm = struct {
         inline for (.{ &self.stack, &self.rstack, &self.marks, &self.ls, &self.frames }) |s| {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         }
+        for (self.tasks.items) |t| inline for (.{ &t.stack, &t.rstack, &t.marks, &t.ls, &t.frames }) |s| {
+            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
+        };
         try heap.collect(&.{std.mem.asBytes(self)});
     }
 
@@ -541,15 +553,20 @@ pub const Vm = struct {
                             .call => |w| {
                                 if (coverage.enabled) w.hits.* += 1;
                                 f.ip = ip;
+                                // the last call of a body: the frame goes first, so a
+                                // word that ends by calling itself runs in constant depth
+                                const tail = ip == ops.len;
+                                if (tail) self.popFrame();
                                 switch (w.impl) {
                                     .prim => |p| {
                                         try p(self);
                                         // call/if/times/while push a frame
-                                        if (frames.items.len != depth) continue :outer;
+                                        if (tail or frames.items.len != depth) continue :outer;
                                     },
                                     // defined words and closures always push one
                                     else => {
                                         try self.callWord(w);
+                                        if (tail and self.running != null) _ = try tasks_mod.interrupt(self);
                                         continue :outer;
                                     },
                                 }
@@ -563,8 +580,14 @@ pub const Vm = struct {
                     }
                     self.popFrame();
                 },
+                // `yield` or `sleep`: the task stops here, to be resumed (tasks.zig)
+                .pause => {
+                    self.popFrame();
+                    return;
+                },
                 // `times`: run the body n more times
                 .times => {
+                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     if (f.b.n <= 0) {
                         self.popFrame();
                         continue;
@@ -575,6 +598,7 @@ pub const Vm = struct {
                 // `loop`: the next index, until it reaches the limit (kept with the step
                 // in two local slots)
                 .counted => {
+                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     const limit = self.ls.items[f.base].int;
                     const step = self.ls.items[f.base + 1].int;
                     if (f.ip != 0) f.b.n = std.math.add(i64, f.b.n, step) catch {
@@ -588,6 +612,7 @@ pub const Vm = struct {
                 },
                 // `while`, part 1: run the condition
                 .while_cond => {
+                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     f.kind = .while_test;
                     try self.callClosure(f.a.q);
                 },
@@ -600,6 +625,16 @@ pub const Vm = struct {
                 },
             }
         }
+    }
+
+    /// Stop the running task once the primitive that asks has returned.
+    pub fn pushPause(self: *Vm) Error!void {
+        try self.pushFrame(.{ .kind = .pause });
+    }
+
+    /// Go on with a task's frames until it stops or ends.
+    pub fn resumeFrames(self: *Vm) Error!void {
+        try self.execute(0);
     }
 
     inline fn pushFrame(self: *Vm, f: Frame) Error!void {
@@ -754,6 +789,7 @@ pub const Vm = struct {
         self.ls.shrinkRetainingCapacity(@min(self.ls.items.len, self.top.names.items.len));
         self.fp = 0;
         self.frames.clearRetainingCapacity();
+        self.tasks.clearRetainingCapacity();
         self.order.clearRetainingCapacity();
         self.current = self.kernel;
     }
