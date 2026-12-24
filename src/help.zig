@@ -122,6 +122,7 @@ const kernel = [_]Entry{
     .{ "gc", "( -- )  free what nothing can reach any more" },
     .{ "mem", "( -- n )  bytes in use" },
     .{ "sleep", "( ms -- )  wait; in a task only the task waits" },
+    .{ "time", "( quot -- )  run it, then print how long it took" },
     .{ "clock-start", "( -- )  now is time 0 for `sleep-until`" },
     .{ "sleep-until", "( ms -- )  wait until ms after `clock-start`, without drifting" },
     .{ "spawn", "( quot -- )  a new task that will run quot, with stacks of its own" },

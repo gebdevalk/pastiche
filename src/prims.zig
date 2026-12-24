@@ -121,6 +121,7 @@ const table = [_]Entry{
     .{ "append-file", appendFile },
     .{ "sleep", sleep },
     .{ "clock-start", clockStart },
+    .{ "time", timeP },
     .{ "sleep-until", sleepUntil },
     // tasks
     .{ "spawn", spawnP },
@@ -1348,6 +1349,12 @@ pub fn nowNs() i128 {
     var ts: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &ts);
     return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+}
+
+/// ( quot -- )  run it, then say how long it took
+fn timeP(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    try vm.timed(q);
 }
 
 /// ( -- )  now is time 0 for `sleep-until`

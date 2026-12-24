@@ -1002,3 +1002,39 @@ test "save writes a file that loads again" {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "mine.pstc", .data = "1 drop\n" });
     try testing.expectError(error.Failed, expectFileOut("", try std.fmt.bufPrint(&two, "save \".zig-cache/tmp/{s}/mine.pstc\"", .{tmp.sub_path})));
 }
+
+test "an error inside words says which called which, and what was on the stack" {
+    try expectOutAndError(
+        "  in / \u{2190} inner \u{2190} outer\n  stack: 1 2",
+        ": inner 0 / ; : outer inner 1 + ; 1 2 5 outer",
+    );
+    try expectOutAndError("  in / \u{2190} '( ) in q\n  stack: 3", ": q dup 0 = '( 0 / ) '( drop ) if ; 3 0 q");
+    // nothing to add outside a definition
+    try expectOutAndError("", "1 0 /");
+}
+
+test "time runs a quotation and says how long it took" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try vm.eval(": w '( 1 2 + ) time ; w .");
+    const out = aw.written();
+    try testing.expect(std.mem.endsWith(u8, out, " ms\n3 "));
+}
+
+/// What a refused `src` adds after the line naming the error.
+fn expectOutAndError(expected: []const u8, src: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try testing.expect(!root.run(&vm, src, "error"));
+    const out = std.mem.trimEnd(u8, aw.written(), "\n");
+    const rest = if (std.mem.indexOfScalar(u8, out, '\n')) |i| out[i + 1 ..] else "";
+    try testing.expectEqualStrings(expected, rest);
+}
