@@ -3,13 +3,19 @@
 A Factor-flavoured Forth in Zig 0.16.
 
     zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
+    zig build -p ~/.local          install as ~/.local/bin/pastiche
+    zig build -Dreadline=false     without GNU readline: no history or completion
     zig build run                  the REPL (history and Tab completion on a terminal)
     zig build test --summary all   the tests
     zig build coverage             the tests, and the library words that never ran
     zig build -Doptimize=ReleaseFast && bash bench/run.sh 3
 
 `pastiche file.fth` runs a file (an error says `file:line:col`), no argument is the REPL, and
-`pastiche -i file.fth` runs the file and goes on at the prompt. Needs GNU readline (which is GPL).
+`pastiche -i file.fth` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
+with `-Dreadline=false`, GNU readline (which is GPL).
+
+The [language reference](docs/reference.md) says how it works, and [docs/words.md](docs/words.md)
+lists every word.
 
 ## The language
 
@@ -49,6 +55,9 @@ again) and inner lists, as `'[ ]` or `( )`.
 Names are case sensitive. A type is written as a keyword with a capital (`:Num`, `:Note`), so it is never
 mistaken for a word, a field or a type still unknown (`a`, `b`).
 
+**Tagged unions** are one of several variants: `union: :Shape circle :Num none ;`,
+`2 Shape.circle`, and `match` picks a quotation by variant.
+
 **Structs** have named fields of a declared kind (`:Num :Bool :Str :Kw :Vec :Map :Error :Any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
@@ -77,13 +86,13 @@ As in Zig, an error is a value with a name and nothing more, `error.no-note`, an
 exceptions: a word that can fail returns either its result or an error. `try` passes an error
 on by leaving the word, and `catch` puts a value in its place:
 
-    :: load ( path -- text ) path read-file try  "loaded\n" print ;
-    "song.txt" load  '( drop "" ) catch
+    :: slurp ( path -- text ) path read-file try  "loaded\n" print ;
+    "song.txt" slurp  '( drop "" ) catch
 
 `try` goes directly in a definition, not inside `'( )` or `[ ]`, and leaves the stack as it is,
 so keep what you still need in locals. `error?` asks whether a value is an error.
 
-`read-file` returns errors. A mistake in the program (a wrong type, an empty stack, an index
+`read-file`, `write-file`, `append-file`, `read-line` and `str>int` return errors. A mistake in the program (a wrong type, an empty stack, an index
 out of range, `fail`) still stops it, as a panic does in Zig; in a task it ends that task.
 
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
@@ -94,8 +103,7 @@ exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a deci
 holds the text. A definition is documented by its own comments: the `\` lines right above it, a
 comment on its first line and the `( a -- b )` there. Primitives are described in `src/help.zig`.
 
-`gc` frees what nothing can reach any more and `mem` gives the bytes in use. Nothing is collected
-behind your back.
+Memory is collected as it grows; `gc` collects at once and `mem` gives the bytes in use.
 
 ## Types
 
@@ -108,8 +116,8 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `:Num :Bool :Str :Kw :Vec :Box :Map :Record :Word :Quot :Error`. What vectors, boxes and maps hold is not
-  tracked; there are no `union`s yet.
+- The kinds are `:Num :Bool :Str :Kw :Vec :Box :Map :Record :Word :Quot :Error :Ok`. Of a vector only a
+  kind all its items share is tracked; what boxes and maps hold is not, and `match` is not checked.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
 - Code at the prompt is not checked, only definitions; redefining a word does not recheck its callers.
@@ -119,13 +127,15 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/vm.zig, lexer.zig, rational.zig   the interpreter
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
-    src/record.zig                        structs
+    src/record.zig                        structs and tagged unions
+    src/pure.zig                          the check behind `pure`
     src/tasks.zig                         tasks taking turns
     src/types.zig                         type inference
     src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions
     src/math.zig                          the `math` vocabulary
-    src/line.zig                          readline
+    src/line.zig, no_line.zig             readline, and the build without it
+    docs/                                 the reference and the word list
     forth/prelude.fth                     words written in the language
     editor/vscode-fth                     VS Code: highlighting, outline, go to definition
 

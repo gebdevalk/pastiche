@@ -76,6 +76,8 @@ const table = [_]Entry{
     .{ "mark>map", markMap },
     .{ "mark>struct", markStruct },
     .{ "field", fieldP },
+    .{ "variant", variantP },
+    .{ "match", matchP },
     .{ "nth", nth },
     .{ "conj", conj },
     .{ "pop-last", popLast },
@@ -91,19 +93,17 @@ const table = [_]Entry{
     .{ ">kw", toKw },
     .{ "kw>str", kwToStr },
     .{ "str-loose", strLoose },
-    .{ "starts-with?", startsWith },
     .{ "type-of", typeOf },
     // maps: they never change
-    .{ "<map>", newMap },
     .{ ">map", toMap },
     .{ "at", at },
     .{ "dissoc", dissoc },
     .{ "keys", keys },
-    .{ "values", values },
     // defining words
     .{ "define", define },
     .{ "immediate", immediateP },
     .{ "private", privateP },
+    .{ "pure", pureP },
     .{ "<private", privateOpenP },
     .{ "private>", privateCloseP },
     .{ "compile-word", compileWord },
@@ -127,7 +127,15 @@ const table = [_]Entry{
     .{ "run-tasks", runTasks },
     // errors are values
     .{ "catch", catchP },
-    .{ "error?", errorQ },
+    .{ "ok", okP },
+    // text, input, the program
+    .{ "split", splitP },
+    .{ "join", joinP },
+    .{ "trim", trimP },
+    .{ "read-line", readLine },
+    .{ "args", argsP },
+    .{ "exit", exitP },
+    .{ "load", loadP },
 };
 
 /// The syntax. These run while compiling, in whatever vocabulary resolves them.
@@ -137,6 +145,7 @@ const immediates = [_]Entry{
     .{ "{", openMap },
     .{ "}", closeCurly },
     .{ "struct:", structP },
+    .{ "union:", unionP },
     .{ "try", tryP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
@@ -167,16 +176,114 @@ fn openMap(vm: *Vm) Error!void {
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
-/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
-fn structP(vm: *Vm) Error!void {
-    const records = vm_mod.records;
-    if (vm.builders.items.len != 0) return error.Syntax;
+/// the `:Name` after `struct:` or `union:`, without its colon
+fn typeWritten(vm: *Vm) Error![]const u8 {
     const written = try vm.nextWordToken();
     if (written.len < 2 or written[0] != ':' or !std.ascii.isUpper(written[1])) {
         vm.err_token = "a type is written :Name, as in struct: :Note";
         return error.Syntax;
     }
-    const name = try vm.a.dupe(u8, written[1..]);
+    // the built-in kinds' names are taken: `type-of` gives them
+    for (std.enums.values(vm_mod.records.FieldKind)) |k| {
+        if (std.mem.eql(u8, vm_mod.records.typeName(k), written[1..])) return error.Syntax;
+    }
+    for ([_][]const u8{ "Box", "Record", "Word", "Quot", "Nil", "Int", "Rat", "Float", "Ok", "None" }) |taken| {
+        if (std.mem.eql(u8, taken, written[1..])) return error.Syntax;
+    }
+    return vm.a.dupe(u8, written[1..]);
+}
+fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
+    const records = vm_mod.records;
+    return for (std.enums.values(records.FieldKind)) |k| {
+        if (k != .none and written.len > 1 and written[0] == ':' and std.mem.eql(u8, records.typeName(k), written[1..])) break k;
+    } else null;
+}
+/// `union: :Name  variant :Kind  bare ... ;`: declare a tagged union, and the word
+/// `Name.variant` that makes each one
+fn unionP(vm: *Vm) Error!void {
+    const records = vm_mod.records;
+    if (vm.builders.items.len != 0) return error.Syntax;
+    const name = try typeWritten(vm);
+    var fields: std.ArrayList([]const u8) = .empty;
+    var kinds: std.ArrayList(records.FieldKind) = .empty;
+    var word = try vm.nextWordToken();
+    while (!std.mem.eql(u8, word, ";")) {
+        vm.err_token = word;
+        if (word[0] == ':') return error.Syntax;
+        const variant = try vm.intern(word);
+        for (fields.items) |f| if (f.ptr == variant.ptr) return error.Syntax;
+        try fields.append(vm.a, variant);
+        word = try vm.nextWordToken();
+        if (word.len > 1 and word[0] == ':') {
+            vm.err_token = word;
+            try kinds.append(vm.a, kindWritten(word) orelse return error.UnknownWord);
+            word = try vm.nextWordToken();
+        } else try kinds.append(vm.a, .none);
+    }
+    if (fields.items.len == 0) return error.Syntax;
+    const t = try vm.a.create(records.Type);
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .is_union = true };
+    for (fields.items, 0..) |f, i| {
+        const of = try vm.a.create(records.Record);
+        of.* = .{ .type = t, .values = &.{}, .tag = @intCast(i) };
+        const ops = try vm.a.dupe(vm_mod.Op, &.{ .{ .push = .{ .record = of } }, .{ .call = vm.kernel.words.get("variant").? } });
+        const code = try vm.a.create(vm_mod.Code);
+        code.* = .{ .ops = ops, .nslots = 0 };
+        (try vm.getOrCreateWord(try std.fmt.allocPrint(vm.a, "{s}.{s}", .{ name, f }))).impl = .{ .code = code };
+    }
+    try vm.structs.put(vm.a, name, t);
+}
+/// ( x? of -- union )  `of` says which variant, and whether it takes a value
+fn variantP(vm: *Vm) Error!void {
+    const of = switch (try vm.pop()) {
+        .record => |r| r,
+        else => return error.TypeMismatch,
+    };
+    if (!of.type.is_union) return error.TypeMismatch;
+    const kind = of.type.kinds[of.tag];
+    if (kind == .none) return vm.push(.{ .record = of });
+    const x = try vm.pop();
+    if (!kind.admits(x)) return error.TypeMismatch;
+    const r = try vm.a.create(vm_mod.records.Record);
+    r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
+    try vm.push(.{ .record = r });
+}
+/// ( union map -- ... )  run the quotation under the variant's keyword, on the value it
+/// carries. Every variant needs one, unless `:else` takes the rest and gets the union.
+fn matchP(vm: *Vm) Error!void {
+    const arms = try popMap(vm);
+    const x = try vm.pop();
+    const r = switch (x) {
+        .record => |r| if (r.type.is_union) r else return error.TypeMismatch,
+        else => return error.TypeMismatch,
+    };
+    const other = arms.get(.{ .kw = try vm.intern("else") });
+    var named: usize = 0;
+    var mine: ?Value = null;
+    for (r.type.fields, 0..) |f, i| {
+        const arm = arms.get(.{ .kw = f });
+        if (arm != null) named += 1 else if (other == null) {
+            vm.err_token = try std.fmt.allocPrint(vm.a, "match: no arm for {s}.{s}", .{ r.type.name, f });
+            return error.Failed;
+        }
+        if (i == r.tag) mine = arm;
+    }
+    if (arms.count != named + @intFromBool(other != null)) {
+        vm.err_token = try std.fmt.allocPrint(vm.a, "match: an arm that is no variant of {s}", .{r.type.name});
+        return error.Failed;
+    }
+    const arm = mine orelse other.?;
+    if (arm != .quot) return error.TypeMismatch;
+    if (mine != null) {
+        for (r.values) |v| try vm.push(v);
+    } else try vm.push(x);
+    try vm.callClosure(arm.quot);
+}
+/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
+fn structP(vm: *Vm) Error!void {
+    const records = vm_mod.records;
+    if (vm.builders.items.len != 0) return error.Syntax;
+    const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     while (true) {
@@ -187,9 +294,7 @@ fn structP(vm: *Vm) Error!void {
         const kind = try vm.nextWordToken();
         vm.err_token = kind;
         try fields.append(vm.a, field);
-        try kinds.append(vm.a, for (std.enums.values(records.FieldKind)) |k| {
-            if (kind.len > 1 and kind[0] == ':' and std.mem.eql(u8, records.typeName(k), kind[1..])) break k;
-        } else return error.UnknownWord);
+        try kinds.append(vm.a, kindWritten(kind) orelse return error.UnknownWord);
     }
     // every name is checked before any word is made, so a refused struct leaves none
     const accessors = try vm.a.alloc([]const u8, fields.items.len);
@@ -659,8 +764,82 @@ fn toStr(vm: *Vm) Error!void {
 }
 fn strToInt(vm: *Vm) Error!void {
     const s = try vm.popStr();
-    const n = std.fmt.parseInt(i64, s, 10) catch return error.TypeMismatch;
+    const n = std.fmt.parseInt(i64, s, 10) catch return vm.push(.{ .@"error" = try vm.intern("invalid-number") });
     try vm.push(.{ .int = n });
+}
+
+fn okP(vm: *Vm) Error!void {
+    try vm.push(.ok);
+}
+/// ( str sep -- vec )  the parts between each sep; an empty sep gives every byte
+fn splitP(vm: *Vm) Error!void {
+    const sep = try vm.popStr();
+    const s = try vm.popStr();
+    var parts: std.ArrayList(Value) = .empty;
+    if (sep.len == 0) {
+        for (0..s.len) |i| try parts.append(vm.a, .{ .str = s[i..][0..1] });
+    } else {
+        var it = std.mem.splitSequence(u8, s, sep);
+        while (it.next()) |p| try parts.append(vm.a, .{ .str = p });
+    }
+    try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, parts.items)));
+}
+/// ( vec sep -- str )
+fn joinP(vm: *Vm) Error!void {
+    const sep = try vm.popStr();
+    const v = try popVec(vm);
+    var out: std.ArrayList(u8) = .empty;
+    for (0..v.len) |i| {
+        const x = v.get(i);
+        if (x != .str) return error.TypeMismatch;
+        if (i != 0) try out.appendSlice(vm.a, sep);
+        try out.appendSlice(vm.a, x.str);
+    }
+    try vm.push(.{ .str = out.items });
+}
+/// ( str -- str )
+fn trimP(vm: *Vm) Error!void {
+    try vm.push(.{ .str = std.mem.trim(u8, try vm.popStr(), " \t\r\n") });
+}
+/// ( -- line )  without its newline; `error.end-of-input` when there is no more
+fn readLine(vm: *Vm) Error!void {
+    try vm.out.flush();
+    var line: std.ArrayList(u8) = .empty;
+    var byte: [1]u8 = undefined;
+    while (true) {
+        // a byte at a time: nothing past the line is taken from the input
+        const n = std.c.read(vm.input, &byte, 1);
+        if (n < 0) return error.FileFailed;
+        if (n == 0) {
+            if (line.items.len == 0) return vm.push(.{ .@"error" = try vm.intern("end-of-input") });
+            break;
+        }
+        if (byte[0] == '\n') break;
+        try line.append(vm.a, byte[0]);
+    }
+    try vm.push(.{ .str = line.items });
+}
+/// ( -- vec )  what the program was given on its command line
+fn argsP(vm: *Vm) Error!void {
+    var v: Vec = .empty;
+    for (vm.args) |x| v = try v.push(vm.a, .{ .str = x });
+    try vm.push(try vecValue(vm, v));
+}
+/// ( n -- )  end the program with this status
+fn exitP(vm: *Vm) Error!void {
+    vm.exit_code = std.math.cast(u8, try vm.popInt()) orelse return error.OutOfRange;
+    return error.Quit;
+}
+/// ( path -- )  run a source file; a relative path is from the file that says `load`
+fn loadP(vm: *Vm) Error!void {
+    const given = try vm.popStr();
+    const io = vm.io orelse return error.FileFailed;
+    const path = if (std.fs.path.isAbsolute(given) or vm.dir.len == 0) given else try std.fs.path.join(vm.a, &.{ vm.dir, given });
+    const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch {
+        vm.err_token = given;
+        return error.FileFailed;
+    };
+    try vm.load(path, src);
 }
 
 // ---------------------------------------------------------------- output --
@@ -761,7 +940,7 @@ fn assoc(vm: *Vm) Error!void {
             try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
         },
         .record => |r| {
-            if (key != .kw) return error.TypeMismatch;
+            if (key != .kw or r.type.is_union) return error.TypeMismatch;
             const i = r.type.find(key.kw) orelse return error.OutOfRange;
             if (!r.type.kinds[i].admits(x)) return error.TypeMismatch;
             const items = try vm.a.dupe(Value, r.values);
@@ -843,10 +1022,6 @@ fn mapOf(vm: *Vm, items: []const Value) Error!Value {
     }
     return mapValue(vm, m);
 }
-/// ( -- map )
-fn newMap(vm: *Vm) Error!void {
-    try vm.push(try mapValue(vm, .empty));
-}
 /// ( { k1 v1 k2 v2 ... } -- map )
 fn toMap(vm: *Vm) Error!void {
     try vm.push(try mapOf(vm, try itemsOf(vm, try popVec(vm))));
@@ -886,7 +1061,7 @@ fn fieldP(vm: *Vm) Error!void {
         .record => |r| r,
         else => return error.TypeMismatch,
     };
-    if (k != .kw) return error.TypeMismatch;
+    if (k != .kw or r.type.is_union) return error.TypeMismatch;
     try vm.push(r.values[r.type.find(k.kw) orelse return error.OutOfRange]);
 }
 
@@ -924,10 +1099,6 @@ fn side(vm: *Vm, comptime field: enum { key, value }) Error!void {
 /// ( map -- vec )
 fn keys(vm: *Vm) Error!void {
     try side(vm, .key);
-}
-/// ( map -- vec )
-fn values(vm: *Vm) Error!void {
-    try side(vm, .value);
 }
 // -------------------------------------------------------- defining words --
 
@@ -991,6 +1162,15 @@ fn immediateP(vm: *Vm) Error!void {
 /// `private` ( -- )  the word just defined is not exported by `use:`
 fn privateP(vm: *Vm) Error!void {
     (vm.last_def orelse return error.Syntax).private = true;
+}
+/// `pure` ( -- )  refuse the word just defined if anything it runs has an effect
+fn pureP(vm: *Vm) Error!void {
+    const w = vm.last_def orelse return error.Syntax;
+    if (try @import("pure.zig").impurity(vm, w)) |culprit| {
+        vm.err_token = try std.fmt.allocPrint(vm.a, "{s} is not pure: {s} has an effect", .{ w.name, culprit });
+        return error.Failed;
+    }
+    w.pure = true;
 }
 /// `<private` ... `private>`: the words defined between are private
 fn privateOpenP(vm: *Vm) Error!void {
@@ -1064,12 +1244,6 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( s prefix -- ? )
-fn startsWith(vm: *Vm) Error!void {
-    const p = try vm.popStr();
-    const s = try vm.popStr();
-    try vm.push(.{ .boolean = std.mem.startsWith(u8, s, p) });
-}
 /// ( x -- kw )  :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
@@ -1108,12 +1282,11 @@ fn errorValue(vm: *Vm, zig_name: []const u8) Error!Value {
 /// ( x quot -- x' )  Zig's `catch`: an error is handed to quot, anything else stays
 fn catchP(vm: *Vm) Error!void {
     const q = try vm.popQuot();
-    const x = try vm.peek();
-    if (x == .@"error") try vm.callClosure(q);
-}
-/// ( x -- ? )
-fn errorQ(vm: *Vm) Error!void {
-    try vm.push(.{ .boolean = try vm.pop() == .@"error" });
+    switch (try vm.peek()) {
+        .@"error" => try vm.callClosure(q),
+        .ok => _ = try vm.pop(),
+        else => {},
+    }
 }
 
 /// ( text path -- )  write a file
@@ -1121,7 +1294,8 @@ fn writeFile(vm: *Vm) Error!void {
     const path = try vm.popStr();
     const text = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
-    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return error.FileFailed;
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    try vm.push(.ok);
 }
 
 /// ( text path -- )  add to the end of a file, made if it is not there
@@ -1129,10 +1303,11 @@ fn appendFile(vm: *Vm) Error!void {
     const path = try vm.popStr();
     const text = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
-    const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch return error.FileFailed;
+    const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
     defer file.close(io);
-    const end = file.length(io) catch return error.FileFailed;
-    file.writePositionalAll(io, text, end) catch return error.FileFailed;
+    const end = file.length(io) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    file.writePositionalAll(io, text, end) catch |e| return vm.push(try errorValue(vm, @errorName(e)));
+    try vm.push(.ok);
 }
 
 fn sleep(vm: *Vm) Error!void {

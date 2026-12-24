@@ -8,9 +8,11 @@ const std = @import("std");
 // know when a step doesn't need to be re-run).
 /// The library: Zig in src/, the Forth prelude in forth/ embedded by name.
 /// With `coverage`, the VM counts how often each word runs (src/coverage.zig).
-fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, expose: bool) *std.Build.Module {
+fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, readline: bool, expose: bool) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(bool, "coverage", coverage);
+    options.addOption(bool, "readline", readline);
+    options.addOption([]const u8, "version", @import("build.zig.zon").version);
     const config: std.Build.Module.CreateOptions = .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
@@ -19,7 +21,7 @@ fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: boo
     const mod = if (expose) b.addModule("pastiche", config) else b.createModule(config);
     mod.addOptions("build_options", options);
     // line editing for the REPL on a terminal (src/line.zig)
-    mod.linkSystemLibrary("readline", .{});
+    if (readline) mod.linkSystemLibrary("readline", .{});
     mod.addAnonymousImport("prelude.fth", .{ .root_source_file = b.path("forth/prelude.fth") });
     return mod;
 }
@@ -44,7 +46,8 @@ pub fn build(b: *std.Build) void {
     // to our consumers. We must give it a name because a Zig package can expose
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
-    const mod = pasticheModule(b, target, false, true);
+    const readline = b.option(bool, "readline", "line editing with GNU readline (default: true)") orelse true;
+    const mod = pasticheModule(b, target, false, readline, true);
     // Here we define an executable. An executable needs to have a root module
     // which needs to expose a `main` function. While we could add a main function
     // to the module defined above, it's sometimes preferable to split business
@@ -165,7 +168,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("test/tests.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "pastiche", .module = pasticheModule(b, target, true, false) }},
+            .imports = &.{.{ .name = "pastiche", .module = pasticheModule(b, target, true, readline, false) }},
         }),
     });
     const run_cov_tests = b.addRunArtifact(cov_tests);

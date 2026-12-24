@@ -392,7 +392,7 @@ test "words that were never exercised" {
     try expectOut("m kernel\n", "in: m in: kernel use: m vocabs");
     // strings to numbers
     try expectOut("42 -7 ", "\"42\" str>int . \"-7\" str>int .");
-    try expectErr(error.TypeMismatch, "\"x\" str>int");
+    try expectOut("error.invalid-number ", "\"x\" str>int .");
     // leaving
     try expectErr(error.Quit, "1 bye 2");
 }
@@ -800,4 +800,106 @@ test "try leaves the word, catch puts a value in place of an error" {
 test "read-file returns an error" {
     try expectFileOut("error.file-not-found ", "\"no/such/file\" read-file .");
     try expectFileOut("none ", ":: load ( path -- text ) path read-file try \"loaded \" print ; \"no/such/file\" load '( drop \"none \" ) catch print");
+}
+
+test "memory is collected without being asked" {
+    // millions of vectors, one in ten thousand kept
+    try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i conj kept ! ) '( [ i i i ] drop ) if ) loop " ++
+        "mem 200000000 < . kept @ length . kept @ last 2990000 = .");
+}
+
+test "words that can fail leave ok or an error" {
+    try expectFileOut("error.file-not-found ", "\"x\" \"no/such/dir/file\" write-file .");
+    try expectFileOut("saved ", ":: save ( path -- r ) \"x\" path write-file try \"saved \" print ok ; \".zig-cache/tmp/w\" save '( drop ) catch");
+    try expectOut("ok :Ok 1 ", "ok dup . type-of . 1 ok '( drop 2 ) catch .");
+    // nothing is left by `try` when all went well
+    try expectOut("1 ", ": f ok try 1 ; f .");
+}
+
+test "split, join, trim and lines" {
+    try expectOut("[\"a\" \"b\" \"\"] a+b+ ", "\"a,b,\" \",\" split dup . \"+\" join .");
+    try expectOut("[\"a\" \"b\"] ", "\"a\\nb\\n\" lines .");
+    try expectOut("[] [\"a\" \"b\"] x ", "\"\" lines . \"ab\" \"\" split . \"  x \" trim .");
+}
+
+test "read-line reads lines until the input ends" {
+    var fds: [2]std.posix.fd_t = undefined;
+    try testing.expectEqual(0, std.c.pipe(&fds));
+    const text = "one\ntwo";
+    _ = std.c.write(fds[1], text, text.len);
+    _ = std.c.close(fds[1]);
+    defer _ = std.c.close(fds[0]);
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    vm.input = fds[0];
+    try vm.eval("read-line . read-line . read-line .");
+    try testing.expectEqualStrings("one two error.end-of-input ", aw.written());
+}
+
+test "load runs a file, and files it loads are found from where it is" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.fth", .data = "\"b.fth\" load : twice double double ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b.fth", .data = ": double 2 * ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "open.fth", .data = ": never-ended 1" });
+    var buf: [256]u8 = undefined;
+    const dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    var src: [1024]u8 = undefined;
+    try expectFileOut("12 ", try std.fmt.bufPrint(&src, "\"{s}/a.fth\" load 3 twice .", .{dir}));
+    var src2: [1024]u8 = undefined;
+    try testing.expectError(error.Syntax, expectFileOut("", try std.fmt.bufPrint(&src2, "\"{s}/open.fth\" load", .{dir})));
+    try testing.expectError(error.FileFailed, expectFileOut("", "\"no/such.fth\" load"));
+}
+
+test "a tagged union is one of its variants, and match picks by it" {
+    const shape = "union: :Shape circle :Num label :Str none ; " ++
+        ": show ( s -- ) { :circle '( dup * . ) :label '( print ) :none '( \"-\" print ) } match ; ";
+    try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
+    try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
+        "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
+    try expectOut("1 Shape.none ", shape ++ "Shape.none { :circle '( drop ) :else '( 1 . . ) } match");
+    try expectErr(error.TypeMismatch, shape ++ "\"x\" Shape.circle");
+    try expectErr(error.Failed, shape ++ "Shape.none { :circle '( ) :label '( ) } match");
+    try expectErr(error.Failed, shape ++ "Shape.none { :square '( ) :else '( ) } match");
+    try expectErr(error.TypeMismatch, shape ++ "#Shape{ 1 }");
+    try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
+    try expectErr(error.Syntax, "union: Shape a ;");
+}
+
+test "what a later quotation and a vector's items are is checked" {
+    const bad = error.TypeMismatch;
+    try expectErr(bad, ": f '( 1 \"a\" + drop ) spawn ;");
+    try expectErr(bad, ": f '( 1 + drop ) spawn ;");
+    try expectErr(bad, ": f error.x '( 1 + ) catch ;");
+    try expectErr(bad, ": f [ \"a\" \"b\" ] 0 nth 1 + ;");
+    try expectErr(bad, ": f [ ] \"a\" conj 0 nth 1 + ;");
+    try expectErr(bad, ": f [ 1 2 ] pop-last nip \"x\" concat ;");
+    try expectErr(bad, "union: :U n :Num ; : f \"x\" U.n ;");
+    // mixed items, and vectors a branch or a loop changes, are left alone
+    try expectOut("2 ", ": f [ 1 \"a\" ] 0 nth 1 + ; f .");
+    try expectOut("b", ": f '( [ 1 ] ) '( [ \"b\" ] ) if 0 nth ; false f print");
+    try expectOut("a!", ": f [ 1 ] 1 '( \"a\" conj ) times 1 nth \"!\" concat ; f print");
+    try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
+}
+
+test "pure refuses a word that has an effect" {
+    try expectOut("9 [1 4] 6 ", ": sq dup * ; pure : squares '( sq ) map ; pure : total 0 '( + ) fold ; pure " ++
+        "3 sq . [ 1 2 ] squares . [ 1 2 3 ] total .");
+    try expectOut("0 ", ": down dup 0 = '( ) '( 1 - down ) if ; pure 5 down .");
+    try expectErr(error.Failed, ": say \"x\" print ; pure");
+    try expectErr(error.Failed, ": f '( . ) call ; pure");
+    try expectErr(error.Failed, ": say . ; : f say ; pure");
+    try expectErr(error.Failed, "variable n : f n @ ; pure");
+    try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
+}
+
+test "words written in the language, and the names types may not take" {
+    try expectOut("true false false true ", "\"abc\" \"ab\" starts-with? . \"abc\" \"b\" starts-with? . \"a\" \"ab\" starts-with? . \"a\" \"\" starts-with? .");
+    try expectOut("[1 2] true {} ", "{ :a 1 :b 2 } values sort . error.x error? . <map> .");
+    try expectErr(error.Syntax, "struct: :Num a :Num ;");
+    try expectErr(error.Syntax, "union: :Error a ;");
 }

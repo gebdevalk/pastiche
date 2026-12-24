@@ -14,6 +14,7 @@ pub const rational = @import("rational.zig");
 pub const coverage = @import("coverage.zig");
 pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
+const prims = @import("prims.zig");
 const tasks_mod = @import("tasks.zig");
 const types = @import("types.zig");
 pub const records = @import("record.zig");
@@ -43,6 +44,8 @@ const max_depth = 5000;
 const stack_size = 1024; // data stack, values
 const rstack_size = 256; // return stack (`>r`), values
 const marks_size = 64; // open `{` marks
+/// the heap may grow to this before the first collection, and never collects below it
+const gc_floor = 128 << 20;
 const locals_size = 16384; // locals frames, values (all live frames together)
 
 // ---------------------------------------------------------------- values --
@@ -67,6 +70,8 @@ pub const Value = union(enum) {
     /// An error, as in Zig: a name and nothing more (`error.file-not-found`). Words
     /// return it like any value; names are interned as keywords are.
     @"error": []const u8,
+    /// what a word that can fail and has nothing to give leaves when it did not
+    ok,
     word: *Word,
     nil,
 };
@@ -158,11 +163,12 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             break :blk true;
         },
         .record => |x| blk: {
-            if (b != .record or b.record.type != x.type) break :blk false;
+            if (b != .record or b.record.type != x.type or b.record.tag != x.tag) break :blk false;
             for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
         .nil => b == .nil,
+        .ok => b == .ok,
     };
 }
 
@@ -222,6 +228,8 @@ pub const Word = struct {
     imm: bool = false,
     /// Visible to its own vocabulary only: `use:` does not export it.
     private: bool = false,
+    /// Checked by `pure` to have no effect.
+    pure: bool = false,
     /// What `help` shows: the definition's comments and first line, or a
     /// primitive's description (help.zig).
     doc: []const u8 = "",
@@ -304,6 +312,21 @@ pub const Vm = struct {
     running: ?*tasks_mod.Task = null,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
+    /// what the program was started with, and how it is to end
+    args: []const []const u8 = &.{},
+    quit: bool = false,
+    exit_code: u8 = 0,
+    /// where `read-line` reads
+    input: std.posix.fd_t = 0,
+    /// the directory of the source being run, for `load`
+    dir: []const u8 = "",
+    /// how many `load`s are running, and where the innermost one failed
+    loading: usize = 0,
+    load_note: []const u8 = "",
+
+    /// bytes in use at which to collect
+    gc_limit: usize = gc_floor,
+
     /// when the running task is to be interrupted
     slice_end: i128 = 0,
 
@@ -364,6 +387,18 @@ pub const Vm = struct {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         };
         try heap.collect(&.{std.mem.asBytes(self)});
+    }
+
+    /// Collect once the heap has doubled since the last time. Called only between two
+    /// operations, where every live value is on a stack or in a frame.
+    inline fn maybeCollect(self: *Vm) Error!void {
+        if (self.heap) |heap| if (heap.used >= self.gc_limit) {
+            const began = prims.nowNs();
+            try self.collect();
+            // the pause is not the running task's doing, so its turn is that much longer
+            if (self.running != null) self.slice_end += prims.nowNs() - began;
+            self.gc_limit = @max(gc_floor, heap.used *| 2);
+        };
     }
 
     // ---- stack helpers ----
@@ -556,8 +591,10 @@ pub const Vm = struct {
                         ip += 1;
                         switch (op) {
                             .push => |v| try self.push(v),
-                            .@"try" => if (try self.peek() == .@"error") {
-                                ip = @intCast(ops.len);
+                            .@"try" => switch (try self.peek()) {
+                                .@"error" => ip = @intCast(ops.len),
+                                .ok => self.stack.items.len -= 1,
+                                else => {},
                             },
                             .call => |w| {
                                 if (coverage.enabled) w.hits.* += 1;
@@ -575,6 +612,7 @@ pub const Vm = struct {
                                     // defined words and closures always push one
                                     else => {
                                         try self.callWord(w);
+                                        try self.maybeCollect();
                                         if (tail and self.running != null) _ = try tasks_mod.interrupt(self);
                                         continue :outer;
                                     },
@@ -596,6 +634,7 @@ pub const Vm = struct {
                 },
                 // `times`: run the body n more times
                 .times => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     if (f.b.n <= 0) {
                         self.popFrame();
@@ -607,6 +646,7 @@ pub const Vm = struct {
                 // `loop`: the next index, until it reaches the limit (kept with the step
                 // in two local slots)
                 .counted => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     const limit = self.ls.items[f.base].int;
                     const step = self.ls.items[f.base + 1].int;
@@ -621,6 +661,7 @@ pub const Vm = struct {
                 },
                 // `while`, part 1: run the condition
                 .while_cond => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     f.kind = .while_test;
                     try self.callClosure(f.a.q);
@@ -779,6 +820,41 @@ pub const Vm = struct {
         while (try lx.next(self.a)) |tok| try self.feed(tok);
     }
 
+    /// `load`: run a file's source inside the program that asks for it. Its `use:` and
+    /// `in:` end with it.
+    pub fn load(self: *Vm, path: []const u8, src: []const u8) Error!void {
+        const saved = try self.saveVocabs();
+        const dir = self.dir;
+        const private = self.private_mode;
+        const open = .{ self.builders.items.len, self.braces.items.len, self.data.open.items.len };
+        self.dir = std.fs.path.dirname(path) orelse "";
+        self.loading += 1;
+        defer {
+            self.loading -= 1;
+            self.dir = dir;
+            self.private_mode = private;
+            self.restoreVocabs(saved);
+        }
+        errdefer {
+            self.builders.shrinkRetainingCapacity(open[0]);
+            self.braces.shrinkRetainingCapacity(open[1]);
+            self.data.open.shrinkRetainingCapacity(open[2]);
+        }
+        errdefer |e| if (e != error.Quit and self.load_note.len == 0) self.noteLoad(path, src);
+        try self.eval(src);
+        if (self.builders.items.len != open[0] or self.braces.items.len != open[1] or self.data.open.items.len != open[2]) {
+            self.err_token = "unterminated definition, quotation or bracket";
+            return error.Syntax;
+        }
+    }
+
+    fn noteLoad(self: *Vm, path: []const u8, src: []const u8) void {
+        const off = @min(self.err_offset, src.len);
+        const ln = std.mem.count(u8, src[0..off], "\n") + 1;
+        const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
+        self.load_note = std.fmt.allocPrint(self.a, "  in {s}:{d}:{d}", .{ path, ln, col }) catch "";
+    }
+
     /// True while a `:`, `'(` or bracket is still open.
     pub fn incomplete(self: *const Vm) bool {
         return self.builders.items.len != 0 or self.data.open.items.len != 0 or self.braces.items.len != 0;
@@ -799,6 +875,7 @@ pub const Vm = struct {
         self.fp = 0;
         self.frames.clearRetainingCapacity();
         self.tasks.clearRetainingCapacity();
+        self.load_note = "";
         self.order.clearRetainingCapacity();
         self.current = self.kernel;
     }
@@ -840,6 +917,7 @@ pub const Vm = struct {
         // `#note{` opens a struct
         if (w.len > 2 and w[0] == '#' and w[w.len - 1] == '{') {
             const t = self.structs.get(w[1 .. w.len - 1]) orelse return error.UnknownWord;
+            if (t.is_union) return error.TypeMismatch;
             return self.openBrace(.{ .record = t });
         }
         const found = self.lookup(w);
@@ -961,6 +1039,11 @@ pub const Vm = struct {
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
         const scope = self.currentScope();
+        // the names at the top belong to the prompt and the file it started with
+        if (self.loading != 0 and self.builders.items.len == 0) {
+            self.err_token = ":> at the top of a loaded file";
+            return error.Syntax;
+        }
         const idx = try scope.declare(self.a, name);
         if (self.builders.items.len == 0) {
             // top-level frame grows as locals are declared
@@ -1112,7 +1195,14 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .boolean => |b| try w.writeAll(if (b) "true" else "false"),
         .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
         .quot => try w.writeAll("'( ... )"),
-        .record => |r| {
+        // as it is written: the value, then the variant's word
+        .record => |r| if (r.type.is_union) {
+            for (r.values) |x| {
+                try writeValueDepth(w, x, true, depth + 1);
+                try w.writeByte(' ');
+            }
+            try w.print("{s}.{s}", .{ r.type.name, r.type.fields[r.tag] });
+        } else {
             try w.print("#{s}{{", .{r.type.name});
             for (r.values, 0..) |x, i| {
                 if (i != 0) try w.writeByte(' ');
@@ -1143,6 +1233,7 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .@"error" => |n| try w.print("error.{s}", .{n}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
         .nil => try w.writeAll("nil"),
+        .ok => try w.writeAll("ok"),
     }
 }
 
