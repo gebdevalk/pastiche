@@ -28,6 +28,24 @@ fn stripPrompt(line: []const u8) []const u8 {
     return rest;
 }
 
+fn asStrings(a: std.mem.Allocator, args: []const [:0]const u8) ![]const []const u8 {
+    const out = try a.alloc([]const u8, args.len);
+    for (out, args) |*x, y| x.* = y;
+    return out;
+}
+
+const usage =
+    \\usage: pastiche [-i] [file ...] [-- argument ...]
+    \\
+    \\With no file, a prompt. Files are run in order; -i goes on at the prompt afterwards.
+    \\What follows -- is what `args` gives. A file starting with #! takes all that follows
+    \\it as its arguments.
+    \\
+    \\  --version   print the version
+    \\  --help      print this
+    \\
+;
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
@@ -45,24 +63,48 @@ pub fn main(init: std.process.Init) !void {
     try pastiche.loadPrelude(&vm);
 
     const args = try init.minimal.args.toSlice(arena);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--version")) {
+        return out.print("pastiche {s}\n", .{pastiche.version});
+    }
+    if (args.len > 1 and (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))) {
+        return out.writeAll(usage);
+    }
     // `-i`: run the files, then go on at the prompt
     const interactive = args.len > 1 and std.mem.eql(u8, args[1], "-i");
-    const files = args[if (interactive) 2 else @min(args.len, 1)..];
+    var files = args[if (interactive) 2 else @min(args.len, 1)..];
+    // what follows `--` is for the program; a `#!` script gets all that follows it
+    for (files, 0..) |a, i| if (std.mem.eql(u8, a, "--")) {
+        vm.args = try asStrings(arena, files[i + 1 ..]);
+        files = files[0..i];
+        break;
+    };
     if (files.len > 0) {
-        for (files) |path| {
-            const src = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 << 20));
+        for (files, 0..) |path, i| {
+            var src: []const u8 = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 << 20));
+            var last = false;
+            if (std.mem.startsWith(u8, src, "#!")) {
+                // the line stays, empty, so that line numbers hold
+                src = src[std.mem.indexOfScalar(u8, src, '\n') orelse src.len ..];
+                if (i == 0) {
+                    vm.args = try asStrings(arena, files[1..]);
+                    last = true;
+                }
+            }
+            vm.dir = std.fs.path.dirname(path) orelse "";
+            defer vm.dir = "";
             // a file's `use:` and `in:` end with the file
             const saved = try vm.saveVocabs();
             defer vm.restoreVocabs(saved);
             if (!pastiche.run(&vm, src, path)) {
                 try out.flush();
-                std.process.exit(1);
+                std.process.exit(if (vm.quit) vm.exit_code else 1);
             }
             if (vm.incomplete()) {
                 try out.print("{s}: unterminated definition, quotation or bracket\n", .{path});
                 try out.flush();
                 std.process.exit(1);
             }
+            if (last) break;
         }
         try out.flush();
         if (!interactive) {
@@ -108,6 +150,10 @@ pub fn main(init: std.process.Init) !void {
         try out.writeAll(printed);
         if (printed.len > 0 and printed[printed.len - 1] != '\n') try out.writeByte('\n');
         if (ok and !vm.incomplete()) try out.writeAll("ok\n");
+        if (vm.quit) {
+            try out.flush();
+            std.process.exit(vm.exit_code);
+        }
     }
     try out.writeByte('\n');
 }

@@ -1,6 +1,9 @@
 //! Structs: named fields of declared kinds, never changed. `struct: :Note pitch :Num dur :Num ;`
 //! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
+//!
+//! Tagged unions are one of several variants, each with a value of a declared kind or with
+//! none: `union: :Shape circle :Num none ;`, `5 Shape.circle`, and `match` picks by variant.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Value = vm_mod.Value;
@@ -21,6 +24,8 @@ pub const FieldKind = enum {
     map,
     @"error",
     any,
+    /// a union's variant that carries no value; not written
+    none,
 
     pub fn admits(k: FieldKind, v: Value) bool {
         return switch (k) {
@@ -32,6 +37,7 @@ pub const FieldKind = enum {
             .map => v == .map,
             .@"error" => v == .@"error",
             .any => true,
+            .none => false,
         };
     }
 };
@@ -41,6 +47,8 @@ pub const Type = struct {
     /// interned, so a field is found by its address
     fields: []const []const u8,
     kinds: []const FieldKind,
+    /// a tagged union: `fields` are its variants
+    is_union: bool = false,
 
     pub fn find(t: *const Type, field: []const u8) ?usize {
         for (t.fields, 0..) |f, i| if (f.ptr == field.ptr) return i;
@@ -51,4 +59,6 @@ pub const Type = struct {
 pub const Record = struct {
     type: *const Type,
     values: []const Value,
+    /// which variant of a union this is
+    tag: u32 = 0,
 };

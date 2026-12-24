@@ -5,7 +5,8 @@
 //! It is gradual. A definition is refused only for a mistake it is certain of; where the
 //! types cannot be followed (`define`, `pick` with a computed number, branches that leave
 //! different stacks, recursion with no way out) the word is left unchecked and runs as
-//! it always did. What a vector, box or map holds is not tracked.
+//! it always did. Of what a vector holds only a kind they all share is tracked; what a box or
+//! map holds is not.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
@@ -14,7 +15,7 @@ const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error" };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error", ok };
 
 /// What stopped an inference.
 const Stop = error{
@@ -43,6 +44,8 @@ const Item = struct {
     name: ?[]const u8 = null,
     /// which struct it is, when that is known
     of: ?*const records.Type = null,
+    /// what every item of a vector is, when that is known
+    elem: ?Kind = null,
 };
 
 /// a type variable: bound to another one, or possibly to a kind
@@ -215,13 +218,23 @@ const Checker = struct {
             .str => c.item(.str),
             .kw => |k| .{ .ty = try c.fresh(.kw), .name = k },
             .@"error" => c.item(.@"error"),
-            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type },
-            .vec => c.item(.vec),
+            // `lit` is the variant, for a union
+            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type, .lit = r.tag },
+            .vec => |x| blk: {
+                var elem: ?Kind = null;
+                for (0..x.len) |i| {
+                    const k = valueKind(x.get(i)) orelse break :blk try c.item(.vec);
+                    if (i != 0 and elem != k) break :blk try c.item(.vec);
+                    elem = k;
+                }
+                break :blk .{ .ty = try c.fresh(.vec), .elem = elem };
+            },
             .box => c.item(.box),
             .map => c.item(.map),
             .word => c.item(.word),
             // nil stands for "none" of anything
             .nil => c.item(null),
+            .ok => c.item(.ok),
             .quot => |q| blk: {
                 const curried = try c.a.alloc(Item, q.curried.len);
                 for (curried, q.curried) |*x, y| x.* = try c.literal(y);
@@ -245,7 +258,7 @@ const Checker = struct {
                 .@"try" => {
                     const x = try c.pop();
                     if (c.kindOf(x.ty) == .@"error") return error.Diverge;
-                    try c.push(x);
+                    if (c.kindOf(x.ty) != .ok) try c.push(x);
                 },
                 .local_get => |i| {
                     if (i >= locals.len) return c.giveUp("a local from outside");
@@ -374,12 +387,14 @@ const Checker = struct {
         }
         for (x.stack.items, y.stack.items) |*p, q| {
             const same = c.find(p.ty) == c.find(q.ty);
+            if (p.elem != q.elem) p.elem = null;
             if (same and sameQuot(p.*, q)) continue;
             const kp = kindIn(bound[0], p.ty);
             const kq = kindIn(bound[1], q.ty);
             p.* = .{
                 .ty = if (same) p.ty else try c.fresh(if (kp == kq) kp else null),
                 .quot = if (sameQuot(p.*, q)) p.quot else null,
+                .elem = p.elem,
             };
         }
         c.state = x;
@@ -425,13 +440,45 @@ const Checker = struct {
     fn forget(c: *Checker, before: []Item, after: []const Item, after_kinds: []const ?Kind) Stop!void {
         const n = @min(before.len, after.len);
         for (before[0..n], after[0..n], after_kinds[0..n]) |*p, q, k| {
+            if (p.elem != q.elem) p.elem = null;
             if (p.ty == q.ty) continue;
             const same = k != null and c.kindOf(p.ty) == k;
             p.* = .{
                 .ty = if (same) p.ty else try c.fresh(null),
                 .of = if (p.of == q.of) p.of else null,
+                .elem = p.elem,
             };
         }
+    }
+
+    // ---- quotations that run later ----
+
+    /// Run `q` to see whether it can work, on a stack of its own or on what is here with
+    /// `top` pushed, then forget what that did. Only a certain mistake is reported.
+    fn trial(c: *Checker, q: Item, top: ?Item, alone: bool) Stop!?Item {
+        const before, const vars = try c.save();
+        const inputs = c.inputs.items.len;
+        defer {
+            c.unbind(vars);
+            c.inputs.shrinkRetainingCapacity(inputs);
+            c.state = before;
+        }
+        if (alone) c.state = .{ .used = before.used } else c.state = .{
+            .stack = try before.stack.clone(c.a),
+            .rstack = try before.rstack.clone(c.a),
+            .marks = try before.marks.clone(c.a),
+            .used = before.used,
+        };
+        if (top) |x| try c.push(x);
+        c.apply(q) catch |e| switch (e) {
+            error.Clash, error.OutOfMemory => return e,
+            error.Unknown, error.Diverge => return null,
+        };
+        if (alone and c.state.used != before.used) {
+            c.why = "a task starts with an empty stack";
+            return error.Clash;
+        }
+        return c.state.stack.getLastOrNull();
     }
 
     // ---- primitives ----
@@ -549,8 +596,22 @@ const Checker = struct {
             .close, .close_map => {
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `{`");
+                var out = try c.item(if (op == .close) .vec else .map);
+                const given = c.state.stack.items[mark..];
+                if (op == .close and !c.loose) {
+                    // `lit` 0 says it is empty, so `conj` decides what it holds
+                    if (given.len == 0) out.lit = 0;
+                    for (given, 0..) |x, i| {
+                        const k = c.kindOf(x.ty);
+                        if (i != 0 and k != out.elem) {
+                            out.elem = null;
+                            break;
+                        }
+                        out.elem = k;
+                    }
+                }
                 c.state.stack.shrinkRetainingCapacity(mark);
-                try c.push(try c.item(if (op == .close) .vec else .map));
+                try c.push(out);
             },
             .assoc => {
                 const value = try c.pop();
@@ -594,6 +655,47 @@ const Checker = struct {
                 }
                 try c.push(try c.item(kind));
             },
+            .catch_ => {
+                const handler = try c.popKind(.quot);
+                const x = try c.pop();
+                // the handler gets an error, whether or not one is ever there
+                if (handler.quot != null) _ = try c.trial(handler, try c.item(.@"error"), false);
+                // `ok` is dropped; an error's place is taken by what the handler gives
+                if (c.kindOf(x.ty) != .ok) try c.push(try c.item(null));
+            },
+            .spawn => {
+                const task = try c.popKind(.quot);
+                if (task.quot != null) _ = try c.trial(task, null, true);
+            },
+            .nth => {
+                _ = try c.popKind(.num);
+                const v = try c.popKind(.vec);
+                try c.push(try c.item(v.elem));
+            },
+            .conj => {
+                const x = try c.pop();
+                const v = try c.popKind(.vec);
+                // an empty literal takes the kind of what is put in it
+                const k = c.kindOf(x.ty);
+                try c.push(.{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null });
+            },
+            .pop_last => {
+                const v = try c.popKind(.vec);
+                try c.push(.{ .ty = v.ty, .elem = v.elem });
+                try c.push(try c.item(v.elem));
+            },
+            .variant => {
+                const of = try c.pop();
+                const t = of.of orelse return c.giveUp("a union not named in the source");
+                const kind = t.kinds[@intCast(of.lit orelse return c.giveUp("a variant not named in the source"))];
+                if (kind != .none) {
+                    const x = try c.pop();
+                    if (fieldKind(kind)) |k| try c.need(x.ty, k);
+                }
+                var out = try c.item(.record);
+                out.of = t;
+                try c.push(out);
+            },
             .fail => {
                 _ = try c.popKind(.str);
                 return error.Diverge;
@@ -601,6 +703,19 @@ const Checker = struct {
         }
     }
 };
+
+fn valueKind(v: Value) ?Kind {
+    return switch (v) {
+        .int, .rat, .float => .num,
+        .boolean => .bool,
+        .str => .str,
+        .kw => .kw,
+        .vec => .vec,
+        .map => .map,
+        .@"error" => .@"error",
+        else => null,
+    };
+}
 
 fn fieldKind(k: records.FieldKind) ?Kind {
     return switch (k) {
@@ -611,7 +726,7 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .vec => .vec,
         .map => .map,
         .@"error" => .@"error",
-        .any => null,
+        .any, .none => null,
     };
 }
 
@@ -638,11 +753,12 @@ fn kindLetter(ch: u8) ?Kind {
         'v' => .vec,
         'x' => .box,
         'm' => .map,
+        'o' => .ok,
         else => null,
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail, catch_, spawn, nth, conj, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -654,7 +770,9 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>struct", .make }, .{ "field", .field },
-    .{ "fail", .fail },          .{ "assoc", .assoc },
+    .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
+    .{ "spawn", .spawn },        .{ "nth", .nth },               .{ "conj", .conj },
+    .{ "pop-last", .pop_last },  .{ "variant", .variant },
 });
 
 const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
@@ -669,17 +787,18 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "concat", "s s -- s" },     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
     .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
     .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
-    .{ "nth", "v n -- ." },        .{ "conj", "v . -- v" },    .{ "pop-last", "v -- v ." },
     .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
     .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
-    .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" }, .{ "starts-with?", "s s -- b" },
-    .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "v -- m" },
+    .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" },
+    .{ "type-of", ". -- k" },       .{ ">map", "v -- m" },
     .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
-    .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
+ .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
-    .{ "write-file", "s s --" },   .{ "append-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
-    .{ "sleep-until", "n --" },    .{ "spawn", ". --" },       .{ "yield", "--" },
-    .{ "run-tasks", "--" },      .{ "error?", ". -- b" },     .{ "catch", ". . -- ." },
+    .{ "write-file", "s s -- o" },   .{ "append-file", "s s -- o" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
+    .{ "sleep-until", "n --" },    .{ "yield", "--" },
+    .{ "run-tasks", "--" },      .{ "ok", "-- o" },
+    .{ "split", "s s -- v" },      .{ "join", "v s -- s" },     .{ "trim", "s -- s" },
+    .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
 });
 
 /// those of `math` that are not `n -- n`

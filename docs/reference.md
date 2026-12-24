@@ -1,0 +1,165 @@
+# Pastiche language reference
+
+Pastiche is a stack language: words take their inputs from a stack and leave their results
+there. `3 4 + .` prints `7`. Every word is listed in [words.md](words.md); at the prompt
+`help name` and `apropos text` do the same.
+
+## Running
+
+    pastiche                      a prompt
+    pastiche a.fth b.fth          run files, in order
+    pastiche -i a.fth             run, then go on at the prompt
+    pastiche a.fth -- x y         `args` gives [ "x" "y" ]
+
+A file that starts with `#!` is a script: all that follows its name is its arguments.
+`exit` ends the program with a status. An error in a file says `file:line:column` and ends
+with status 1.
+
+`"path" load` runs another source file. A relative path is looked for beside the file that
+says `load`. Its `use:` and `in:` end with it.
+
+## Values
+
+| Write | Type | |
+|---|---|---|
+| `42` `-7` | `:Int` | whole number |
+| `1/4` | `:Rat` | exact fraction |
+| `0.5` | `:Float` | decimal; arithmetic with one gives one, `exact` makes a fraction |
+| `true` `false` | `:Bool` | |
+| `"text"` | `:Str` | |
+| `:name` | `:Kw` | keyword |
+| `[ 1 2 3 ]` | `:Vec` | vector |
+| `{ :pitch 60 }` | `:Map` | keys and values in turn |
+| `'( dup * )` | `:Quot` | quotation |
+| `error.name` | `:Error` | an error |
+| `ok` | `:Ok` | done, with nothing to give |
+| `nil` | `:Nil` | no value |
+
+What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
+read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
+
+Values never change. `conj`, `assoc`, `dissoc` and `pop-last` give a new vector or map that
+shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
+writes it and `+!` adds to it. `variable name` makes a named box and `constant` a named value.
+In collection words the collection lies deepest: `( vec i x -- vec' )`.
+
+## Words and locals
+
+    : square ( x -- y )  dup * ;
+    :: between ( x lo hi -- ? )  x lo >=  x hi <=  and ;
+    : twice  dup + :> d  d ;
+
+`:: name ( a b -- c )` names the inputs, and `:> name` names a value inside a word.
+
+## Quotations and control
+
+`'( ... )` holds code back; `call` runs it. A quotation sees only the stack and its own
+names, so values are handed to it with `curry`, and named with a header:
+`'( x | x x * )`.
+
+    5 0 > '( "yes" ) '( "no" ) if print
+    3 0 '( i . ) loop                      \ 0 1 2, `j` and `k` are the loops around
+    3 '( "la " print ) times
+    [ 1 2 3 ] '( 2 * ) map .              \ also filter, fold, each
+
+`when`, `unless`, `while`, `dip`, `keep`, `bi` and `tri` are in [words.md](words.md).
+
+## Types
+
+A type is written `:Name`. `type-of` gives a value's type as a keyword.
+
+### Structs
+
+    struct: :Note  pitch :Num  dur :Num ;
+    #Note{ 60 1/4 } .pitch .               \ 60
+    #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}
+
+A field's kind is one of `:Num :Bool :Str :Kw :Vec :Map :Error :Any`.
+
+### Tagged unions
+
+    union: :Shape  circle :Num  square :Num  none ;
+
+A variant has a value of a kind, or none. `Name.variant` makes one:
+`2 Shape.circle`, `Shape.none`. `match` takes a map from variants to quotations and runs the
+one for the value, which gets what the variant carries:
+
+    : area ( shape -- n )
+        { :circle '( dup * 3 * )  :square '( dup * )  :none '( 0 ) } match ;
+    2 Shape.circle area .                  \ 12
+
+Every variant needs an arm, unless `:else` takes the rest; its quotation gets the whole
+union. A missing arm, or one that names no variant, stops the program, whichever variant was
+matched.
+
+### What is checked
+
+A definition's types are inferred as it is made; `type name` shows them:
+
+    : square dup * ;  type square          \ square ( :Num -- :Num )
+
+A definition that can never work is refused: `: bad "a" 1 + ;`. That covers struct fields,
+variants, the items of a vector when they are all of one kind, and quotations handed to
+`spawn` and `catch`. It is gradual: what cannot be followed is left unchecked, and `type`
+says why. Not checked: what boxes and maps hold, `match`, code at the prompt, and the
+`( a -- b )` you write.
+
+## Pure words
+
+    : cube  dup dup * * ; pure
+
+`pure` refuses the word just defined if anything it runs has an effect: output, input,
+files, time, tasks, chance or boxes. A quotation written in the word is checked too. One the
+word is handed is not: a pure word is as pure as the quotations it is given. The check is
+made once; redefining a word it calls does not repeat it.
+
+## Errors
+
+As in Zig, an error is a value with a name, `error.no-note`, and there are no exceptions. A
+word that can fail leaves its result or an error; with nothing to give it leaves `ok`.
+
+    :: announce ( path -- ok )  path read-file try  print  ok ;
+    "no-such-file" announce  '( drop "nothing to read\n" print ) catch
+
+`try` leaves the word at once when the top is an error, keeping the stack as it is, and
+drops an `ok`. It stands directly in a definition, not in `'( )` or `[ ]`. `catch` replaces
+an error by what its quotation gives, drops an `ok`, and leaves other values alone.
+
+`read-file`, `write-file`, `append-file`, `read-line` and `str>int` leave errors. A mistake
+in the program (a wrong type, an empty stack, an index out of range, `fail`) stops it.
+
+## Text and input
+
+`concat`, `substr`, `split`, `join`, `trim`, `lines`, `starts-with?`, `>str` and `str>int`
+work on strings. `length` and `substr` count bytes. `read-line` gives a line of input, or
+`error.end-of-input`:
+
+    : echo ( -- )  read-line dup error? '( drop ) '( print cr echo ) if ;
+
+## Tasks
+
+`spawn` makes a task of a quotation and `run-tasks` runs the tasks until each has ended:
+
+    '( 4 '( "kick " print 500 sleep ) times ) spawn
+    '( 8 '( "hat " print 250 sleep ) times ) spawn
+    run-tasks
+
+A task starts with an empty stack (`curry` hands it values); tasks share through boxes. They
+take turns at `yield`, `sleep` and `sleep-until`, and one that runs for more than a
+millisecond is interrupted between loop passes or at a word's last call. In a task `sleep`
+counts from when the task last meant to wake, so voices do not drift. An error ends the task
+it happens in; the others go on.
+
+A word whose last act is to call a word takes no extra depth, so it may call itself for ever.
+
+## Vocabularies
+
+`in: name` puts new words in a vocabulary, `use: name` searches one, `unuse:` stops.
+`vocab/word` names a word of any vocabulary, and after `refer vocab as k` so does `k/word`.
+`private`, and `<private ... private>`, keep words from being exported. `use: math` brings in
+the mathematical words.
+
+## Memory
+
+Memory is collected by itself as it grows. `gc` collects at once and `mem` gives the bytes in
+use.

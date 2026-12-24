@@ -1,0 +1,93 @@
+//! Pure words. `: sq dup * ; pure` checks, once, that nothing the word runs has an effect:
+//! no output or input, files, time, tasks, chance, or boxes. A quotation written in the
+//! word is checked with it. One the word is handed is not: a pure word is as pure as the
+//! quotations it is given.
+const std = @import("std");
+const vm_mod = @import("vm.zig");
+const Vm = vm_mod.Vm;
+const Value = vm_mod.Value;
+const Word = vm_mod.Word;
+const Code = vm_mod.Code;
+
+/// The kernel's primitives without effects; `math` is without them altogether. Any other
+/// primitive is taken to have one.
+const clean: std.StaticStringMap(void) = .initComptime(blk: {
+    const names = [_][]const u8{
+        "dup",    "drop",         "swap",      "over",          "pick",        "depth",   ">r",
+        "r>",     "r@",           "+",         "-",             "*",           "/",       "mod",
+        "gcd",    "lcm",          "sort",      "sort-by",       "ident?",      "ratio",   "exact",
+        "floor",  "numerator",    "denominator", "=",           "<",           "and",     "or",
+        "not",    "nil",          "true",      "false",         "call",        "if",      "times",
+        "while",  "loop",         "+loop",     "i",             "j",           "k",       "curry",
+        "length", "concat",       "substr",    ">str",          "str>int",     "mark",    "mark>vec",
+        "mark>map", "mark>struct", "field",    "variant",       "match",       "nth",     "conj",
+        "pop-last", "assoc",      ">kw",       "kw>str",        "str-loose",   
+        "type-of", ">map",      "at",            "dissoc",      "keys",    
+        "fail",   "catch",        "ok",            "split",       "join",    "trim",
+    };
+    var out: [names.len]struct { []const u8 } = undefined;
+    for (&out, names) |*o, n| o.* = .{n};
+    break :blk out;
+});
+
+/// Library words that keep a box of their own to build a result, which no caller sees.
+const trusted = [_][]const u8{ "each", "map", "filter", "fold", "iota" };
+
+const Check = struct {
+    vm: *Vm,
+    seen: std.ArrayList(*const Code) = .empty,
+    /// what has the effect
+    culprit: []const u8 = "",
+
+    fn word(c: *Check, w: *const Word) error{OutOfMemory}!bool {
+        if (w.pure) return true;
+        for (trusted) |t| if (c.vm.kernel.words.get(t) == w) return true;
+        c.culprit = w.name;
+        switch (w.impl) {
+            .code => |body| return c.code(body),
+            .closure => |cl| {
+                for (cl.curried) |v| if (!try c.value(v)) return false;
+                return c.code(cl.code);
+            },
+            .prim => {
+                if (c.vm.kernel.words.get(w.name) == w) return clean.has(w.name);
+                const m = c.vm.vocabs.get("math") orelse return false;
+                return m.words.get(w.name) == w;
+            },
+            .undefined, .immediate => return false,
+        }
+    }
+
+    fn code(c: *Check, body: *const Code) error{OutOfMemory}!bool {
+        for (c.seen.items) |x| if (x == body) return true;
+        try c.seen.append(c.vm.a, body);
+        for (body.ops) |op| switch (op) {
+            .push => |v| if (!try c.value(v)) return false,
+            .call => |w| if (!try c.word(w)) return false,
+            else => {},
+        };
+        return true;
+    }
+
+    fn value(c: *Check, v: Value) error{OutOfMemory}!bool {
+        switch (v) {
+            .quot => |q| {
+                for (q.curried) |x| if (!try c.value(x)) return false;
+                return c.code(q.code);
+            },
+            // what a box holds can change between two calls
+            .box => {
+                c.culprit = "a box";
+                return false;
+            },
+            .word => |w| return c.word(w),
+            else => return true,
+        }
+    }
+};
+
+/// What keeps `w` from being pure, or null when nothing does.
+pub fn impurity(vm: *Vm, w: *const Word) error{OutOfMemory}!?[]const u8 {
+    var c: Check = .{ .vm = vm };
+    return if (try c.word(w)) null else c.culprit;
+}

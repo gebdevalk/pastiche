@@ -1,0 +1,222 @@
+# Words
+
+Written by `docs/gen-words.py` from what `help` says.
+
+## Words
+
+| Word | Takes and leaves | |
+|---|---|---|
+| `!` | `( x box -- )` | store x in a box |
+| `'(` | `( -- quot )` | start a quotation; it sees only the stack and its own names |
+| `'[` | `( -- arr )` | start a data list, read as written |
+| `(` | `( -- )` | a comment up to `)` |
+| `)` | `( -- )` | end a quotation |
+| `*` | `( a b -- product )` | multiply |
+| `+` | `( a b -- sum )` | add |
+| `+!` | `( n box -- )` | add n to what a box holds |
+| `+loop` | `( limit start step quot -- )` | loop by a step, not 0; a negative one counts down: 0 5 -1 '( i . ) +loop |
+| `-` | `( a b -- diff )` | subtract |
+| `.` | `( x -- )` | print, then a space |
+| `.s` | `( -- )` | show the stack |
+| `/` | `( a b -- q )` | divide; two whole numbers give a whole number (`7 2 /` is 3) |
+| `0=` |  | x is zero |
+| `1+` |  | one more |
+| `1-` |  | one less |
+| `2drop` |  | remove the top two |
+| `2dup` |  | copy the top two |
+| `3drop` |  | remove the top three |
+| `:` | `( -- )` | `: name ... ;` defines a word |
+| `::` | `( -- )` | `:: name ( a b -- c ) ... ;` defines a word with named inputs |
+| `:>` | `( x -- )` | `:> name` names a value inside a word |
+| `;` | `( -- )` | end a definition |
+| `<` | `( a b -- ? )` | a is less than b |
+| `<=` | `( a b -- ? )` | a is not greater than b |
+| `<>` | `( a b -- ? )` | a and b differ |
+| `<box>` | `( x -- box )` | a place for a value that changes |
+| `<map>` | `( -- map )` | an empty map |
+| `<private` | `( -- )` | the words defined up to `private>` are private |
+| `=` | `( a b -- ? )` | equal in value |
+| `>` | `( a b -- ? )` | Comparisons all derive from `<`, `=` and `not` |
+| `>=` | `( a b -- ? )` | a is not less than b |
+| `>kw` | `( str -- kw )` | a string as a keyword |
+| `>map` | `( vec -- map )` | keys and values in turn |
+| `>r` | `( x -- )` | move the top item to the return stack |
+| `>str` | `( x -- s )` | as `.` would print it |
+| `?` | `( box -- )` | print what a box holds |
+| `@` | `( box -- x )` | Boxes are the mutable cells. `variable` makes a word that pushes its box, and `@` `!` `+!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. |
+| `[` | `( -- )` | start a vector: [ 1 2 3 ] |
+| `\` | `( -- )` | a comment to the end of the line |
+| `]` | `( -- )` | end a vector |
+| `abs` |  | the value without its sign |
+| `and` | `( a b -- c )` | both |
+| `append` | `( a b -- c )` | a, then the items of b |
+| `append-file` | `( text path -- ok\|error )` | add to the end of a file |
+| `apropos` | `( -- )` | `apropos text` lists words whose name or description holds text |
+| `args` | `( -- vec )` | what the program was given on its command line |
+| `assoc` | `( coll key x -- new )` | an item of a vector, a key of a map or a field of a struct, replaced |
+| `at` | `( map key -- val ? )` | val is nil when the key is missing |
+| `at-or` | `( map key default -- v )` | the value under key, or default |
+| `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
+| `bye` | `( -- )` | leave |
+| `call` | `( quot -- )` | run a quotation |
+| `catch` | `( x quot -- x' )` | if x is an error, quot ( err -- value ) gives a value for it |
+| `chars-at` | `( s c -- arr )` | where the character c is in s |
+| `clock-start` | `( -- )` | now is time 0 for `sleep-until` |
+| `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
+| `compile-word` | `( word -- )` | append a call to the body being compiled |
+| `concat` | `( a b -- c )` | two strings joined |
+| `conj` | `( vec x -- vec' )` | a new vector with x at the end |
+| `constant` | `( n "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
+| `cr` | `( -- )` | new line |
+| `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
+| `define` | `( name quot -- )` | create or redefine a word at run time |
+| `denominator` | `( n -- int )` | the lower part of a fraction |
+| `depth` | `( -- n )` | how many items are on the stack |
+| `dip` | `( x quot -- x )` | Factor-style dataflow combinators |
+| `dissoc` | `( map key -- map' )` | a new map without the key |
+| `drop` | `( x -- )` | remove the top item |
+| `dup` | `( x -- x x )` | copy the top item |
+| `each` | `( arr quot -- )` | run quot on every item |
+| `each-pair` | `( m quot -- )` | run quot ( value key -- ) for every entry of a map |
+| `emit` | `( n -- )` | print the character with code n |
+| `error?` | `( x -- ? )` | is it an error, `error.name` |
+| `exact` | `( x -- x' )` | a decimal as the fraction it stands for (0.9 is 9/10) |
+| `exit` | `( n -- )` | end the program with status n |
+| `fail` | `( msg -- )` | stop with an error |
+| `false` | `( -- ? )` | falsehood |
+| `field` | `( struct key -- x )` | a field of a struct |
+| `filter` | `( vec quot -- vec' )` | the items for which quot leaves true |
+| `first` | `( arr -- x )` | the first item |
+| `floor` | `( x -- n )` | the whole number not above x |
+| `floor-mod` | `( a b -- r )` | rounding: `floor` towards minus infinity, `nearest` to the closest whole number |
+| `fold` | `( arr init quot -- acc )` | combine the items, starting from init |
+| `gc` | `( -- )` | free what nothing can reach any more |
+| `gcd` | `( a b -- g )` | greatest common divisor |
+| `help` | `( -- )` | `help name` shows what a word does |
+| `i` | `( -- n )` | the index of the loop running now (loop, +loop) |
+| `ident?` | `( str -- ? )` | a name: a letter, then letters, digits and _ |
+| `if` | `( flag then else -- )` | run one of two quotations |
+| `immediate` | `( -- )` | make the word just defined run while compiling |
+| `in:` | `( -- )` | `in: name` puts new words there |
+| `iota` | `( n -- vec )` | the numbers 0 to n-1 |
+| `j` | `( -- n )` | the index of the loop around the one running now |
+| `join` | `( vec sep -- str )` | the strings with sep between them |
+| `k` | `( -- n )` | the index of the loop two around the one running now |
+| `keep` | `( x quot -- x )` | run quot on x, then put x back on top |
+| `key?` | `( map key -- ? )` | Collections |
+| `keys` | `( map -- vec )` | the keys, in no particular order |
+| `kw>str` | `( kw -- str )` | a keyword as a string |
+| `last` | `( arr -- x )` | the last item |
+| `lcm` | `( a b -- l )` | least common multiple |
+| `length` | `( seq -- n )` | items in a string, vector or map |
+| `lines` | `( str -- vec )` | the lines of a text; a last newline ends the last line and starts no other |
+| `load` | `( path -- )` | run a source file, found from the file that loads it |
+| `loop` | `( limit start quot -- )` | run quot for each number from start up to, not including, limit; i gives it: 3 0 '( i . ) loop |
+| `map` | `( vec quot -- vec' )` | a new vector of quot applied to each item |
+| `mark` | `( -- )` | start collecting values |
+| `mark>map` | `( k v ... -- map )` | keys and values since the mark |
+| `mark>struct` | `( ... of -- struct )` | the fields since the mark |
+| `mark>vec` | `( ... -- vec )` | what was pushed since the mark |
+| `match` | `( union map -- ... )` | run the quotation for the variant, `:else` for the rest |
+| `max` |  | the larger of two |
+| `mem` | `( -- n )` | bytes in use |
+| `min` |  | the smaller of two |
+| `mod` | `( a b -- r )` | remainder of whole numbers |
+| `nearest` | `( x -- n )` | the nearest whole number |
+| `negate` |  | change the sign |
+| `nil` | `( -- nil )` | no value |
+| `nip` |  | remove the second item |
+| `not` | `( a -- b )` | the opposite |
+| `nth` | `( vec i -- x )` | the item at i, from 0 |
+| `numerator` | `( n -- int )` | the upper part of a fraction |
+| `ok` | `( -- ok )` | done, with nothing to give; `try` and `catch` drop it |
+| `or` | `( a b -- c )` | either |
+| `over` | `( a b -- a b a )` | copy the second item to the top |
+| `parse-name` | `( -- name )` | read the next token from the input |
+| `peek-name` | `( -- name )` | the next token, left in the input |
+| `pick` | `( n -- x )` | copy the item n below the top: 0 pick is dup |
+| `pick-one` | `( ? a b -- a\|b )` | a when the flag is true, else b |
+| `pop-last` | `( vec -- vec' x )` | a new vector without the last item, and that item |
+| `postpone` | `( -- )` | `postpone name`: when this word runs, it compiles name |
+| `print` | `( x -- )` | print |
+| `private` | `( -- )` | `use:` does not export the word just defined |
+| `private>` | `( -- )` | end of a private section |
+| `pure` | `( -- )` | check that the word just defined has no effect |
+| `r>` | `( -- x )` | take it back from the return stack |
+| `r@` | `( -- x )` | copy the top of the return stack |
+| `random` | `( -- r )` | a fraction in [0, 1) |
+| `ratio` | `( n d -- n/d )` | the exact fraction |
+| `read-file` | `( path -- text )` | a whole file, or an error such as error.file-not-found |
+| `read-line` | `( -- line )` | a line of input, or error.end-of-input |
+| `refer` | `( -- )` | `refer name as k` allows k/word |
+| `rot` | `( a b c -- b c a )` | Stack words built from the kernel's dup drop swap over >r r> |
+| `run-tasks` | `( -- )` | run the spawned tasks until each has come to its end |
+| `seed` | `( n -- )` | the same n gives the same random numbers |
+| `set-box` | `( x box -- )` | change what it holds |
+| `sleep` | `( ms -- )` | wait; in a task only the task waits |
+| `sleep-until` | `( ms -- )` | wait until ms after `clock-start`, without drifting |
+| `sort` | `( vec -- sorted )` | in the order of `<` |
+| `sort-by` | `( vec keys -- vec' )` | the items in the order of their keys; equal keys keep their order |
+| `spawn` | `( quot -- )` | a new task that will run quot, with stacks of its own |
+| `split` | `( str sep -- vec )` | the parts between each sep |
+| `starts-with?` | `( s prefix -- ? )` | s begins with prefix |
+| `str-loose` | `( s -- s' )` | lower case without - _ or spaces, to compare names loosely |
+| `str>int` | `( s -- n )` | read a whole number |
+| `struct:` | `( -- )` | `struct: :Name field :Kind ... ;` declares a struct and `.field` words |
+| `substr` | `( s start len -- sub )` | part of a string |
+| `sum` | `( arr -- n )` | the items added up |
+| `swap` | `( a b -- b a )` | exchange the top two |
+| `times` | `( n quot -- )` | run quot n times |
+| `tri` | `( x p q r -- ... )` | apply p, q and r to the same x |
+| `trim` | `( str -- str )` | without blanks at either end |
+| `true` | `( -- ? )` | truth |
+| `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |
+| `tuck` |  | copy the top item below the second |
+| `type` | `( -- )` | `type name` shows the inferred types of what a word takes and leaves |
+| `type-of` | `( x -- kw )` | :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name |
+| `unbox` | `( box -- x )` | what it holds |
+| `union:` | `( -- )` | `union: :Name variant :Kind bare ... ;` declares a tagged union and `Name.variant` words |
+| `unless` | `( cond quot -- )` | run quot when cond is false |
+| `unuse:` | `( -- )` | `unuse: name` stops searching it |
+| `use:` | `( -- )` | `use: name` searches a vocabulary's words |
+| `values` | `( map -- vec )` | the values, in the order of `keys` |
+| `variable` | `( "name" -- )` | `variable name`: a box called name, holding 0 |
+| `variant` | `( x of -- union )` | what a `Name.variant` word runs |
+| `vocabs` | `( -- )` | print the search order |
+| `when` | `( cond quot -- )` | Conditionals are quotation based |
+| `while` | `( cond-quot body-quot -- )` | run the body for as long as the condition leaves true |
+| `words` | `( -- )` | list the words in reach |
+| `write-file` | `( text path -- ok\|error )` | write a file |
+| `yield` | `( -- )` | in a task: let the others that are due run first |
+| `{` | `( -- )` | start a map, keys and values in turn: { :a 1 } |
+| `}` | `( -- )` | end a map, or a struct |
+
+## `math`
+
+| Word | Takes and leaves | |
+|---|---|---|
+| `acos` | `( x -- y )` | arc cosine |
+| `asin` | `( x -- y )` | arc sine |
+| `atan` | `( x -- y )` | arc tangent |
+| `atan2` | `( y x -- angle )` | the angle of the point x,y |
+| `cbrt` | `( x -- root )` | cube root |
+| `ceiling` | `( x -- n )` | the whole number not below x |
+| `cos` | `( x -- y )` | cosine, in radians |
+| `cosh` | `( x -- y )` | hyperbolic cosine |
+| `e` | `( -- x )` | 2.71828... |
+| `exp` | `( x -- y )` | e to the x |
+| `gamma` | `( x -- y )` | the gamma function |
+| `hypot` | `( a b -- c )` | the long side of a right triangle |
+| `ln` | `( x -- y )` | natural logarithm |
+| `log-base` | `( x base -- y )` | logarithm to any base |
+| `log10` | `( x -- y )` | logarithm to base 10 |
+| `log2` | `( x -- y )` | logarithm to base 2 |
+| `pi` | `( -- x )` | 3.14159... |
+| `pow` | `( x n -- x^n )` | power, exact for a whole exponent |
+| `sin` | `( x -- y )` | sine, in radians |
+| `sinh` | `( x -- y )` | hyperbolic sine |
+| `sqrt` | `( x -- root )` | square root, exact for a square |
+| `tan` | `( x -- y )` | tangent, in radians |
+| `tanh` | `( x -- y )` | hyperbolic tangent |
+| `tau` | `( -- x )` | two pi |
+| `trunc` | `( x -- n )` | x without its fraction |
