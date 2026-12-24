@@ -164,6 +164,24 @@ A word whose last act is to call a word takes no extra depth, so it may call its
 `private`, and `<private ... private>`, keep words from being exported. `use: math` brings in
 the mathematical words.
 
+## Editing at the prompt
+
+`see name` prints the source of a word, `see :Name` of a struct or union. `edit name` opens
+that source in `$VISUAL` or `$EDITOR` (else `vi`) and loads what you save; a new name starts
+from a template. With VS Code, use `EDITOR="code --wait"`.
+
+    edit area          \ change the word, save, quit
+    edit               \ the last one again
+
+A mistake in the new text is reported and leaves the stack and the old word as they were;
+`edit` then reopens your text. Words that call an edited word use the new one, but are not
+type-checked again.
+
+`save "song.pstc"` writes the structs, unions, words, constants and variables defined so far,
+in an order that loads. It does not keep the values variables have now, nor code typed outside
+a definition, nor comments typed on their own line at the prompt. It writes over only a file
+that `save` wrote.
+
 ## Memory
 
 Memory is collected by itself as it grows. `gc` collects at once and `mem` gives the bytes in

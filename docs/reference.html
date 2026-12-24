@@ -182,10 +182,13 @@
     pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
     table { border-collapse: collapse; display: block; overflow-x: auto; }
     th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav.pages { display: flex; gap: 1.4em; white-space: nowrap; overflow-x: auto; padding: 0 0 .6em; margin-bottom: 1.5em; border-bottom: 1px solid var(--line); }
+    nav.pages a[aria-current] { font-weight: 700; color: var(--ink); text-decoration: none; }
     nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
   </style>
 </head>
 <body>
+<nav class="pages"><a href="../README.html">Intro</a><a href="../docs/tutorial.html">Tutorial</a><a href="../docs/reference.html" aria-current="page">Reference</a><a href="../docs/words.html">Words</a><a href="../editor/vscode-pastiche/README.html">Editor</a><a href="../docs/zig-vs-pstc.html">Internals</a></nav>
 <nav id="TOC" role="doc-toc">
 <ul>
 <li><a href="#pastiche-language-reference"
@@ -204,6 +207,8 @@ id="toc-quotations-and-control">Quotations and control</a></li>
 input</a></li>
 <li><a href="#tasks" id="toc-tasks">Tasks</a></li>
 <li><a href="#vocabularies" id="toc-vocabularies">Vocabularies</a></li>
+<li><a href="#editing-at-the-prompt"
+id="toc-editing-at-the-prompt">Editing at the prompt</a></li>
 <li><a href="#memory" id="toc-memory">Memory</a></li>
 </ul></li>
 </ul>
@@ -423,6 +428,23 @@ may call itself for ever.</p>
 <code>private</code>, and <code>&lt;private ... private&gt;</code>, keep
 words from being exported. <code>use: math</code> brings in the
 mathematical words.</p>
+<h2 id="editing-at-the-prompt">Editing at the prompt</h2>
+<p><code>see name</code> prints the source of a word,
+<code>see :Name</code> of a struct or union. <code>edit name</code>
+opens that source in <code>$VISUAL</code> or <code>$EDITOR</code> (else
+<code>vi</code>) and loads what you save; a new name starts from a
+template. With VS Code, use <code>EDITOR="code --wait"</code>.</p>
+<pre><code>edit area          \ change the word, save, quit
+edit               \ the last one again</code></pre>
+<p>A mistake in the new text is reported and leaves the stack and the
+old word as they were; <code>edit</code> then reopens your text. Words
+that call an edited word use the new one, but are not type-checked
+again.</p>
+<p><code>save "song.pstc"</code> writes the structs, unions, words,
+constants and variables defined so far, in an order that loads. It does
+not keep the values variables have now, nor code typed outside a
+definition, nor comments typed on their own line at the prompt. It
+writes over only a file that <code>save</code> wrote.</p>
 <h2 id="memory">Memory</h2>
 <p>Memory is collected by itself as it grows. <code>gc</code> collects
 at once and <code>mem</code> gives the bytes in use.</p>

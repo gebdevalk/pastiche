@@ -924,3 +924,81 @@ test "a quotation reads the locals around it, as they were when it was made" {
     try expectErr(error.TypeMismatch, ": f \"a\" to s '( s 1 + ) call ;");
     try expectOut("6 ", ":: sum-by ( v k -- n ) v 0 '( k * + ) fold ; pure [ 1 1 1 ] 2 sum-by .");
 }
+
+test "see prints a definition as it was written" {
+    try expectOut("\\ doubles\n: dbl  2 * ; pure\n", "\\ doubles\n: dbl  2 * ; pure\nsee dbl");
+    try expectOut("see is built in\n", "see see");
+    try expectOut("struct: :P x :Num ;\n", "struct: :P x :Num ; see :P");
+    try expectOut("120 constant tempo\n", "120 constant tempo\nsee tempo");
+    try expectOut(": a  1 ; immediate\n", ": a  1 ; immediate see a");
+}
+
+test "a definition over several inputs keeps all of its text" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try vm.eval("1 drop : f");
+    try vm.eval("  dup *");
+    try vm.eval("; see f");
+    try testing.expectEqualStrings(": f\n  dup *\n;\n", aw.written());
+}
+
+/// Run `steps` in one VM with `editor` as the editor, and compare all it printed.
+fn expectEdit(expected: []const u8, editor: []const u8, steps: []const []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    vm.io = testing.io;
+    try root.loadPrelude(&vm);
+    for (steps) |s| {
+        vm.editor = editor;
+        try vm.eval(s);
+    }
+    try testing.expectEqualStrings(expected, aw.written());
+}
+
+test "edit reads the word back, and callers see the new one" {
+    try expectEdit("6 9 : sq  dup * ;\n", "sed -i 's/dup +/dup */'", &.{ ": sq  dup + ; : f sq ; 3 f .", "edit sq 3 f . see sq" });
+    // the stack is kept, and what is not changed is left alone
+    try expectEdit("unchanged\n7 ", "true", &.{": g ; 7 edit g ."});
+    // a new word, from the template
+    try expectEdit("42 ", "sed -i 's/^    $/    42/'", &.{"edit answer answer ."});
+    // in the vocabulary it came from
+    try expectEdit("5 ", "sed -i 's/4/5/'", &.{ "in: v : n 4 ; in: kernel", "edit v/n v/n ." });
+}
+
+test "a mistake in an edit costs neither the stack nor the old word" {
+    try expectEdit(
+        "error: unknown word: 'nope'\n  in edit:1:6\n`edit` takes it up again\n1 1 2 ",
+        "sed -i 's/ 1 / nope /;t;s/nope/2/'",
+        &.{ ": g  1 ; 1 edit g . g .", "edit g g ." },
+    );
+}
+
+test "a failing editor changes nothing" {
+    try testing.expectError(error.Failed, expectEdit("", "false", &.{": g 1 ; edit g"}));
+    try testing.expectError(error.Failed, expectEdit("", "true", &.{"edit dup"}));
+}
+
+test "save writes a file that loads again" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/s.pstc", .{tmp.sub_path});
+    var one: [1024]u8 = undefined;
+    // `a` is redefined to call a word made after it, which must then come first
+    const src = try std.fmt.bufPrint(&one, "struct: :P x :Num ; : a 1 ; : b a a + ; variable n 5 n ! : c n @ ; " ++
+        "in: v : d 10 ; in: kernel use: v : e d b + ; : a c ; save \"{s}\"", .{path});
+    var two: [1024]u8 = undefined;
+    var out: [1024]u8 = undefined;
+    try expectFileOut(try std.fmt.bufPrint(&out, "7 definitions saved to {s}\n", .{path}), src);
+    try expectFileOut("20 #P{3} ", try std.fmt.bufPrint(&two, "\"{s}\" load 0 n ! 5 n ! e . #P{{ 3 }} .", .{path}));
+    // only a file save wrote is written over
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "mine.pstc", .data = "1 drop\n" });
+    try testing.expectError(error.Failed, expectFileOut("", try std.fmt.bufPrint(&two, "save \".zig-cache/tmp/{s}/mine.pstc\"", .{tmp.sub_path})));
+}
