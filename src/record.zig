@@ -19,6 +19,7 @@ pub const FieldKind = enum {
     kw,
     vec,
     map,
+    @"error",
     any,
 
     pub fn admits(k: FieldKind, v: Value) bool {
@@ -29,6 +30,7 @@ pub const FieldKind = enum {
             .kw => v == .kw,
             .vec => v == .vec,
             .map => v == .map,
+            .@"error" => v == .@"error",
             .any => true,
         };
     }

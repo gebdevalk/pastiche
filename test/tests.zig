@@ -775,3 +775,28 @@ test "a word that ends by calling itself runs in constant depth" {
 test "tasks survive a collection" {
     try expectFileOut("[1 2] [1 2] ", "'( [ 1 2 ] yield . ) spawn '( [ 1 2 ] gc yield gc . ) spawn run-tasks");
 }
+
+test "an error is a named value" {
+    try expectOut("error.no-note :Error true false ", "error.no-note dup . dup type-of . error? . 1 error? .");
+    try expectOut("true false ", "error.a error.a = . error.a error.b = .");
+    try expectOut("[error.a] ", "'[ error.a ] .");
+}
+
+test "try leaves the word, catch puts a value in place of an error" {
+    const half = ": half dup 0 < '( drop error.negative ) '( 2 / ) if ; : more half try 1 + ; ";
+    try expectOut("6 error.negative ", half ++ "10 more . -1 more .");
+    try expectOut("0 6 ", half ++ "-1 more '( drop 0 ) catch . 10 more '( drop 0 ) catch .");
+    // the handler is given the error
+    try expectOut("error.negative 0 ", half ++ "-1 more '( . 0 ) catch .");
+    // only the word with `try` is left: its caller goes on
+    try expectOut("error.negative on ", half ++ ": f -1 more . \"on \" print ; f");
+    try expectErr(error.Syntax, ": f '( 1 try ) call ;");
+    try expectErr(error.Syntax, ": f [ 1 try ] ;");
+    try expectErr(error.Syntax, "1 try");
+    try expectErr(error.TypeMismatch, ": f error.x 1 + ;");
+}
+
+test "read-file returns an error" {
+    try expectFileOut("error.file-not-found ", "\"no/such/file\" read-file .");
+    try expectFileOut("none ", ":: load ( path -- text ) path read-file try \"loaded \" print ; \"no/such/file\" load '( drop \"none \" ) catch print");
+}
