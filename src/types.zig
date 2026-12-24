@@ -12,8 +12,9 @@ const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Word = vm_mod.Word;
 const Code = vm_mod.Code;
+const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, word, quot };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot };
 
 /// What stopped an inference.
 const Stop = error{
@@ -38,6 +39,10 @@ const Item = struct {
     quot: ?Quot = null,
     /// a number written in the source, for `pick`
     lit: ?i64 = null,
+    /// a keyword written in the source, for a field name
+    name: ?[]const u8 = null,
+    /// which struct it is, when that is known
+    of: ?*const records.Type = null,
 };
 
 /// a type variable: bound to another one, or possibly to a kind
@@ -100,6 +105,8 @@ const Checker = struct {
     depth: usize = 0,
     steps: usize = 0,
     why: []const u8 = "",
+    /// a loop or a branch ran between brackets, so how much lies there is not known
+    loose: bool = false,
 
     // ---- types ----
 
@@ -140,6 +147,11 @@ const Checker = struct {
         const k = c.kindOf(v) orelse return;
         if (k == x or k == y) return;
         c.why = try std.fmt.allocPrint(c.a, "expected {s} or {s}, found {s}", .{ @tagName(x), @tagName(y), @tagName(k) });
+        return error.Clash;
+    }
+
+    fn noField(c: *Checker, t: *const records.Type, name: []const u8) Stop {
+        c.why = try std.fmt.allocPrint(c.a, "{s} has no field {s}", .{ t.name, name });
         return error.Clash;
     }
 
@@ -201,7 +213,8 @@ const Checker = struct {
             .rat, .float => c.item(.num),
             .boolean => c.item(.bool),
             .str => c.item(.str),
-            .kw => c.item(.kw),
+            .kw => |k| .{ .ty = try c.fresh(.kw), .name = k },
+            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type },
             .vec => c.item(.vec),
             .box => c.item(.box),
             .map => c.item(.map),
@@ -372,6 +385,11 @@ const Checker = struct {
         const used = c.state.used;
         try c.apply(q);
         const taken = c.state.used - used;
+        // between brackets the count does not matter: they collect what there is
+        if (c.state.marks.items.len != 0 and c.state.stack.items.len > height + taken + gives) {
+            c.state.stack.shrinkRetainingCapacity(height + taken + gives);
+            c.loose = true;
+        }
         if (c.state.stack.items.len != height + taken + gives)
             return c.giveUp("a loop body changes how many values there are");
     }
@@ -508,10 +526,43 @@ const Checker = struct {
                 _ = try c.pop();
                 const key = try c.pop();
                 const coll = try c.pop();
-                try c.oneOf(coll.ty, .vec, .map);
+                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
+                    c.why = try std.fmt.allocPrint(c.a, "expected vec, map or struct, found {s}", .{@tagName(k)});
+                    return error.Clash;
+                };
+                if (coll.of) |t| if (key.name) |n| {
+                    if (t.find(n) == null) return c.noField(t, n);
+                };
                 if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
                 // the same kind as the one it was made from
-                try c.push(.{ .ty = coll.ty });
+                try c.push(.{ .ty = coll.ty, .of = coll.of });
+            },
+            .make => {
+                const tag = (try c.pop()).name orelse return c.giveUp("a struct not named in the source");
+                const t = c.vm.structs.get(tag) orelse return c.giveUp("an unknown struct");
+                const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
+                if (mark > c.state.stack.items.len) return c.giveUp("a struct takes from below its `{`");
+                const given = c.state.stack.items[mark..];
+                if (given.len != t.fields.len) {
+                    if (c.loose) return c.giveUp("how many fields are given is not known");
+                    c.why = try std.fmt.allocPrint(c.a, "{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
+                    return error.Clash;
+                }
+                for (given, t.kinds) |x, k| if (fieldKind(k)) |kind| try c.need(x.ty, kind);
+                c.state.stack.shrinkRetainingCapacity(mark);
+                var out = try c.item(.record);
+                out.of = t;
+                try c.push(out);
+            },
+            .field => {
+                const field = (try c.pop()).name orelse return c.giveUp("a field not named in the source");
+                const r = try c.popKind(.record);
+                var kind: ?Kind = null;
+                if (r.of) |t| {
+                    const i = t.find(field) orelse return c.noField(t, field);
+                    kind = fieldKind(t.kinds[i]);
+                }
+                try c.push(try c.item(kind));
             },
             .fail => {
                 _ = try c.popKind(.str);
@@ -520,6 +571,18 @@ const Checker = struct {
         }
     }
 };
+
+fn fieldKind(k: records.FieldKind) ?Kind {
+    return switch (k) {
+        .num => .num,
+        .bool => .bool,
+        .str => .str,
+        .kw => .kw,
+        .vec => .vec,
+        .map => .map,
+        .any => null,
+    };
+}
 
 fn kindIn(vars: []const Var, v: u32) ?Kind {
     // a variable made after the copy has no binding in it
@@ -548,7 +611,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -558,7 +621,8 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "call", .call },
     .{ "if", .@"if" },         .{ "times", .times },         .{ "loop", .count },
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
-    .{ "{", .open },           .{ "}", .close },             .{ "}>map", .close_map },
+    .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
+    .{ "mark>struct", .make }, .{ "field", .field },
     .{ "fail", .fail },          .{ "assoc", .assoc },
 });
 

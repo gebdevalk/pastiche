@@ -87,13 +87,13 @@
 
 \ a new vector of quot applied to each item
 :: map  ( vec quot -- vec' )
-    { } <box> :> out
+    [ ] <box> :> out
     vec  quot out '( quot out |  quot call  out unbox swap conj  out set-box ) curry curry  each
     out unbox ;
 
 \ the items for which quot leaves true
 :: filter  ( vec quot -- vec' )
-    { } <box> :> out
+    [ ] <box> :> out
     vec  quot out '( x quot out |
         x quot call  out x '( o y | o unbox y conj o set-box ) curry curry  when ) curry curry  each
     out unbox ;
@@ -123,7 +123,7 @@
 : sum     ( arr -- n )             0 '( + ) fold ;
 \ the numbers 0 to n-1
 :: iota   ( n -- vec )
-    { } <box> :> out
+    [ ] <box> :> out
     n 0  out '( out |  out unbox i conj  out set-box ) curry  loop
     out unbox ;
 

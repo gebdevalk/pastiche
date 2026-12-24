@@ -35,13 +35,13 @@ pub fn open(vm: *Vm) Error!void {
 fn nest(vm: *Vm, closer: u8) Error!void {
     try vm.data.open.append(vm.a, closer);
     vm.data.last = null;
-    try emitWord(vm, "{");
+    try emitWord(vm, "mark");
 }
 
 fn close(vm: *Vm, closer: u8) Error!void {
     if (vm.data.open.pop().? != closer) return error.Syntax;
     vm.data.last = null;
-    try emitWord(vm, "}");
+    try emitWord(vm, "mark>vec");
 }
 
 /// One token read while a list is open.

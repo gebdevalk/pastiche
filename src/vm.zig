@@ -15,6 +15,7 @@ pub const coverage = @import("coverage.zig");
 pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
 const types = @import("types.zig");
+pub const records = @import("record.zig");
 
 pub const Error = error{
     StackUnderflow,
@@ -58,6 +59,7 @@ pub const Value = union(enum) {
     vec: *const Vec,
     box: *Value,
     map: *const Map,
+    record: *const records.Record,
     /// An interned keyword (`:seq`): the same name is always the same pointer,
     /// so equality and hashing are on the address.
     kw: []const u8,
@@ -148,6 +150,11 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             if (x == b.vec) break :blk true;
             if (x.len != b.vec.len) break :blk false;
             for (0..x.len) |i| if (!valuesEqual(x.get(i), b.vec.get(i))) break :blk false;
+            break :blk true;
+        },
+        .record => |x| blk: {
+            if (b != .record or b.record.type != x.type) break :blk false;
+            for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
         .nil => b == .nil,
@@ -255,6 +262,8 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
+pub const Brace = union(enum) { vec, map, record: *const records.Type };
+
 pub const Vm = struct {
     a: Allocator,
     out: *Io.Writer,
@@ -274,7 +283,7 @@ pub const Vm = struct {
     order: std.ArrayList(*Vocab) = .empty,
     stack: std.ArrayList(Value) = .empty,
     rstack: std.ArrayList(Value) = .empty,
-    /// Stack depths recorded by `{`, consumed by `}`.
+    /// Stack depths recorded by `mark`, consumed by `mark>vec` and its kin.
     marks: std.ArrayList(usize) = .empty,
     /// Locals frames. The top-level frame (REPL `:>` locals) sits at index 0.
     ls: std.ArrayList(Value) = .empty,
@@ -286,6 +295,10 @@ pub const Vm = struct {
     data: data_lists.State = .{},
     lex: ?*Lexer = null,
     builders: std.ArrayList(Builder) = .empty,
+    /// the brackets open in the source, so each is closed by its own
+    braces: std.ArrayList(Brace) = .empty,
+    /// the structs declared, by name
+    structs: std.StringHashMapUnmanaged(*const records.Type) = .empty,
     top: *Scope,
     def_word: ?*Word = null,
     /// The word most recently finished by `;`, for `immediate`.
@@ -726,6 +739,7 @@ pub const Vm = struct {
     /// Drop half-compiled state and the stacks after an error.
     pub fn reset(self: *Vm) void {
         self.builders.clearRetainingCapacity();
+        self.braces.clearRetainingCapacity();
         self.data.open.clearRetainingCapacity();
         self.def_word = null;
         self.private_mode = false;
@@ -748,10 +762,6 @@ pub const Vm = struct {
     pub fn emit(self: *Vm, op: Op) Error!void {
         if (self.builders.items.len == 0) return self.run(&.{op});
         const b = &self.builders.items[self.builders.items.len - 1];
-        if (op == .call and b.ops.items.len != 0) if (@import("prims.zig").fused(self, b.ops.items[b.ops.items.len - 1], op.call)) |w| {
-            b.ops.items[b.ops.items.len - 1] = .{ .call = w };
-            return;
-        };
         try b.ops.append(self.a, op);
     }
 
@@ -777,6 +787,11 @@ pub const Vm = struct {
     /// locals, ordinary words, numbers, and `name!`.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
+        // `#note{` opens a struct
+        if (w.len > 2 and w[0] == '#' and w[w.len - 1] == '{') {
+            const t = self.structs.get(w[1 .. w.len - 1]) orelse return error.UnknownWord;
+            return self.openBrace(.{ .record = t });
+        }
         const found = self.lookup(w);
         if (found) |word| {
             if (word.impl == .immediate) {
@@ -818,6 +833,26 @@ pub const Vm = struct {
         }
         self.err_token = w;
         return error.UnknownWord;
+    }
+
+    pub fn openBrace(self: *Vm, b: Brace) Error!void {
+        try self.braces.append(self.a, b);
+        try self.emit(.{ .call = self.kernel.words.get("mark").? });
+    }
+
+    /// `]` closes a vector; `}` a map or a struct
+    pub fn closeBrace(self: *Vm, comptime curly: bool) Error!void {
+        const b = self.braces.pop() orelse return error.Syntax;
+        if ((b == .vec) == curly) return error.Syntax;
+        const name = switch (b) {
+            .vec => "mark>vec",
+            .map => "mark>map",
+            .record => |t| name: {
+                try self.emit(.{ .push = .{ .kw = try self.intern(t.name) } });
+                break :name "mark>struct";
+            },
+        };
+        try self.emit(.{ .call = self.kernel.words.get(name).? });
     }
 
     /// The one pointer for keyword `name`.
@@ -998,8 +1033,16 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .boolean => |b| try w.writeAll(if (b) "true" else "false"),
         .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
         .quot => try w.writeAll("'( ... )"),
+        .record => |r| {
+            try w.print("#{s}{{", .{r.type.name});
+            for (r.values, 0..) |x, i| {
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, x, true, depth + 1);
+            }
+            try w.writeByte('}');
+        },
         .vec => |x| {
-            try w.writeAll("'[");
+            try w.writeByte('[');
             for (0..x.len) |i| {
                 if (i != 0) try w.writeByte(' ');
                 try writeValueDepth(w, x.get(i), true, depth + 1);
@@ -1012,9 +1055,10 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeByte('>');
         },
         .map => |m| {
-            try w.writeAll("<map ");
-            try writeMap(w, m.root, depth);
-            try w.writeByte('>');
+            try w.writeByte('{');
+            var first = true;
+            try writeMap(w, m.root, depth, &first);
+            try w.writeByte('}');
         },
         .kw => |k| try w.print(":{s}", .{k}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
@@ -1022,15 +1066,16 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
     }
 }
 
-fn writeMap(w: *Io.Writer, node: anytype, depth: u8) Io.Writer.Error!void {
+fn writeMap(w: *Io.Writer, node: anytype, depth: u8, first: *bool) Io.Writer.Error!void {
     const n = node orelse return;
     for (n.entries) |e| {
+        if (!first.*) try w.writeByte(' ');
+        first.* = false;
         try writeValueDepth(w, e.key, true, depth + 1);
-        try w.writeAll("=>");
-        try writeValueDepth(w, e.value, true, depth + 1);
         try w.writeByte(' ');
+        try writeValueDepth(w, e.value, true, depth + 1);
     }
-    for (n.kids) |kid| try writeMap(w, @as(@TypeOf(node), kid), depth);
+    for (n.kids) |kid| try writeMap(w, @as(@TypeOf(node), kid), depth, first);
 }
 
 pub fn errorMessage(e: Error) []const u8 {
