@@ -45,7 +45,7 @@ const stack_size = 1024; // data stack, values
 const rstack_size = 256; // return stack (`>r`), values
 const marks_size = 64; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
-const gc_floor = 32 << 20;
+const gc_floor = 128 << 20;
 const locals_size = 16384; // locals frames, values (all live frames together)
 
 // ---------------------------------------------------------------- values --

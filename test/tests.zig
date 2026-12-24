@@ -805,7 +805,7 @@ test "read-file returns an error" {
 test "memory is collected without being asked" {
     // millions of vectors, one in ten thousand kept
     try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i conj kept ! ) '( [ i i i ] drop ) if ) loop " ++
-        "mem 100000000 < . kept @ length . kept @ last 2990000 = .");
+        "mem 200000000 < . kept @ length . kept @ last 2990000 = .");
 }
 
 test "words that can fail leave ok or an error" {
