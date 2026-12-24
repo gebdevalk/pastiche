@@ -798,6 +798,8 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "sleep-until", "n --" },    .{ "yield", "--" },
     .{ "run-tasks", "--" },      .{ "ok", "-- o" },
     .{ "split", "s s -- v" },      .{ "join", "v s -- s" },     .{ "trim", "s -- s" },
+    .{ "upper", "s -- s" },       .{ "lower", "s -- s" },      .{ "replace", "s s s -- s" },
+    .{ "skip", "v n -- v" },       .{ "pad-left", "s n -- s" },  .{ "pad-right", "s n -- s" },
     .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
 });
 

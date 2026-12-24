@@ -36,10 +36,14 @@ fn asStrings(a: std.mem.Allocator, args: []const [:0]const u8) ![]const []const 
 
 const usage =
     \\usage: pastiche [-i] [file ...] [-- argument ...]
+    \\       pastiche test [file or folder ...]
     \\
     \\With no file, a prompt. Files are run in order; -i goes on at the prompt afterwards.
     \\What follows -- is what `args` gives. A file starting with #! takes all that follows
     \\it as its arguments.
+    \\
+    \\`test` runs each file on its own and says which failed; a folder stands for its
+    \\.pstc files, and `tests` is the folder when none is named.
     \\
     \\  --version   print the version
     \\  --help      print this
@@ -54,6 +58,14 @@ pub fn main(init: std.process.Init) !void {
     var out_file: Io.File.Writer = .init(.stdout(), io, &out_buf);
     const out = &out_file.interface;
     defer out.flush() catch {};
+
+    const given = try init.minimal.args.toSlice(arena);
+    if (given.len > 1 and std.mem.eql(u8, given[1], "test")) {
+        const passed = try runTests(arena, io, out, given[2..]);
+        try out.flush();
+        if (!passed) std.process.exit(1);
+        return;
+    }
 
     var heap: pastiche.Heap = .{};
     defer heap.deinit();
@@ -156,6 +168,55 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     try out.writeByte('\n');
+}
+
+/// The .pstc files of a folder, sorted; a path that is not a folder is a file itself.
+fn testFiles(a: std.mem.Allocator, io: Io, path: []const u8, into: *std.ArrayList([]const u8)) !void {
+    var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| switch (e) {
+        error.NotDir => return into.append(a, path),
+        else => return e,
+    };
+    defer dir.close(io);
+    const from = into.items.len;
+    var it = dir.iterate();
+    while (try it.next(io)) |entry| {
+        if (!std.mem.endsWith(u8, entry.name, ".pstc")) continue;
+        try into.append(a, try std.fs.path.join(a, &.{ path, entry.name }));
+    }
+    std.mem.sort([]const u8, into.items[from..], {}, struct {
+        fn less(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.less);
+}
+
+/// Run each file in a VM of its own. True when all of them came to their end.
+fn runTests(a: std.mem.Allocator, io: Io, out: *Io.Writer, named: []const [:0]const u8) !bool {
+    var files: std.ArrayList([]const u8) = .empty;
+    for (named) |n| try testFiles(a, io, n, &files);
+    if (named.len == 0) try testFiles(a, io, "tests", &files);
+    var failed: usize = 0;
+    for (files.items) |path| {
+        var heap: pastiche.Heap = .{};
+        defer heap.deinit();
+        var vm = try pastiche.Vm.init(heap.allocator(), out);
+        vm.heap = &heap;
+        vm.io = io;
+        try pastiche.loadPrelude(&vm);
+        const src = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20));
+        vm.dir = std.fs.path.dirname(path) orelse "";
+        var ok = pastiche.run(&vm, src, path);
+        if (ok and vm.incomplete()) {
+            try out.print("{s}: unterminated definition, quotation or bracket\n", .{path});
+            ok = false;
+        }
+        // `0 exit` is a pass too
+        if (vm.quit) ok = vm.exit_code == 0;
+        try out.print("{s} {s}\n", .{ if (ok) "pass" else "FAIL", path });
+        if (!ok) failed += 1;
+    }
+    try out.print("{d} passed, {d} failed\n", .{ files.items.len - failed, failed });
+    return failed == 0;
 }
 
 test "a copied session runs as typed" {
