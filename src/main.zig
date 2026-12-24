@@ -1,10 +1,10 @@
 const std = @import("std");
 const Io = std.Io;
-const stolz = @import("stolz");
+const pastiche = @import("pastiche");
 
-const prompt_name = "stolz";
+const prompt_name = "pastiche";
 
-/// `stolz<2> `: the name and the stack depth. A continued input gets `... `
+/// `pastiche<2> `: the name and the stack depth. A continued input gets `... `
 /// right-aligned under it.
 fn prompt(out: *Io.Writer, depth: usize, continued: bool) !void {
     if (!continued) return out.print("{s}<{d}> ", .{ prompt_name, depth });
@@ -13,15 +13,15 @@ fn prompt(out: *Io.Writer, depth: usize, continued: bool) !void {
     try out.writeAll("... ");
 }
 
-/// A session copied along with its prompts runs as typed: a leading `stolz<n>`
+/// A session copied along with its prompts runs as typed: a leading `pastiche<n>`
 /// or `...` is not part of the input.
 fn stripPrompt(line: []const u8) []const u8 {
     var rest = std.mem.trimStart(u8, line, " \t");
     if (std.mem.startsWith(u8, rest, "...")) {
         rest = rest[3..];
-    } else if (std.mem.startsWith(u8, rest, "stolz<")) {
+    } else if (std.mem.startsWith(u8, rest, "pastiche<")) {
         const close = std.mem.indexOfScalar(u8, rest, '>') orelse return line;
-        for (rest[6..close]) |c| if (!std.ascii.isDigit(c)) return line;
+        for (rest[9..close]) |c| if (!std.ascii.isDigit(c)) return line;
         rest = rest[close + 1 ..];
     } else return line;
     if (rest.len > 0 and (rest[0] == ' ' or rest[0] == '\t')) rest = rest[1..];
@@ -37,12 +37,12 @@ pub fn main(init: std.process.Init) !void {
     const out = &out_file.interface;
     defer out.flush() catch {};
 
-    var heap: stolz.Heap = .{};
+    var heap: pastiche.Heap = .{};
     defer heap.deinit();
-    var vm = try stolz.Vm.init(heap.allocator(), out);
+    var vm = try pastiche.Vm.init(heap.allocator(), out);
     vm.heap = &heap;
     vm.io = io;
-    try stolz.loadPrelude(&vm);
+    try pastiche.loadPrelude(&vm);
 
     const args = try init.minimal.args.toSlice(arena);
     // `-i`: run the files, then go on at the prompt
@@ -54,7 +54,7 @@ pub fn main(init: std.process.Init) !void {
             // a file's `use:` and `in:` end with the file
             const saved = try vm.saveVocabs();
             defer vm.restoreVocabs(saved);
-            if (!stolz.run(&vm, src, path)) {
+            if (!pastiche.run(&vm, src, path)) {
                 try out.flush();
                 std.process.exit(1);
             }
@@ -78,8 +78,8 @@ pub fn main(init: std.process.Init) !void {
     defer cap.deinit();
     // An error resets the VM; the vocabularies in use go back to what they were before the input.
     var saved = try vm.saveVocabs();
-    const tty = stolz.line.isTty();
-    if (tty) stolz.line.init(&vm);
+    const tty = pastiche.line.isTty();
+    if (tty) pastiche.line.init(&vm);
     while (true) {
         const line = blk: {
             if (tty) {
@@ -89,7 +89,7 @@ pub fn main(init: std.process.Init) !void {
                 try prompt(&pw, vm.stack.items.len, vm.incomplete());
                 pbuf[pw.end] = 0;
                 try out.flush();
-                break :blk (try stolz.line.readLine(arena, pbuf[0..pw.end :0])) orelse break;
+                break :blk (try pastiche.line.readLine(arena, pbuf[0..pw.end :0])) orelse break;
             }
             try prompt(out, vm.stack.items.len, vm.incomplete());
             try out.flush();
@@ -101,7 +101,7 @@ pub fn main(init: std.process.Init) !void {
         cap.clearRetainingCapacity();
         vm.out = &cap.writer;
         if (!vm.incomplete()) saved = try vm.saveVocabs();
-        const ok = stolz.run(&vm, owned, "error");
+        const ok = pastiche.run(&vm, owned, "error");
         if (!ok) vm.restoreVocabs(saved);
         vm.out = out;
         const printed = cap.written();
@@ -114,12 +114,12 @@ pub fn main(init: std.process.Init) !void {
 
 test "a copied session runs as typed" {
     const t = std.testing;
-    try t.expectEqualStrings("1 2 +", stripPrompt("stolz<0> 1 2 +"));
+    try t.expectEqualStrings("1 2 +", stripPrompt("pastiche<0> 1 2 +"));
     try t.expectEqualStrings("+ ;", stripPrompt("   ... + ;"));
-    try t.expectEqualStrings("x", stripPrompt("stolz<12>\tx"));
-    try t.expectEqualStrings("stolz<x> 1", stripPrompt("stolz<x> 1")); // not a prompt
+    try t.expectEqualStrings("x", stripPrompt("pastiche<12>\tx"));
+    try t.expectEqualStrings("pastiche<x> 1", stripPrompt("pastiche<x> 1")); // not a prompt
     try t.expectEqualStrings("1 2 +", stripPrompt("1 2 +"));
-    try t.expectEqualStrings("", stripPrompt("stolz<3>"));
+    try t.expectEqualStrings("", stripPrompt("pastiche<3>"));
 }
 
 test "the prompt shows the stack depth; a continued input lines up under it" {
@@ -127,11 +127,11 @@ test "the prompt shows the stack depth; a continued input lines up under it" {
     var aw: Io.Writer.Allocating = .init(t.allocator);
     defer aw.deinit();
     try prompt(&aw.writer, 0, false);
-    try t.expectEqualStrings("stolz<0> ", aw.written());
+    try t.expectEqualStrings("pastiche<0> ", aw.written());
     aw.clearRetainingCapacity();
     try prompt(&aw.writer, 12, false);
-    try t.expectEqualStrings("stolz<12> ", aw.written());
+    try t.expectEqualStrings("pastiche<12> ", aw.written());
     aw.clearRetainingCapacity();
     try prompt(&aw.writer, 2, true);
-    try t.expectEqualStrings("      ... ", aw.written());
+    try t.expectEqualStrings("         ... ", aw.written());
 }

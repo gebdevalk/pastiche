@@ -7,7 +7,7 @@ for f in bench/*.fth; do
     best=
     for _ in $(seq "$runs"); do
         s=$(date +%s.%N)
-        out=$(./zig-out/bin/stolz "$f" 2>&1) || { echo "$f: FAILED: $out"; continue 2; }
+        out=$(./zig-out/bin/pastiche "$f" 2>&1) || { echo "$f: FAILED: $out"; continue 2; }
         t=$(echo "$(date +%s.%N) - $s" | bc)
         [ -z "$best" ] || [ "$(echo "$t < $best" | bc)" = 1 ] && best=$t
     done

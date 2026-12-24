@@ -1,7 +1,7 @@
 {
   "name": "fth",
-  "displayName": "Forth (Stolz)",
-  "description": "Syntax for the .fth files of Stolz: a Factor-flavoured Forth with quotations, locals, keywords and vocabularies",
+  "displayName": "Forth (Pastiche)",
+  "description": "Syntax for the .fth files of Pastiche: a Factor-flavoured Forth with quotations, locals, keywords and vocabularies",
   "version": "0.3.0",
   "publisher": "local",
   "engines": {
@@ -15,7 +15,7 @@
       {
         "id": "fth",
         "aliases": [
-          "Forth (Stolz)",
+          "Forth (Pastiche)",
           "fth"
         ],
         "extensions": [

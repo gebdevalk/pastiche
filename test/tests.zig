@@ -1,6 +1,6 @@
 const std = @import("std");
 const Io = std.Io;
-const root = @import("stolz");
+const root = @import("pastiche");
 const testing = std.testing;
 
 /// Run `src` in a fresh VM (with prelude) and return what it printed.

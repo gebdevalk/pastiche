@@ -1,15 +1,15 @@
-# Stolz
+# Pastiche
 
 A Factor-flavoured Forth in Zig 0.16.
 
-    zig build                      the interpreter, zig-out/bin/stolz (ReleaseSafe; -Doptimize=Debug)
+    zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
     zig build run                  the REPL (history and Tab completion on a terminal)
     zig build test --summary all   the tests
     zig build coverage             the tests, and the library words that never ran
     zig build -Doptimize=ReleaseFast && bash bench/run.sh 3
 
-`stolz file.fth` runs a file (an error says `file:line:col`), no argument is the REPL, and
-`stolz -i file.fth` runs the file and goes on at the prompt. Needs GNU readline (which is GPL).
+`pastiche file.fth` runs a file (an error says `file:line:col`), no argument is the REPL, and
+`pastiche -i file.fth` runs the file and goes on at the prompt. Needs GNU readline (which is GPL).
 
 ## The language
 

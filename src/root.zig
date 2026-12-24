@@ -1,4 +1,4 @@
-//! Stolz: a small Factor-flavoured Forth.
+//! Pastiche: a small Factor-flavoured Forth.
 const std = @import("std");
 pub const vm = @import("vm.zig");
 pub const Vm = vm.Vm;
