@@ -5,7 +5,7 @@
 //! It is gradual. A definition is refused only for a mistake it is certain of; where the
 //! types cannot be followed (`define`, `pick` with a computed number, branches that leave
 //! different stacks, recursion with no way out) the word is left unchecked and runs as
-//! it always did. What an array, vector, box or map holds is not tracked.
+//! it always did. What a vector, box or map holds is not tracked.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
@@ -13,7 +13,7 @@ const Value = vm_mod.Value;
 const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 
-pub const Kind = enum { num, bool, str, kw, arr, vec, box, map, word, quot };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, word, quot };
 
 /// What stopped an inference.
 const Stop = error{
@@ -135,6 +135,14 @@ const Checker = struct {
         } else c.vars.items[r].kind = kind;
     }
 
+    /// Either of two kinds will do; which one is left open if it is not known.
+    fn oneOf(c: *Checker, v: u32, x: Kind, y: Kind) Stop!void {
+        const k = c.kindOf(v) orelse return;
+        if (k == x or k == y) return;
+        c.why = try std.fmt.allocPrint(c.a, "expected {s} or {s}, found {s}", .{ @tagName(x), @tagName(y), @tagName(k) });
+        return error.Clash;
+    }
+
     fn unify(c: *Checker, x: u32, y: u32) Stop!void {
         const a = c.find(x);
         const b = c.find(y);
@@ -194,7 +202,6 @@ const Checker = struct {
             .boolean => c.item(.bool),
             .str => c.item(.str),
             .kw => c.item(.kw),
-            .arr => c.item(.arr),
             .vec => c.item(.vec),
             .box => c.item(.box),
             .map => c.item(.map),
@@ -495,7 +502,16 @@ const Checker = struct {
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `{`");
                 c.state.stack.shrinkRetainingCapacity(mark);
-                try c.push(try c.item(if (op == .close) .arr else .map));
+                try c.push(try c.item(if (op == .close) .vec else .map));
+            },
+            .assoc => {
+                _ = try c.pop();
+                const key = try c.pop();
+                const coll = try c.pop();
+                try c.oneOf(coll.ty, .vec, .map);
+                if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
+                // the same kind as the one it was made from
+                try c.push(.{ .ty = coll.ty });
             },
             .fail => {
                 _ = try c.popKind(.str);
@@ -525,7 +541,6 @@ fn kindLetter(ch: u8) ?Kind {
         'b' => .bool,
         's' => .str,
         'k' => .kw,
-        'a' => .arr,
         'v' => .vec,
         'x' => .box,
         'm' => .map,
@@ -533,18 +548,18 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
+const Op = enum { assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
     .{ "over", .over },        .{ "pick", .pick },           .{ ">r", .to_r },
     .{ "r>", .from_r },        .{ "r@", .fetch_r },          .{ "<", .compare },
     .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
-    .{ "clone", .same_type },  .{ "deep-clone", .same_type }, .{ "call", .call },
+    .{ "call", .call },
     .{ "if", .@"if" },         .{ "times", .times },         .{ "loop", .count },
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
     .{ "{", .open },           .{ "}", .close },             .{ "}>map", .close_map },
-    .{ "fail", .fail },
+    .{ "fail", .fail },          .{ "assoc", .assoc },
 });
 
 const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
@@ -552,26 +567,23 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "*", "n n -- n" },          .{ "/", "n n -- n" },       .{ "mod", "n n -- n" },
     .{ "gcd", "n n -- n" },        .{ "lcm", "n n -- n" },     .{ "ratio", "n n -- n" },
     .{ "exact", "n -- n" },        .{ "floor", "n -- n" },     .{ "numerator", "n -- n" },
-    .{ "denominator", "n -- n" },  .{ "sort", "a -- a" },      .{ "sort-by", "a a -- a" },
-    .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "same?", ". . -- b" },
-    .{ "nil", "-- ." },            .{ "true", "-- b" },        .{ "false", "-- b" },
-    .{ "i", "-- n" },              .{ "j", "-- n" },           .{ "k", "-- n" },
-    .{ "length", ". -- n" },       .{ "concat", "s s -- s" },  .{ "substr", "s n n -- s" },
-    .{ ">str", ". -- s" },         .{ "str>int", "s -- n" },   .{ ".", ". --" },
-    .{ "print", ". --" },          .{ "cr", "--" },            .{ "emit", "n --" },
-    .{ ".s", "--" },               .{ "<array>", "n -- a" },   .{ "nth", ". n -- ." },
-    .{ "set-nth", "a n . --" },    .{ "push", "a . --" },      .{ "pop", "a -- ." },
+    .{ "denominator", "n -- n" },  .{ "sort", "v -- v" },      .{ "sort-by", "v v -- v" },
+    .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
+    .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "i", "-- n" },
+    .{ "j", "-- n" },              .{ "k", "-- n" },           .{ "length", ". -- n" },
+    .{ "concat", "s s -- s" },     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
+    .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
+    .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
+    .{ "nth", "v n -- ." },        .{ "conj", "v . -- v" },    .{ "pop-last", "v -- v ." },
     .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
     .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
     .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" }, .{ "starts-with?", "s s -- b" },
-    .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "a -- m" },
-    .{ "at", "m . -- . b" },       .{ "set-at", "m . . --" },  .{ "delete-at", "m . --" },
-    .{ "keys", "m -- a" },         .{ "values", "m -- a" },    .{ "words", "--" },
-    .{ "vocabs", "--" },           .{ "gc", "--" },            .{ "mem", "-- n" },
-    .{ "read-file", "s -- s" },    .{ "write-file", "s s --" }, .{ "sleep", "n --" },
-    .{ "clock-start", "--" },      .{ "sleep-until", "n --" },
-    .{ "<vec>", "-- v" },          .{ ">vec", "a -- v" },      .{ "vec>arr", "v -- a" },
-    .{ "conj", "v . -- v" },       .{ "assoc", "v n . -- v" }, .{ "pop-last", "v -- v ." },
+    .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "v -- m" },
+    .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
+    .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
+    .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- s" },
+    .{ "write-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
+    .{ "sleep-until", "n --" },
 });
 
 /// those of `math` that are not `n -- n`

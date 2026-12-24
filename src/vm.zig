@@ -54,11 +54,10 @@ pub const Value = union(enum) {
     boolean: bool,
     str: []const u8,
     quot: *Closure,
-    arr: *Array,
-    /// immutable: an update makes a new one (pvec.zig)
+    /// vectors and maps never change: an update makes a new one (pvec.zig, pmap.zig)
     vec: *const Vec,
     box: *Value,
-    map: *Map,
+    map: *const Map,
     /// An interned keyword (`:seq`): the same name is always the same pointer,
     /// so equality and hashing are on the address.
     kw: []const u8,
@@ -66,32 +65,32 @@ pub const Value = union(enum) {
     nil,
 };
 
-pub const Array = std.ArrayList(Value);
 pub const Vec = @import("pvec.zig").PVec(Value);
 
 fn hashInt(i: i64) u32 {
     return @truncate(std.hash.Wyhash.hash(1, std.mem.asBytes(&i)));
 }
 
-/// Hash-map keys are ints, bools or strings. Insertion order is kept.
+/// Map keys are numbers, bools, strings and keywords. Equal numbers hash alike: a whole
+/// one as its int, any other as its decimal. A keyword hashes by its name, so the order
+/// of a map's entries is the same from one run to the next.
 pub const KeyContext = struct {
-    pub fn hash(_: KeyContext, k: Value) u32 {
+    pub fn hash(k: Value) u32 {
         return switch (k) {
-            // equal numbers hash alike: a whole one as its int, any other as its decimal
             .int => |i| hashInt(i),
             .rat => |r| if (r.den == 1) hashInt(r.num) else hashFloat(number(k).?),
             .float => |f| if (@floor(f) == f and @abs(f) < 0x1p62) hashInt(@intFromFloat(f)) else hashFloat(f),
             .boolean => |b| if (b) 0x9e3779b1 else 0x85ebca6b,
             .str => |s| @truncate(std.hash.Wyhash.hash(2, s)),
-            .kw => |s| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&s.ptr))),
+            .kw => |s| @truncate(std.hash.Wyhash.hash(3, s)),
             else => 0,
         };
     }
-    pub fn eql(_: KeyContext, a: Value, b: Value, _: usize) bool {
+    pub fn eql(a: Value, b: Value) bool {
         return valuesEqual(a, b);
     }
 };
-pub const Map = std.ArrayHashMapUnmanaged(Value, Value, KeyContext, true);
+pub const Map = @import("pmap.zig").PMap(Value, Value, KeyContext);
 
 pub fn isKey(v: Value) bool {
     return switch (v) {
@@ -141,26 +140,14 @@ pub fn valuesEqual(a: Value, b: Value) bool {
         .map => |x| blk: {
             if (b != .map) break :blk false;
             if (x == b.map) break :blk true;
-            if (x.count() != b.map.count()) break :blk false;
-            var it = x.iterator();
-            while (it.next()) |e| {
-                const other = b.map.get(e.key_ptr.*) orelse break :blk false;
-                if (!valuesEqual(e.value_ptr.*, other)) break :blk false;
-            }
-            break :blk true;
+            if (x.count != b.map.count) break :blk false;
+            break :blk x.within(b.map.*, valuesEqual);
         },
         .vec => |x| blk: {
             if (b != .vec) break :blk false;
             if (x == b.vec) break :blk true;
             if (x.len != b.vec.len) break :blk false;
             for (0..x.len) |i| if (!valuesEqual(x.get(i), b.vec.get(i))) break :blk false;
-            break :blk true;
-        },
-        .arr => |x| blk: {
-            if (b != .arr) break :blk false;
-            if (x == b.arr) break :blk true;
-            if (x.items.len != b.arr.items.len) break :blk false;
-            for (x.items, b.arr.items) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
         .nil => b == .nil,
@@ -1011,21 +998,13 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         .boolean => |b| try w.writeAll(if (b) "true" else "false"),
         .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
         .quot => try w.writeAll("'( ... )"),
-        .arr => |a| {
-            try w.writeAll("'[");
-            for (a.items, 0..) |x, i| {
-                if (i != 0) try w.writeByte(' ');
-                try writeValueDepth(w, x, true, depth + 1);
-            }
-            try w.writeByte(']');
-        },
         .vec => |x| {
-            try w.writeAll("<vec");
+            try w.writeAll("'[");
             for (0..x.len) |i| {
-                try w.writeByte(' ');
+                if (i != 0) try w.writeByte(' ');
                 try writeValueDepth(w, x.get(i), true, depth + 1);
             }
-            try w.writeByte('>');
+            try w.writeByte(']');
         },
         .box => |b| {
             try w.writeAll("<box ");
@@ -1034,18 +1013,24 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         },
         .map => |m| {
             try w.writeAll("<map ");
-            for (m.keys(), m.values()) |k, x| {
-                try writeValueDepth(w, k, true, depth + 1);
-                try w.writeAll("=>");
-                try writeValueDepth(w, x, true, depth + 1);
-                try w.writeByte(' ');
-            }
+            try writeMap(w, m.root, depth);
             try w.writeByte('>');
         },
         .kw => |k| try w.print(":{s}", .{k}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
         .nil => try w.writeAll("nil"),
     }
+}
+
+fn writeMap(w: *Io.Writer, node: anytype, depth: u8) Io.Writer.Error!void {
+    const n = node orelse return;
+    for (n.entries) |e| {
+        try writeValueDepth(w, e.key, true, depth + 1);
+        try w.writeAll("=>");
+        try writeValueDepth(w, e.value, true, depth + 1);
+        try w.writeByte(' ');
+    }
+    for (n.kids) |kid| try writeMap(w, @as(@TypeOf(node), kid), depth);
 }
 
 pub fn errorMessage(e: Error) []const u8 {

@@ -15,7 +15,7 @@ A Factor-flavoured Forth in Zig 0.16.
 
 Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`:>`), quotations
 `'( x | ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
-`exact` makes a fraction of it), keywords (`:name`), maps, arrays, boxes, vocabularies (`in:`,
+`exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
 `refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation sees
 only the stack and its own locals; data comes in with `curry`. `words` lists what is visible.
@@ -24,9 +24,14 @@ only the stack and its own locals; data comes in with `curry`. `words` lists wha
 to, not including, `limit`, with `i` the number, `j` that of the loop around it and `k` of the one
 around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the body.
 
-`{ }` makes an array of computed values. A data list `'[ ... ]` is read, not run: numbers,
-ratios, keywords, strings, `nil`, `true`, `false`, `./.` (the value before again) and inner
-lists, as `'[ ]` or `( )`.
+**Values never change.** `{ }` makes a vector and `>map` makes a map from one of keys and values
+in turn; `<map>` is the empty map. `conj`, `assoc`, `dissoc` and `pop-last` give a new one that
+shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`). The one thing that does
+change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( vec i x -- vec' )`,
+`( map key -- val ? )`. A map's entries are in no particular order.
+
+A data list `'[ ... ]` is read, not run: numbers, ratios, keywords, strings, `nil`, `true`,
+`false`, `./.` (the value before again) and inner lists, as `'[ ]` or `( )`. Vectors print that way.
 
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
 acos atan atan2 sinh cosh tanh hypot gamma ceiling trunc pi tau e`. From exact numbers a result is
@@ -35,10 +40,6 @@ exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a deci
 `help name` shows what a word does and `apropos text` lists the words whose name or description
 holds the text. A definition is documented by its own comments: the `\` lines right above it, a
 comment on its first line and the `( a -- b )` there. Primitives are described in `src/help.zig`.
-
-**Vectors** never change. `>vec` makes one from an array, `<vec>` is empty, `conj`, `assoc` and
-`pop-last` give a new one that shares all but a few nodes with the old (`src/pvec.zig`), and
-`nth` and `length` read them. Arrays and maps still change in place.
 
 `gc` frees what nothing can reach any more and `mem` gives the bytes in use. Nothing is collected
 behind your back.
@@ -54,7 +55,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `num bool str kw arr vec box map word quot`. What arrays, vectors, boxes and maps hold is not
+- The kinds are `num bool str kw vec box map word quot`. What vectors, boxes and maps hold is not
   tracked, and there are no `struct`s or `union`s yet.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
@@ -66,7 +67,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
     src/types.zig                         type inference
-    src/pvec.zig                          the persistent vector
+    src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions
     src/math.zig                          the `math` vocabulary
     src/line.zig                          readline
