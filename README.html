@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Pastiche</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      background-color: #1a1a1a;
+      border: none;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <style>
+    :root { color-scheme: light dark; --ink: #1f2328; --paper: #ffffff; --soft: #f4f5f7; --line: #d8dce1; --link: #0b5cad; }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e4e6ea; --paper: #16181c; --soft: #21252b; --line: #363b43; --link: #79b8ff; }
+    }
+    html { background: var(--paper); color: var(--ink); }
+    body { font: 17px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+    a { color: var(--link); }
+    code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .9em; }
+    :not(pre) > code { background: var(--soft); padding: .1em .3em; border-radius: 3px; }
+    pre { background: var(--soft); padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+    div.sourceCode, pre.sourceCode { background: var(--soft); color: inherit; }
+    pre.sourceCode { padding: .8em 1em; }
+    pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
+    table { border-collapse: collapse; display: block; overflow-x: auto; }
+    th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
+  </style>
+</head>
+<body>
+<h1 id="pastiche">Pastiche</h1>
+<p>A Factor-flavoured Forth in Zig 0.16.</p>
+<pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
+zig build -p ~/.local          install as ~/.local/bin/pastiche
+zig build -Dreadline=false     without GNU readline: no history or completion
+zig build run                  the REPL (history and Tab completion on a terminal)
+zig build test --summary all   the tests
+zig build coverage             the tests, and the library words that never ran
+zig build -Doptimize=ReleaseFast &amp;&amp; bash bench/run.sh 3</code></pre>
+<p>Source files end in <code>.pstc</code>.
+<code>pastiche file.pstc</code> runs a file (an error says
+<code>file:line:col</code>), no argument is the REPL, and
+<code>pastiche -i file.pstc</code> runs the file and goes on at the
+prompt. Needs Zig 0.16 and, unless built with
+<code>-Dreadline=false</code>, GNU readline (which is GPL).</p>
+<p>Start with the <a href="docs/tutorial.html">tutorial</a>. The <a
+href="docs/reference.html">language reference</a> says how it works, and
+<a href="docs/words.html">docs/words.md</a> lists every word.</p>
+<h2 id="the-language">The language</h2>
+<p>Stack words, <code>: name ... ;</code> and
+<code>:: name ( a b -- c ) ... ;</code> with locals
+(<code>x to name</code>), quotations <code>'( x | ... )</code>,
+rationals (<code>1/4</code>, exact), decimals (<code>0.5</code>;
+arithmetic with one gives one, and <code>exact</code> makes a fraction
+of it), keywords (<code>:name</code>), maps, vectors, boxes,
+vocabularies (<code>in:</code>, <code>use:</code>,
+<code>&lt;private ... private&gt;</code>). <code>vocab/word</code> names
+a word of any vocabulary, and after <code>refer kernel as k</code> so
+does <code>k/word</code>; <code>refer</code> adds nothing to the search
+order. A quotation reads the locals around it, with the value they had
+when it was made, and cannot set them; <code>curry</code> puts a value
+in front of what it takes. <code>words</code> lists what is visible.</p>
+<p><code>limit start '( … ) loop</code> is Forth's
+<code>do … loop</code>: it runs the body for each number from
+<code>start</code> up to, not including, <code>limit</code>, with
+<code>i</code> the number, <code>j</code> that of the loop around it and
+<code>k</code> of the one around that: <code>3 0 '( i . ) loop</code>
+prints <code>0 1 2</code>. <code>+loop</code> takes a step before the
+body.</p>
+<h3 id="literals">Literals</h3>
+<table>
+<thead>
+<tr class="header">
+<th>Write</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>[ 1 2 3 ]</code></td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>{ :pitch 60 :dur 1/4 }</code></td>
+<td>map: keys and values in turn</td>
+</tr>
+<tr class="odd">
+<td><code>#Note{ 60 1/4 }</code></td>
+<td>struct, after <code>struct: :Note pitch :Num dur :Num ;</code></td>
+</tr>
+<tr class="even">
+<td><code>'( dup * )</code></td>
+<td>quotation: code held back</td>
+</tr>
+<tr class="odd">
+<td><code>'[ 1 :a "x" ]</code></td>
+<td>data held back: read, not run</td>
+</tr>
+<tr class="even">
+<td><code>"text"</code></td>
+<td>string</td>
+</tr>
+<tr class="odd">
+<td><code>:name</code></td>
+<td>keyword</td>
+</tr>
+<tr class="even">
+<td><code>( a -- b )</code></td>
+<td>stack effect comment (<code>\</code> comments to the end of the
+line)</td>
+</tr>
+</tbody>
+</table>
+<p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
+<code>[ 1 2 + ]</code> is <code>[3]</code>.</p>
+<p><strong>Values never change.</strong> <code>conj</code>,
+<code>assoc</code>, <code>dissoc</code> and <code>pop-last</code> give a
+new vector or map that shares all but a few nodes with the old
+(<code>src/pvec.zig</code>, <code>src/pmap.zig</code>). The one thing
+that does change is a <code>box</code> (<code>&lt;box&gt; @ !</code>).
+In these words the collection lies deepest:
+<code>( vec i x -- vec' )</code>, <code>( map key -- val ? )</code>. A
+map's entries are in no particular order; <code>&lt;map&gt;</code> is
+the empty one and <code>&gt;map</code> makes one from a vector.
+<code>'[ ]</code> also takes <code>nil</code>, <code>true</code>,
+<code>false</code>, <code>./.</code> (the value before again) and inner
+lists, as <code>'[ ]</code> or <code>( )</code>.</p>
+<p>Names are case sensitive. A type is written as a keyword with a
+capital (<code>:Num</code>, <code>:Note</code>), so it is never mistaken
+for a word, a field or a type still unknown (<code>a</code>,
+<code>b</code>).</p>
+<p><strong>Tagged unions</strong> are one of several variants:
+<code>union: :Shape circle :Num none ;</code>,
+<code>2 Shape.circle</code>, and <code>match</code> picks a quotation by
+variant.</p>
+<p><strong>Structs</strong> have named fields of a declared kind
+(<code>:Num :Bool :Str :Kw :Vec :Map :Error :Any</code>).
+<code>.pitch</code> reads a field and <code>:pitch 62 assoc</code> gives
+a changed copy. A wrong kind or number of fields is an error, in a
+definition already when it is made.</p>
+<h3 id="tasks">Tasks</h3>
+<p><code>spawn</code> makes a task of a quotation and
+<code>run-tasks</code> runs the tasks until each has ended. They take
+turns at <code>yield</code>, <code>sleep</code> and
+<code>sleep-until</code>. In a task <code>sleep</code> holds up only
+that task, and counts from when the task last meant to wake, so voices
+keep their own time without drifting:</p>
+<pre><code>&#39;( 4 &#39;( &quot;kick &quot; print 500 sleep ) times ) spawn
+&#39;( 8 &#39;( &quot;hat &quot; print 250 sleep ) times ) spawn
+run-tasks</code></pre>
+<p>A task starts with an empty stack (<code>curry</code> hands it
+values) and tasks share what they find in a <code>box</code>. One that
+goes on for more than a millisecond without stopping is interrupted,
+between two passes of a loop or at a word's last call, so none can stall
+the rest; what one pass does is never cut in two. An error ends the task
+it happens in, and the others go on.</p>
+<p>A word whose last act is to call a word takes no extra depth, so a
+voice may be written as a word that calls itself.</p>
+<h3 id="errors">Errors</h3>
+<p>As in Zig, an error is a value with a name and nothing more,
+<code>error.no-note</code>, and there are no exceptions: a word that can
+fail returns either its result or an error. <code>try</code> passes an
+error on by leaving the word, and <code>catch</code> puts a value in its
+place:</p>
+<pre><code>:: slurp ( path -- text ) path read-file try  &quot;loaded\n&quot; print ;
+&quot;song.txt&quot; slurp  &#39;( drop &quot;&quot; ) catch</code></pre>
+<p><code>try</code> goes directly in a definition, not inside
+<code>'( )</code> or <code>[ ]</code>, and leaves the stack as it is, so
+keep what you still need in locals. <code>error?</code> asks whether a
+value is an error.</p>
+<p><code>read-file</code>, <code>write-file</code>,
+<code>append-file</code>, <code>read-line</code> and
+<code>str&gt;int</code> return errors. A mistake in the program (a wrong
+type, an empty stack, an index out of range, <code>fail</code>) still
+stops it, as a panic does in Zig; in a task it ends that task.</p>
+<p><code>use: math</code> (or <code>math/sqrt</code>) brings in
+<code>sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin acos atan atan2 sinh cosh tanh hypot gamma ceiling trunc pi tau e</code>.
+From exact numbers a result is exact where it can be
+(<code>9 sqrt</code> is 3, <code>2 -3 pow</code> is 1/8); otherwise it
+is a decimal.</p>
+<p><code>help name</code> shows what a word does and
+<code>apropos text</code> lists the words whose name or description
+holds the text. A definition is documented by its own comments: the
+<code>\</code> lines right above it, a comment on its first line and the
+<code>( a -- b )</code> there. Primitives are described in
+<code>src/help.zig</code>.</p>
+<p>Memory is collected as it grows; <code>gc</code> collects at once and
+<code>mem</code> gives the bytes in use.</p>
+<h2 id="types">Types</h2>
+<p>A definition's types are inferred as it is made, and
+<code>type name</code> shows them:</p>
+<pre><code>: square dup * ;  type square      square ( :Num -- :Num )</code></pre>
+<p>A definition that can never work (<code>: bad "a" 1 + ;</code>) is
+refused. This is a first stage, and gradual: what cannot be followed is
+left unchecked and runs as before. <code>type name</code> says why.</p>
+<ul>
+<li>A word that runs a quotation it is handed (<code>dip</code>,
+<code>map</code>) has no type of its own; it is checked wherever it is
+used with a known quotation.</li>
+<li>The kinds are
+<code>:Num :Bool :Str :Kw :Vec :Box :Map :Record :Word :Quot :Error :Ok</code>.
+Of a vector only a kind all its items share is tracked; what boxes and
+maps hold is not, and <code>match</code> is not checked.</li>
+<li>A mistake in one branch of an <code>if</code> (and so in a
+<code>when</code>) is not reported if the other works.</li>
+<li>The <code>( a -- b )</code> you write is not compared with what is
+inferred.</li>
+<li>Code at the prompt is not checked, only definitions; redefining a
+word does not recheck its callers.</li>
+</ul>
+<h2 id="layout">Layout</h2>
+<pre><code>src/vm.zig, lexer.zig, rational.zig   the interpreter
+src/prims.zig                         the primitive words
+src/data.zig                          data lists
+src/record.zig                        structs and tagged unions
+src/pure.zig                          the check behind `pure`
+src/tasks.zig                         tasks taking turns
+src/types.zig                         type inference
+src/pvec.zig, pmap.zig                vectors and maps
+src/heap.zig, help.zig                the collector; the primitives&#39; descriptions
+src/math.zig                          the `math` vocabulary
+src/line.zig, no_line.zig             readline, and the build without it
+docs/                                 the reference and the word list
+forth/prelude.pstc                     words written in the language
+editor/vscode-pastiche                     VS Code: highlighting, outline, go to definition</code></pre>
+<h2 id="license">License</h2>
+<p>pastiche is free software under the GNU General Public License,
+version 3 or (at your option) any later version. It comes without any
+warranty. See <code>LICENSE</code>.</p>
+</body>
+</html>
