@@ -108,7 +108,7 @@ const kernel = [_]Entry{
     .{ "::", "( -- )  `:: name ( a b -- c ) ... ;` defines a word with named inputs" },
     .{ ";", "( -- )  end a definition" },
     .{ "to", "( x -- )  `x to name` sets a local, making it the first time" },
-    .{ "'(", "( -- quot )  start a quotation; it sees only the stack and its own names" },
+    .{ "'(", "( -- quot )  start a quotation; it reads the locals around it, but cannot set them" },
     .{ "'[", "( -- arr )  start a data list, read as written" },
     .{ ")", "( -- )  end a quotation" },
     .{ "use:", "( -- )  `use: name` searches a vocabulary's words" },

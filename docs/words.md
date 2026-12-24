@@ -7,7 +7,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | Word | Takes and leaves | |
 |---|---|---|
 | `!` | `( x box -- )` | store x in a box |
-| `'(` | `( -- quot )` | start a quotation; it sees only the stack and its own names |
+| `'(` | `( -- quot )` | start a quotation; it reads the locals around it, but cannot set them |
 | `'[` | `( -- arr )` | start a data list, read as written |
 | `(` | `( -- )` | a comment up to `)` |
 | `)` | `( -- )` | end a quotation |

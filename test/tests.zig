@@ -87,10 +87,8 @@ test "locals" {
     // top-level locals
     try expectOut("11 ", "10 to n n 1 + .");
     try expectOut("20 ", "10 to n 20 to n n .");
-    // a quotation sees only the stack and its own locals; data goes in by curry
+    // data can go in by curry
     try expectOut("8 ", ":: adder ( n -- q ) n '( + ) curry ; 5 3 adder call .");
-    try expectErr(error.UnknownWord, ":: adder ( n -- q ) '( n + ) ;");
-    try expectErr(error.UnknownWord, "1 to x '( x ) call");
     try expectErr(error.Syntax, ": f 1 to x '( 2 to x ) call ; f");
     try expectErr(error.Syntax, "1 to x '( '( 2 to x ) ) drop");
     // a definition has its own names, whatever the prompt has
@@ -102,8 +100,6 @@ test "locals" {
     // no `|` means no header
     try expectOut("7 ", "5 '( 2 + ) call .");
     try expectOut("3 ", "1 2 '( + ) call .");
-    // nested quotations do not see each other's locals either
-    try expectErr(error.UnknownWord, "'( to a '( a ) call ) drop");
     // locals declared inside a quotation get their own frame per call
     try expectOut("4 6 ", "2 '( to k k 2 * . ) call 3 '( to k k 2 * . ) call");
 }
@@ -905,4 +901,26 @@ test "words written in the language, and the names types may not take" {
     try expectOut("[1 2] true {} ", "{ :a 1 :b 2 } values sort . error.x error? . <map> .");
     try expectErr(error.Syntax, "struct: :Num a :Num ;");
     try expectErr(error.Syntax, "union: :Error a ;");
+}
+
+test "a quotation reads the locals around it, as they were when it was made" {
+    try expectOut("8 ", ":: adder ( n -- q ) '( n + ) ; 5 3 adder call .");
+    try expectOut("1 ", "1 to x '( x . ) call");
+    // several, in order, beside its own header and locals
+    try expectOut("7 3 10 ", ":: f ( a b -- ) 10 '( x | x to y a . b . y . ) call ; 7 3 f");
+    // through quotations between
+    try expectOut("5 ", ":: f ( a -- ) '( '( '( a . ) call ) call ) call ; 5 f");
+    try expectOut("[11 12 13] ", ":: f ( n -- v ) [ 1 2 3 ] '( n + ) map ; 10 f .");
+    try expectOut("1 2 ", ": f 1 to x '( x ) 2 to x x swap call . . ; f");
+    // inside brackets, and in a loop's body
+    try expectOut("[3 3] 3 3 ", ":: f ( n -- ) [ '( n ) call n ] . 2 '( n . ) times ; 3 f");
+    // reading is all: `to` cannot change it, before or after reading
+    try expectErr(error.Syntax, ": f 1 to x '( x 1 + to x ) call ; f");
+    // a definition still sees nothing of the prompt's
+    try expectErr(error.UnknownWord, "1 to x : f x ;");
+    // a header's name is the quotation's own
+    try expectOut("2 1 ", ":: f ( x -- ) 2 '( x | x 0 + to x x . ) call x . ; 1 f");
+    // a captured value's type is followed
+    try expectErr(error.TypeMismatch, ": f \"a\" to s '( s 1 + ) call ;");
+    try expectOut("6 ", ":: sum-by ( v k -- n ) v 0 '( k * + ) fold ; pure [ 1 1 1 ] 2 sum-by .");
 }
