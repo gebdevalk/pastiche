@@ -133,6 +133,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/edit.zig                          see, edit and save
     src/basics.zig                        text, files, system and assertion words
     src/threads.zig                       threads, mailboxes, and the copying between them
+    docs/threads.md                       how to use threads
     gui/browse.c                          the `browse` window (`zig build -Dgui`)
     vendor/nuklear/                       Nuklear, the toolkit it is drawn with
     src/pure.zig                          the check behind `pure`

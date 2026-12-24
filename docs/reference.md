@@ -218,6 +218,8 @@ A program ends when the first thread does, so `wait` for threads whose work you 
 error ends only its own thread and is printed. Two threads that each wait for the other hang.
 A thread takes a few milliseconds to start. Its printing can appear after the prompt.
 
+[Threads in Pastiche](threads.md) has the details, patterns and pitfalls.
+
 Tasks and threads differ: tasks take turns on one core and share everything; threads run at
 once and share nothing.
 

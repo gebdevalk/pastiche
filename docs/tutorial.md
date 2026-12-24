@@ -536,6 +536,25 @@ kick hat hat kick hat hat
 A task starts with an empty stack. It can read the locals around its quotation, and tasks
 share through boxes.
 
+## Threads
+
+A task takes turns; a thread runs at the same time, on another core, with memory of its own.
+`thread` starts one from a quotation, and they talk by sending copies:
+
+```forth
+'( parent  receive dup *  send ) thread to worker
+worker 7 send
+receive . cr
+worker wait
+```
+
+```text
+49
+```
+
+The thread gets copies of the words and variables it uses, so what it changes stays its own.
+[Threads in Pastiche](threads.md) covers messages, patterns and pitfalls.
+
 ## Vocabularies
 
 Words live in vocabularies. `in:` says where new words go, `use:` searches one, and
