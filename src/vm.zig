@@ -258,6 +258,8 @@ const Builder = struct {
     kind: enum { def, quote },
     ops: std.ArrayList(Op) = .empty,
     scope: *Scope,
+    /// how many brackets were open when the body began
+    braces: usize,
 };
 
 // -------------------------------------------------------------------- vm --
@@ -301,6 +303,8 @@ pub const Vm = struct {
     structs: std.StringHashMapUnmanaged(*const records.Type) = .empty,
     top: *Scope,
     def_word: ?*Word = null,
+    /// what that word had before, put back if the definition is refused
+    def_old: struct { doc: []const u8, imm: bool } = undefined,
     /// The word most recently finished by `;`, for `immediate`.
     last_def: ?*Word = null,
     /// Between `<private` and `private>`: new words are private.
@@ -731,9 +735,9 @@ pub const Vm = struct {
         while (try lx.next(self.a)) |tok| try self.feed(tok);
     }
 
-    /// True while a `:` or `'(` is still open.
+    /// True while a `:`, `'(` or bracket is still open.
     pub fn incomplete(self: *const Vm) bool {
-        return self.builders.items.len != 0 or self.data.open.items.len != 0;
+        return self.builders.items.len != 0 or self.data.open.items.len != 0 or self.braces.items.len != 0;
     }
 
     /// Drop half-compiled state and the stacks after an error.
@@ -741,6 +745,7 @@ pub const Vm = struct {
         self.builders.clearRetainingCapacity();
         self.braces.clearRetainingCapacity();
         self.data.open.clearRetainingCapacity();
+        if (self.def_word) |word| self.restoreDef(word);
         self.def_word = null;
         self.private_mode = false;
         self.stack.clearRetainingCapacity();
@@ -842,13 +847,20 @@ pub const Vm = struct {
 
     /// `]` closes a vector; `}` a map or a struct
     pub fn closeBrace(self: *Vm, comptime curly: bool) Error!void {
-        const b = self.braces.pop() orelse return error.Syntax;
+        // a body cannot close a bracket opened outside it
+        const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
+        if (self.braces.items.len <= floor) return error.Syntax;
+        const b = self.braces.pop().?;
         if ((b == .vec) == curly) return error.Syntax;
         const name = switch (b) {
             .vec => "mark>vec",
             .map => "mark>map",
             .record => |t| name: {
-                try self.emit(.{ .push = .{ .kw = try self.intern(t.name) } });
+                // the declaration goes into the code, so declaring the name again
+                // leaves what is already compiled alone
+                const of = try self.a.create(records.Record);
+                of.* = .{ .type = t, .values = &.{} };
+                try self.emit(.{ .push = .{ .record = of } });
                 break :name "mark>struct";
             },
         };
@@ -866,11 +878,13 @@ pub const Vm = struct {
     fn beginBody(self: *Vm, kind: @FieldType(Builder, "kind")) Error!void {
         const scope = try self.a.create(Scope);
         scope.* = .{};
-        try self.builders.append(self.a, .{ .kind = kind, .scope = scope });
+        try self.builders.append(self.a, .{ .kind = kind, .scope = scope, .braces = self.braces.items.len });
     }
 
     fn finishBody(self: *Vm) Error!*const Code {
         var b = self.builders.pop().?;
+        // a bracket opened in a body is closed in it
+        if (self.braces.items.len != b.braces) return error.Syntax;
         const code = try self.a.create(Code);
         code.* = .{
             .ops = try b.ops.toOwnedSlice(self.a),
@@ -955,10 +969,13 @@ pub const Vm = struct {
         const name = try self.nextWordToken();
         const word = try self.getOrCreateWord(name);
         const doc = help.region(self.lex.?.src, at);
+        const old_doc = word.doc;
+        const old_imm = word.imm;
         word.doc = if (self.lex.?.static) doc else try self.a.dupe(u8, doc);
         try self.beginBody(.def);
         word.imm = false;
         self.def_word = word;
+        self.def_old = .{ .doc = old_doc, .imm = old_imm };
         if (!with_locals) return;
 
         // ( a b -- c ): inputs become locals, popped top-first.
@@ -992,11 +1009,17 @@ pub const Vm = struct {
         word.impl = .{ .code = code };
         errdefer {
             word.impl = old;
+            self.restoreDef(word);
             // a new word that is refused leaves no name behind
             if (old == .undefined) _ = self.current.words.remove(word.name);
         }
         try self.checkTypes(word);
         self.last_def = word;
+    }
+
+    fn restoreDef(self: *Vm, word: *Word) void {
+        word.doc = self.def_old.doc;
+        word.imm = self.def_old.imm;
     }
 
     /// Refuse a definition that can never work (types.zig).
