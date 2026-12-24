@@ -5,7 +5,7 @@
 //! It is gradual. A definition is refused only for a mistake it is certain of; where the
 //! types cannot be followed (`define`, `pick` with a computed number, branches that leave
 //! different stacks, recursion with no way out) the word is left unchecked and runs as
-//! it always did. What an array, box or map holds is not tracked.
+//! it always did. What an array, vector, box or map holds is not tracked.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
@@ -13,7 +13,7 @@ const Value = vm_mod.Value;
 const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 
-pub const Kind = enum { num, bool, str, kw, arr, box, map, word, quot };
+pub const Kind = enum { num, bool, str, kw, arr, vec, box, map, word, quot };
 
 /// What stopped an inference.
 const Stop = error{
@@ -195,6 +195,7 @@ const Checker = struct {
             .str => c.item(.str),
             .kw => c.item(.kw),
             .arr => c.item(.arr),
+            .vec => c.item(.vec),
             .box => c.item(.box),
             .map => c.item(.map),
             .word => c.item(.word),
@@ -525,6 +526,7 @@ fn kindLetter(ch: u8) ?Kind {
         's' => .str,
         'k' => .kw,
         'a' => .arr,
+        'v' => .vec,
         'x' => .box,
         'm' => .map,
         else => null,
@@ -557,17 +559,19 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "length", ". -- n" },       .{ "concat", "s s -- s" },  .{ "substr", "s n n -- s" },
     .{ ">str", ". -- s" },         .{ "str>int", "s -- n" },   .{ ".", ". --" },
     .{ "print", ". --" },          .{ "cr", "--" },            .{ "emit", "n --" },
-    .{ ".s", "--" },               .{ "<array>", "n -- a" },   .{ "nth", "n a -- ." },
-    .{ "set-nth", ". n a --" },    .{ "push", ". a --" },      .{ "pop", "a -- ." },
+    .{ ".s", "--" },               .{ "<array>", "n -- a" },   .{ "nth", ". n -- ." },
+    .{ "set-nth", "a n . --" },    .{ "push", "a . --" },      .{ "pop", "a -- ." },
     .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
     .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
     .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" }, .{ "starts-with?", "s s -- b" },
     .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "a -- m" },
-    .{ "at", ". m -- . b" },       .{ "set-at", ". . m --" },  .{ "delete-at", ". m --" },
+    .{ "at", "m . -- . b" },       .{ "set-at", "m . . --" },  .{ "delete-at", "m . --" },
     .{ "keys", "m -- a" },         .{ "values", "m -- a" },    .{ "words", "--" },
     .{ "vocabs", "--" },           .{ "gc", "--" },            .{ "mem", "-- n" },
     .{ "read-file", "s -- s" },    .{ "write-file", "s s --" }, .{ "sleep", "n --" },
     .{ "clock-start", "--" },      .{ "sleep-until", "n --" },
+    .{ "<vec>", "-- v" },          .{ ">vec", "a -- v" },      .{ "vec>arr", "v -- a" },
+    .{ "conj", "v . -- v" },       .{ "assoc", "v n . -- v" }, .{ "pop-last", "v -- v ." },
 });
 
 /// those of `math` that are not `n -- n`

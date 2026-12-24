@@ -115,12 +115,12 @@ test "defining words" {
 test "arrays" {
     try expectOut("3 ", "{ 1 2 3 } length .");
     try expectOut("0 ", "{ } length .");
-    try expectOut("20 ", "1 { 10 20 30 } nth .");
+    try expectOut("20 ", "{ 10 20 30 } 1 nth .");
     try expectOut("2 ", "{ 1 1 + 3 } length .");
     try expectOut("2 ", "{ { 1 2 } { 3 } } length .");
-    try expectOut("9 ", "{ 1 2 3 } :> a 9 0 a set-nth 0 a nth .");
-    try expectOut("2 5 ", "{ 1 } :> a 5 a push a length . a pop .");
-    try expectOut("6 ", "{ 1 2 3 } '( 2 * ) map :> r 2 r nth .");
+    try expectOut("9 ", "{ 1 2 3 } :> a a 0 9 set-nth a 0 nth .");
+    try expectOut("2 5 ", "{ 1 } :> a a 5 push a length . a pop .");
+    try expectOut("6 ", "{ 1 2 3 } '( 2 * ) map :> r r 2 nth .");
     try expectOut("1 2 3 ", "{ 1 2 3 } '( . ) each");
     try expectOut("2 ", "{ 1 2 3 4 } '( 2 mod 0 = ) filter length .");
     try expectOut("10 ", "{ 1 2 3 4 } 0 '( + ) fold .");
@@ -128,7 +128,7 @@ test "arrays" {
     try expectOut("3 ", "{ 1 2 3 } clone length .");
     try expectOut("true false ", "{ 1 2 } { 1 2 } = . { 1 2 } { 1 3 } = .");
     try expectOut("0 0 0 ", "3 <array> '( . ) each");
-    try expectOut("3 ", "5 iota :> a 3 a nth .");
+    try expectOut("3 ", "5 iota :> a a 3 nth .");
     try expectOut("6 ", "4 iota sum .");
     try expectOut("'[1 \"a\" '[2]]", "{ 1 \"a\" { 2 } } >str print");
 }
@@ -142,18 +142,18 @@ test "boxes" {
 }
 
 test "hash maps" {
-    try expectOut("true 1 ", "<map> :> m 1 \"a\" m set-at \"a\" m at . .");
-    try expectOut("false nil ", "<map> :> m \"z\" m at . .");
-    try expectOut("9 ", "<map> :> m \"z\" m 9 at-or .");
-    try expectOut("2 ", "<map> :> m 1 \"a\" m set-at 2 \"b\" m set-at m length .");
-    try expectOut("2 ", "<map> :> m 1 \"a\" m set-at 2 \"a\" m set-at \"a\" m at drop .");
-    try expectOut("1 ", "<map> :> m 1 \"a\" m set-at 2 \"b\" m set-at \"a\" m delete-at m length .");
-    try expectOut("true false ", "{ 1 5 } >map :> m 1 m key? . 2 m key? .");
-    try expectOut("true 2 ", "{ \"a\" 1 \"b\" 2 } >map :> m \"b\" m at . .");
+    try expectOut("true 1 ", "<map> :> m m \"a\" 1 set-at m \"a\" at . .");
+    try expectOut("false nil ", "<map> :> m m \"z\" at . .");
+    try expectOut("9 ", "<map> :> m m \"z\" 9 at-or .");
+    try expectOut("2 ", "<map> :> m m \"a\" 1 set-at m \"b\" 2 set-at m length .");
+    try expectOut("2 ", "<map> :> m m \"a\" 1 set-at m \"a\" 2 set-at m \"a\" at drop .");
+    try expectOut("1 ", "<map> :> m m \"a\" 1 set-at m \"b\" 2 set-at m \"a\" delete-at m length .");
+    try expectOut("true false ", "{ 1 5 } >map :> m m 1 key? . m 2 key? .");
+    try expectOut("true 2 ", "{ \"a\" 1 \"b\" 2 } >map :> m m \"b\" at . .");
     try expectOut("1 a 2 b ", "{ \"a\" 1 \"b\" 2 } >map '( . . ) each-pair");
     try expectOut("2 ", "{ \"a\" 1 \"b\" 2 } >map keys length .");
     try expectOut("3 ", "{ \"a\" 1 \"b\" 2 } >map values sum .");
-    try expectOut("1 ", "{ true 1 } >map :> m true m at drop .");
+    try expectOut("1 ", "{ true 1 } >map :> m m true at drop .");
 }
 
 test "errors" {
@@ -164,10 +164,10 @@ test "errors" {
     try expectErr(error.CallDepth, ": loop loop ; loop");
     try expectErr(error.Syntax, ")");
     try expectErr(error.TypeMismatch, "5 @");
-    try expectErr(error.OutOfRange, "5 { 1 } nth");
+    try expectErr(error.OutOfRange, "{ 1 } 5 nth");
     try expectErr(error.OutOfRange, "{ } pop");
     try expectErr(error.OutOfRange, "{ 1 } >map");
-    try expectErr(error.TypeMismatch, "1 '( ) <map> set-at");
+    try expectErr(error.TypeMismatch, "<map> '( ) 1 set-at");
     try expectErr(error.Syntax, "}");
     try expectErr(error.OutOfRange, "-1 <array>");
     try expectErr(error.OutOfRange, "-1 sleep");
@@ -267,7 +267,7 @@ test "syntax is words" {
 test "keywords" {
     // interned: the same name is the same keyword, and a usable map key
     try expectOut("true false ", ":a :a = . :a :b = .");
-    try expectOut("1 ", "{ :a 1 } >map :a swap at drop .");
+    try expectOut("1 ", "{ :a 1 } >map :a at drop .");
     try expectOut(":seq :int :kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
@@ -309,7 +309,7 @@ test "rationals" {
     try expectOut("3 4 ", "3/4 numerator . 3/4 denominator .");
     try expectOut("5 1 4 ", "5 numerator . 5 denominator . 8/2 numerator .");
     // usable as a map key and a sum
-    try expectOut("1 :two ", "{ 1/2 1 } >map 1/2 swap at drop . { 2 :two } >map 4/2 swap at drop .");
+    try expectOut("1 :two ", "{ 1/2 1 } >map 1/2 at drop . { 2 :two } >map 4/2 at drop .");
     try expectOut("2/1 ", "{ 1/2 1/2 1/2 1/2 } sum .");
     // gcd and lcm
     try expectOut("6 36 5 0 ", "12 18 gcd . 12 18 lcm . 0 5 gcd . 0 4 lcm .");
@@ -374,8 +374,8 @@ test "equality of maps and arrays is by what they hold" {
     // same? asks for the very same one
     try expectOut("true false ", "{ 1 } dup same? . { 1 } { 1 } same? .");
     // a deep copy shares nothing that can change
-    try expectOut("'[1 2] '[1 9] ", "{ 1 2 } :> a a deep-clone :> b 9 1 b set-nth a . b .");
-    try expectOut("1 ", "{ :k { 1 } } >map :> m m deep-clone :> c 5 0 :k c at drop set-nth :k m at drop first .");
+    try expectOut("'[1 2] '[1 9] ", "{ 1 2 } :> a a deep-clone :> b b 1 9 set-nth a . b .");
+    try expectOut("1 ", "{ :k { 1 } } >map :> m m deep-clone :> c c :k at drop 0 5 set-nth m :k at drop first .");
 }
 
 test "words that were never exercised" {
@@ -498,7 +498,7 @@ test "data lists" {
     try expectOut("'[60 '[64 67]] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
     // a new list each time, in a definition and in a quotation
     // pushing into one does not change what is written
-    try expectOut("'[1 2] ", ": f ( -- a ) '[ 1 2 ] ; 9 f push f .");
+    try expectOut("'[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 push f .");
     try expectOut("'[3] ", "'( '[ 3 ] ) call .");
     try expectErr(error.UnknownWord, "'[ dup ]");
     try expectErr(error.Syntax, "'[ 1 )");
@@ -645,4 +645,31 @@ test "a definition that can never work is refused" {
 test "what cannot be inferred still runs" {
     try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup dip call ; type twice");
     try expectOut("1 ", ": f '( 1 2 ) '( 1 ) if ; false f .");
+}
+
+test "vectors do not change" {
+    try expectOut("<vec 1 2> <vec 1 2 3> ", "{ 1 2 } >vec dup 3 conj swap . .");
+    try expectOut("<vec 1 2> <vec 9 2> ", "{ 1 2 } >vec dup 0 9 assoc swap . .");
+    try expectOut("<vec 1> 2 <vec 1 2> ", "{ 1 2 } >vec dup pop-last swap . . .");
+    try expectOut("2 2 :vec ", "{ 1 2 } >vec dup length . dup 1 nth . type-of .");
+    try expectOut("true false ", "{ 1 2 } >vec { 1 2 } >vec = . <vec> { 1 } >vec = .");
+    // the prelude's combinators read them as they do arrays
+    try expectOut("'[2 3] 6 ", "{ 1 2 } >vec '( 1 + ) map . { 1 2 3 } >vec sum .");
+    // an array made from one is its own
+    try expectOut("<vec 1> '[1 2] ", "{ 1 } >vec dup vec>arr dup 2 push swap . .");
+    // a deep clone copies what is inside
+    try expectOut("<vec '[1]> ", "{ { 1 } } >vec dup deep-clone 0 nth 2 push .");
+    // across many leaves, and through a collection
+    try expectOut("5000 0 4999 ", "<vec> constant e : fill ( -- v ) e 5000 0 '( i conj ) loop ; fill constant v gc v length . v 0 nth . v 4999 nth .");
+    try expectErr(error.OutOfRange, "<vec> 0 nth");
+    try expectErr(error.OutOfRange, "<vec> pop-last");
+    try expectErr(error.TypeMismatch, "<vec> 1 push");
+}
+
+test "types: collections are deepest, and vectors have their own" {
+    try expectOut("f ( vec -- vec )\n", ": f 1 conj ; type f");
+    try expectOut("g ( arr -- )\n", ": g 0 9 set-nth ; type g");
+    try expectOut("h ( map -- a bool )\n", ": h :k at ; type h");
+    try expectErr(error.TypeMismatch, ": bad { 1 } 2 conj ;");
+    try expectErr(error.TypeMismatch, ": bad <vec> 2 push ;");
 }

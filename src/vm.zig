@@ -55,6 +55,8 @@ pub const Value = union(enum) {
     str: []const u8,
     quot: *Closure,
     arr: *Array,
+    /// immutable: an update makes a new one (pvec.zig)
+    vec: *const Vec,
     box: *Value,
     map: *Map,
     /// An interned keyword (`:seq`): the same name is always the same pointer,
@@ -65,6 +67,7 @@ pub const Value = union(enum) {
 };
 
 pub const Array = std.ArrayList(Value);
+pub const Vec = @import("pvec.zig").PVec(Value);
 
 fn hashInt(i: i64) u32 {
     return @truncate(std.hash.Wyhash.hash(1, std.mem.asBytes(&i)));
@@ -144,6 +147,13 @@ pub fn valuesEqual(a: Value, b: Value) bool {
                 const other = b.map.get(e.key_ptr.*) orelse break :blk false;
                 if (!valuesEqual(e.value_ptr.*, other)) break :blk false;
             }
+            break :blk true;
+        },
+        .vec => |x| blk: {
+            if (b != .vec) break :blk false;
+            if (x == b.vec) break :blk true;
+            if (x.len != b.vec.len) break :blk false;
+            for (0..x.len) |i| if (!valuesEqual(x.get(i), b.vec.get(i))) break :blk false;
             break :blk true;
         },
         .arr => |x| blk: {
@@ -1008,6 +1018,14 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
                 try writeValueDepth(w, x, true, depth + 1);
             }
             try w.writeByte(']');
+        },
+        .vec => |x| {
+            try w.writeAll("<vec");
+            for (0..x.len) |i| {
+                try w.writeByte(' ');
+                try writeValueDepth(w, x.get(i), true, depth + 1);
+            }
+            try w.writeByte('>');
         },
         .box => |b| {
             try w.writeAll("<box ");

@@ -36,6 +36,10 @@ exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a deci
 holds the text. A definition is documented by its own comments: the `\` lines right above it, a
 comment on its first line and the `( a -- b )` there. Primitives are described in `src/help.zig`.
 
+**Vectors** never change. `>vec` makes one from an array, `<vec>` is empty, `conj`, `assoc` and
+`pop-last` give a new one that shares all but a few nodes with the old (`src/pvec.zig`), and
+`nth` and `length` read them. Arrays and maps still change in place.
+
 `gc` frees what nothing can reach any more and `mem` gives the bytes in use. Nothing is collected
 behind your back.
 
@@ -50,7 +54,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `num bool str kw arr box map word quot`. What arrays, boxes and maps hold is not
+- The kinds are `num bool str kw arr vec box map word quot`. What arrays, vectors, boxes and maps hold is not
   tracked, and there are no `struct`s or `union`s yet.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
@@ -62,6 +66,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
     src/types.zig                         type inference
+    src/pvec.zig                          the persistent vector
     src/heap.zig, help.zig                the collector; the primitives' descriptions
     src/math.zig                          the `math` vocabulary
     src/line.zig                          readline
