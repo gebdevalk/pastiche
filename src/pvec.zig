@@ -2,6 +2,10 @@
 //! in a `tail` outside it. An update copies the nodes on the way to what changes and
 //! shares all the others, so every earlier version stays as it was.
 //!
+//! `skip` hides items at the front and shares everything with the version it came from,
+//! as Clojure's `subvec` does. Once more is hidden than shown, what is left is copied, so
+//! that a vector used as a queue does not grow without end.
+//!
 //! Nothing is freed here: versions share nodes. The allocator is an arena, or the VM's
 //! heap, whose collector finds the nodes no version holds any more.
 const std = @import("std");
@@ -14,6 +18,8 @@ const mask = width - 1;
 pub fn PVec(comptime T: type) type {
     return struct {
         len: usize = 0,
+        /// items of the storage before the first one shown
+        start: usize = 0,
         /// bits of the index used below the root
         shift: u6 = bits,
         /// all but the tail, in full leaves; null while everything is in the tail
@@ -32,7 +38,7 @@ pub fn PVec(comptime T: type) type {
         pub const empty: Self = .{};
 
         fn tailStart(v: Self) usize {
-            return v.len - v.tail.len;
+            return v.start + v.len - v.tail.len;
         }
 
         fn branch(p: ?*const anyopaque) *const Branch {
@@ -52,8 +58,22 @@ pub fn PVec(comptime T: type) type {
 
         pub fn get(v: Self, i: usize) T {
             std.debug.assert(i < v.len);
-            const start = v.tailStart();
-            return if (i >= start) v.tail[i - start] else v.leafFor(i)[i & mask];
+            const j = v.start + i;
+            const in_tail = v.tailStart();
+            return if (j >= in_tail) v.tail[j - in_tail] else v.leafFor(j)[j & mask];
+        }
+
+        /// A version without the first `n` items, or empty if there are no more.
+        pub fn skip(v: Self, a: Allocator, n: usize) Allocator.Error!Self {
+            if (n >= v.len) return empty;
+            var out = v;
+            out.start += n;
+            out.len -= n;
+            if (out.start <= out.len + width) return out;
+            const items = try a.alloc(T, out.len);
+            defer a.free(items);
+            out.copyTo(items);
+            return fromSlice(a, items);
         }
 
         /// A version with `x` added at the end.
@@ -145,11 +165,12 @@ pub fn PVec(comptime T: type) type {
         pub fn set(v: Self, a: Allocator, i: usize, x: T) Allocator.Error!Self {
             std.debug.assert(i < v.len);
             var out = v;
-            const start = v.tailStart();
-            if (i >= start) {
+            const j = v.start + i;
+            const in_tail = v.tailStart();
+            if (j >= in_tail) {
                 try out.newTail(a, v.tail);
-                @constCast(out.tail)[i - start] = x;
-            } else out.root = branch(try setIn(a, v.shift, v.root.?, i, x));
+                @constCast(out.tail)[j - in_tail] = x;
+            } else out.root = branch(try setIn(a, v.shift, v.root.?, j, x));
             return out;
         }
 
@@ -218,10 +239,19 @@ pub fn PVec(comptime T: type) type {
         /// Copy the items to `out`, which has room for exactly `len` of them.
         pub fn copyTo(v: Self, out: []T) void {
             std.debug.assert(out.len == v.len);
-            const start = v.tailStart();
-            var i: usize = 0;
-            while (i < start) : (i += width) @memcpy(out[i..][0..width], v.leafFor(i));
-            @memcpy(out[start..], v.tail);
+            const end = v.start + v.len;
+            const in_tail = v.tailStart();
+            var i = v.start;
+            while (i < @min(in_tail, end)) {
+                const off = i & mask;
+                const n = @min(width - off, @min(in_tail, end) - i);
+                @memcpy(out[i - v.start ..][0..n], v.leafFor(i)[off..][0..n]);
+                i += n;
+            }
+            if (end > in_tail) {
+                const from = @max(in_tail, v.start);
+                @memcpy(out[from - v.start ..], v.tail[from - in_tail .. end - in_tail]);
+            }
         }
     };
 }
@@ -292,6 +322,47 @@ test "earlier versions do not change" {
     }
     try expectItems(v, model.items);
     for (kept.items) |k| try expectItems(k[0], k[1]);
+}
+
+test "skipping from the front, then changing what is left" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    var prng: std.Random.DefaultPrng = .init(2);
+    const r = prng.random();
+
+    var model: std.ArrayList(u32) = .empty;
+    var v: Ints = .empty;
+    for (0..40_000) |step| {
+        switch (r.uintLessThan(u8, 12)) {
+            0...6 => {
+                const x = r.int(u32);
+                try model.append(a, x);
+                v = try v.push(a, x);
+            },
+            7 => if (model.items.len > 0) {
+                const i = r.uintLessThan(usize, model.items.len);
+                const x = r.int(u32);
+                model.items[i] = x;
+                v = try v.set(a, i, x);
+            },
+            8 => if (model.items.len > 0) {
+                _ = model.pop();
+                v = try v.pop(a);
+            },
+            else => {
+                const n = r.uintLessThan(usize, if (step % 97 == 0) 2000 else 6);
+                const gone = @min(n, model.items.len);
+                std.mem.copyForwards(u32, model.items, model.items[gone..]);
+                model.items.len -= gone;
+                v = try v.skip(a, n);
+            },
+        }
+        // what is hidden stays in proportion to what is shown
+        try std.testing.expect(v.start <= v.len + width + 1);
+        if (step % 501 == 0) try expectItems(v, model.items);
+    }
+    try expectItems(v, model.items);
 }
 
 test "two versions that add to the same one stay apart" {

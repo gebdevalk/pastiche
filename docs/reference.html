@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 17:39</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 18:05</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -42,9 +42,13 @@ pastiche a.pstc -- x y         `args` gives [ &quot;x&quot; &quot;y&quot; ]</cod
 its name is its arguments. <code>exit</code> ends the program with a
 status. An error in a file says <code>file:line:column</code> and ends
 with status 1.</p>
-<p><code>"path" load</code> runs another source file. A relative path is
-looked for beside the file that says <code>load</code>. Its
-<code>use:</code> and <code>in:</code> end with it.</p>
+<p><code>"path" load</code> runs another source file, and
+<code>"path" require</code> does so only the first time. A relative path
+is looked for beside the file that asks, then in the folders of
+<code>$PASTICHE_PATH</code>, then in
+<code>~/.local/share/pastiche/lib</code>; <code>.pstc</code> may be left
+off. A loaded file's <code>use:</code> and <code>in:</code> end with
+it.</p>
 <h2 id="values">Values</h2>
 <table>
 <thead>
@@ -219,6 +223,42 @@ it.</p>
 <code>substr</code> count bytes. <code>read-line</code> gives a line of
 input, or <code>error.end-of-input</code>:</p>
 <pre><code>: echo ( -- )  read-line dup error? &#39;( drop ) &#39;( print cr echo ) if ;</code></pre>
+<p><code>str&gt;num</code> reads a number as it is written in a program
+(<code>42</code>, <code>-0.7</code>, <code>3/4</code>).
+<code>upper</code> and <code>lower</code> change case,
+<code>replace ( s old new )</code> replaces, and <code>index-of</code>
+says where a part is, or -1. For output, <code>fixed ( n places )</code>
+gives that many decimals and <code>pad-left</code>,
+<code>pad-right ( s width )</code> make columns:</p>
+<pre><code>&quot;total&quot; 8 pad-right print  3.14159 2 fixed 6 pad-left print cr</code></pre>
+<h2 id="vectors-and-maps">Vectors and maps</h2>
+<p><code>reverse</code>, <code>take ( v n )</code>,
+<code>skip ( v n )</code>, <code>tail</code> (all but the first),
+<code>find ( v quot )</code> (or nil), <code>find-index</code> (or -1),
+<code>any?</code>, <code>all?</code>, <code>contains?</code>,
+<code>index-of</code> and <code>zip</code> look through or reshape a
+vector; they make new ones. <code>merge ( a b )</code> joins maps, b
+winning, and <code>update ( m key quot )</code> applies quot to one
+value.</p>
+<h2 id="files-and-the-system">Files and the system</h2>
+<p><code>read-file</code>, <code>write-file</code>,
+<code>append-file</code>, <code>list-dir</code>, <code>exists?</code>,
+<code>make-dir</code> and <code>delete-file</code> work on files, and
+give an <code>error.name</code> value when they cannot. A relative path
+is from the folder pastiche was started in.</p>
+<p><code>"HOME" env</code> is an environment variable or nil.
+<code>date-time</code> is a map with <code>:year</code>
+<code>:month</code> <code>:day</code> <code>:hour</code>
+<code>:minute</code> <code>:second</code> and <code>:weekday</code>
+(Monday is 1). <code>[ "ls" "-l" ] run-program</code> runs a program,
+without a shell, and gives <code>:out</code>, <code>:err</code> and
+<code>:status</code>.</p>
+<h2 id="testing">Testing</h2>
+<p><code>? assert</code> and <code>got expected assert=</code> stop with
+an error when they do not hold. <code>pastiche test</code> runs every
+<code>.pstc</code> file of the folder <code>tests</code> on its own and
+says which failed; name other files or folders after <code>test</code>.
+It ends with status 1 if any failed.</p>
 <h2 id="tasks">Tasks</h2>
 <p><code>spawn</code> makes a task of a quotation and
 <code>run-tasks</code> runs the tasks until each has ended:</p>

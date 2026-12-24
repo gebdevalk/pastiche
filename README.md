@@ -131,6 +131,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/data.zig                          data lists
     src/record.zig                        structs and tagged unions
     src/edit.zig                          see, edit and save
+    src/basics.zig                        text, files, system and assertion words
     src/pure.zig                          the check behind `pure`
     src/tasks.zig                         tasks taking turns
     src/types.zig                         type inference

@@ -359,6 +359,8 @@ pub const Vm = struct {
     editor: ?[]const u8 = null,
 
     failed: ?Failure = null,
+    /// the files `require` has loaded
+    required: std.StringHashMapUnmanaged(void) = .empty,
     /// where the last error happened, for the report
     trace_note: []const u8 = "",
 
