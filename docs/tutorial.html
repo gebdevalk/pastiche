@@ -89,8 +89,8 @@
   <link rel="stylesheet" href="../docs/docs.css" />
 </head>
 <body>
-<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-24 19:59</p>
+<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-24 20:08</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -413,6 +413,18 @@ run-tasks</code></pre>
 <pre class="text"><code>kick hat hat kick hat hat</code></pre>
 <p>A task starts with an empty stack. It can read the locals around its
 quotation, and tasks share through boxes.</p>
+<h2 id="threads">Threads</h2>
+<p>A task takes turns; a thread runs at the same time, on another core,
+with memory of its own. <code>thread</code> starts one from a quotation,
+and they talk by sending copies:</p>
+<pre class="forth"><code>&#39;( parent  receive dup *  send ) thread to worker
+worker 7 send
+receive . cr
+worker wait</code></pre>
+<pre class="text"><code>49</code></pre>
+<p>The thread gets copies of the words and variables it uses, so what it
+changes stays its own. <a href="threads.html">Threads in Pastiche</a>
+covers messages, patterns and pitfalls.</p>
 <h2 id="vocabularies">Vocabularies</h2>
 <p>Words live in vocabularies. <code>in:</code> says where new words go,
 <code>use:</code> searches one, and <code>vocab/word</code> names a word
