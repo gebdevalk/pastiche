@@ -869,3 +869,19 @@ test "a tagged union is one of its variants, and match picks by it" {
     try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
     try expectErr(error.Syntax, "union: Shape a ;");
 }
+
+test "what a later quotation and a vector's items are is checked" {
+    const bad = error.TypeMismatch;
+    try expectErr(bad, ": f '( 1 \"a\" + drop ) spawn ;");
+    try expectErr(bad, ": f '( 1 + drop ) spawn ;");
+    try expectErr(bad, ": f error.x '( 1 + ) catch ;");
+    try expectErr(bad, ": f [ \"a\" \"b\" ] 0 nth 1 + ;");
+    try expectErr(bad, ": f [ ] \"a\" conj 0 nth 1 + ;");
+    try expectErr(bad, ": f [ 1 2 ] pop-last nip \"x\" concat ;");
+    try expectErr(bad, "union: :U n :Num ; : f \"x\" U.n ;");
+    // mixed items, and vectors a branch or a loop changes, are left alone
+    try expectOut("2 ", ": f [ 1 \"a\" ] 0 nth 1 + ; f .");
+    try expectOut("b", ": f '( [ 1 ] ) '( [ \"b\" ] ) if 0 nth ; false f print");
+    try expectOut("a!", ": f [ 1 ] 1 '( \"a\" conj ) times 1 nth \"!\" concat ; f print");
+    try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
+}
