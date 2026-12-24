@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 18:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 19:59</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -285,6 +285,27 @@ from when the task last meant to wake, so voices do not drift. An error
 ends the task it happens in; the others go on.</p>
 <p>A word whose last act is to call a word takes no extra depth, so it
 may call itself for ever.</p>
+<h2 id="threads">Threads</h2>
+<p><code>'( ... ) thread</code> runs a quotation at the same time, on
+another core, and leaves the thread's number. Each thread has its own
+memory and shares nothing: it starts with copies of the words, types,
+variables and values it uses, and changing them there changes nothing
+here. They talk by sending copies:</p>
+<pre><code>&#39;( parent receive dup * send ) thread      \\ a worker: number -&gt; its square
+dup 7 send  receive .                       \\ 49
+wait</code></pre>
+<p><code>send ( id x )</code> puts x in a thread's mailbox,
+<code>receive</code> takes the oldest message and waits for one,
+<code>poll ( -- x ? )</code> does not wait, <code>self</code> and
+<code>parent</code> give numbers (the first thread is 0) and
+<code>wait ( id )</code> waits for a thread to end. Anything can be sent
+but quotations, words and boxes.</p>
+<p>A program ends when the first thread does, so <code>wait</code> for
+threads whose work you need. An error ends only its own thread and is
+printed. Two threads that each wait for the other hang. A thread takes a
+few milliseconds to start. Its printing can appear after the prompt.</p>
+<p>Tasks and threads differ: tasks take turns on one core and share
+everything; threads run at once and share nothing.</p>
 <h2 id="vocabularies">Vocabularies</h2>
 <p><code>in: name</code> puts new words in a vocabulary,
 <code>use: name</code> searches one, <code>unuse:</code> stops.

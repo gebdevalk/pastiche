@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-24 18:21</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-24 19:59</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -216,6 +216,7 @@ src/data.zig                          data lists
 src/record.zig                        structs and tagged unions
 src/edit.zig                          see, edit and save
 src/basics.zig                        text, files, system and assertion words
+src/threads.zig                       threads, mailboxes, and the copying between them
 gui/browse.c                          the `browse` window (`zig build -Dgui`)
 vendor/nuklear/                       Nuklear, the toolkit it is drawn with
 src/pure.zig                          the check behind `pure`
