@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 16:32</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 17:39</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -259,6 +259,21 @@ constants and variables defined so far, in an order that loads. It does
 not keep the values variables have now, nor code typed outside a
 definition, nor comments typed on their own line at the prompt. It
 writes over only a file that <code>save</code> wrote.</p>
+<h2 id="debugging-and-timing">Debugging and timing</h2>
+<p>An error inside a definition says where it was, innermost first, and
+what was left on the stack:</p>
+<pre><code>pstc&lt;0&gt; : inner 0 / ;  : outer inner 1 + ;
+pstc&lt;0&gt; 1 2 5 outer
+error: divide by zero (near &#39;outer&#39;)
+  in / ← inner ← outer
+  stack: 1 2</code></pre>
+<p><code>'( ) in q</code> is a quotation written in <code>q</code>. A
+word that ends by calling another is gone from the chain, as its frame
+is dropped before the call. The stack is still emptied after the
+report.</p>
+<p><code>'( ... ) time</code> runs a quotation and prints how long it
+took. <code>.s</code> shows the stack, <code>see</code> the source of a
+word.</p>
 <h2 id="memory">Memory</h2>
 <p>Memory is collected by itself as it grows. <code>gc</code> collects
 at once and <code>mem</code> gives the bytes in use.</p>

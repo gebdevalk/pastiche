@@ -148,6 +148,7 @@ pub fn runAll(vm: *Vm) Error!void {
                 error.Quit, error.OutOfMemory => return e,
                 // the others go on
                 else => {
+                    vm.noteTrace();
                     try report(vm, e, token);
                     vm.err_token = token;
                     break :done true;
@@ -170,4 +171,7 @@ fn report(vm: *Vm, e: Error, token_before: []const u8) Error!void {
     if (about.ptr == token_before.ptr) {
         vm.out.print("task: {s}\n", .{vm_mod.errorMessage(e)}) catch return error.Failed;
     } else vm.out.print("task: {s} (near '{s}')\n", .{ vm_mod.errorMessage(e), about }) catch return error.Failed;
+    if (vm.trace_note.len > 0) vm.out.print("{s}\n", .{vm.trace_note}) catch return error.Failed;
+    vm.trace_note = "";
+    vm.failed = null;
 }

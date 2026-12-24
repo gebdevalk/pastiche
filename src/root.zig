@@ -46,6 +46,9 @@ pub fn report(v: *Vm, e: vm.Error, name: []const u8, src: []const u8) void {
             .{ name, at, vm.errorMessage(e), v.err_token },
         ) catch {},
     }
+    if (v.trace_note.len > 0) v.out.print("{s}\n", .{v.trace_note}) catch {};
+    v.trace_note = "";
+    v.failed = null;
     if (v.load_note.len > 0) v.out.print("{s}\n", .{v.load_note}) catch {};
 }
 

@@ -182,7 +182,14 @@ pub const Closure = struct {
 pub const Code = struct {
     ops: []const Op,
     nslots: u32,
+    /// the definition it was written in, for error traces; empty at the top level
+    name: []const u8 = "",
+    /// a `'( )` and not the definition's own body
+    quote: bool = false,
 };
+
+/// The word that failed, and the body its frame was running if that was dropped first.
+pub const Failure = struct { word: []const u8, body: ?*const Code };
 
 pub const Op = union(enum) {
     push: Value,
@@ -197,7 +204,7 @@ pub const Op = union(enum) {
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
 pub const Frame = struct {
-    kind: enum(u8) { code, times, while_cond, while_test, counted, pause } = .code,
+    kind: enum(u8) { code, times, while_cond, while_test, counted, pause, timed } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
@@ -350,6 +357,10 @@ pub const Vm = struct {
     edit_failed: bool = false,
     /// the editor's command, when not `$VISUAL` or `$EDITOR`
     editor: ?[]const u8 = null,
+
+    failed: ?Failure = null,
+    /// where the last error happened, for the report
+    trace_note: []const u8 = "",
 
     /// bytes in use at which to collect
     gc_limit: usize = gc_floor,
@@ -597,7 +608,60 @@ pub const Vm = struct {
     fn run(self: *Vm, ops: []const Op) Error!void {
         const floor = self.frames.items.len;
         try self.pushFrame(.{ .a = .{ .code = &.{ .ops = ops, .nslots = 0 } } });
-        try self.execute(floor);
+        self.execute(floor) catch |e| {
+            self.noteTrace();
+            return e;
+        };
+    }
+
+    /// Note the chain of definitions that was running, innermost first, and what was left
+    /// on the stack. Nothing is noted for an error outside any definition.
+    pub fn noteTrace(self: *Vm) void {
+        if (self.trace_note.len > 0) return;
+        self.trace_note = self.traceText() catch return;
+    }
+
+    fn traceText(self: *Vm) ![]const u8 {
+        var chain: std.ArrayList(*const Code) = .empty;
+        if (self.failed) |f| if (f.body) |b| if (b.name.len > 0) try chain.append(self.a, b);
+        var n = self.frames.items.len;
+        while (n > 0) {
+            n -= 1;
+            const f = &self.frames.items[n];
+            if (f.kind == .code and f.a.code.name.len > 0) try chain.append(self.a, f.a.code);
+        }
+        if (chain.items.len == 0) return "";
+
+        var aw: Io.Writer.Allocating = .init(self.a);
+        const w = &aw.writer;
+        try w.writeAll("  in ");
+        if (self.failed) |f| try w.print("{s} \u{2190} ", .{f.word});
+        var i: usize = 0;
+        var shown: usize = 0;
+        while (i < chain.items.len) : (shown += 1) {
+            const code = chain.items[i];
+            var same: usize = 1;
+            while (i + same < chain.items.len and chain.items[i + same] == code) same += 1;
+            if (shown > 0) try w.writeAll(" \u{2190} ");
+            if (shown == 8) {
+                try w.writeAll("...");
+                break;
+            }
+            if (code.quote) try w.writeAll("'( ) in ");
+            try w.writeAll(code.name);
+            if (same > 1) try w.print(" (x{d})", .{same});
+            i += same;
+        }
+        const values = self.stack.items;
+        if (values.len > 0) {
+            try w.writeAll("\n  stack: ");
+            if (values.len > 8) try w.writeAll("... ");
+            for (values[values.len -| 8..]) |v| {
+                try writeValue(w, v, true);
+                try w.writeByte(' ');
+            }
+        }
+        return std.mem.trimEnd(u8, aw.written(), " ");
     }
 
     /// The inner loop. All call state lives in `self.frames`, so nothing here
@@ -626,19 +690,20 @@ pub const Vm = struct {
                             .call => |w| {
                                 if (coverage.enabled) w.hits.* += 1;
                                 f.ip = ip;
+                                const body = f.a.code;
                                 // the last call of a body: the frame goes first, so a
                                 // word that ends by calling itself runs in constant depth
                                 const tail = ip == ops.len;
                                 if (tail) self.popFrame();
                                 switch (w.impl) {
                                     .prim => |p| {
-                                        try p(self);
+                                        p(self) catch |e| return self.failure(w, if (tail) body else null, e);
                                         // call/if/times/while push a frame
                                         if (tail or frames.items.len != depth) continue :outer;
                                     },
                                     // defined words and closures always push one
                                     else => {
-                                        try self.callWord(w);
+                                        self.callWord(w) catch |e| return self.failure(w, if (tail) body else null, e);
                                         try self.maybeCollect();
                                         if (tail and self.running != null) _ = try tasks_mod.interrupt(self);
                                         continue :outer;
@@ -652,6 +717,12 @@ pub const Vm = struct {
                             },
                         }
                     }
+                    self.popFrame();
+                },
+                // `time`: what it timed has come to its end
+                .timed => {
+                    const ns: f64 = @floatFromInt(@as(i64, @truncate(prims.nowNs())) - f.b.n);
+                    self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
                     self.popFrame();
                 },
                 // `yield` or `sleep`: the task stops here, to be resumed (tasks.zig)
@@ -702,6 +773,12 @@ pub const Vm = struct {
                 },
             }
         }
+    }
+
+    /// Keep the word an error came from, the innermost when they nest.
+    fn failure(self: *Vm, w: *const Word, body: ?*const Code, e: Error) Error {
+        if (self.failed == null) self.failed = .{ .word = w.name, .body = body };
+        return e;
     }
 
     /// Stop the running task once the primitive that asks has returned.
@@ -770,6 +847,12 @@ pub const Vm = struct {
         const floor = self.frames.items.len;
         try self.callClosure(cl);
         try self.execute(floor);
+    }
+
+    /// Schedule `q`, and after it the time it took.
+    pub fn timed(self: *Vm, q: *Closure) Error!void {
+        try self.pushFrame(.{ .kind = .timed, .b = .{ .n = @truncate(prims.nowNs()) }, .a = .{ .q = q } });
+        try self.callClosure(q);
     }
 
     /// Schedule `q` to run `n` times.
@@ -898,6 +981,8 @@ pub const Vm = struct {
 
     /// Drop what a refused text left half done, keeping the stack as high as `height`.
     pub fn abandon(self: *Vm, height: usize) void {
+        self.failed = null;
+        self.trace_note = "";
         if (self.def_word) |word| self.restoreDef(word);
         self.def_word = null;
         self.stack.shrinkRetainingCapacity(@min(self.stack.items.len, height));
@@ -928,6 +1013,8 @@ pub const Vm = struct {
 
     /// Drop half-compiled state and the stacks after an error.
     pub fn reset(self: *Vm) void {
+        self.failed = null;
+        self.trace_note = "";
         self.builders.clearRetainingCapacity();
         self.braces.clearRetainingCapacity();
         self.data.open.clearRetainingCapacity();
@@ -1084,6 +1171,8 @@ pub const Vm = struct {
         code.* = .{
             .ops = try b.ops.toOwnedSlice(self.a),
             .nslots = @intCast(b.scope.names.items.len),
+            .name = if (self.def_word) |w| w.name else "",
+            .quote = b.kind == .quote,
         };
         return code;
     }
