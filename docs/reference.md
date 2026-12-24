@@ -167,6 +167,15 @@ is from the folder pastiche was started in.
 `:day` `:hour` `:minute` `:second` and `:weekday` (Monday is 1). `[ "ls" "-l" ] run-program`
 runs a program, without a shell, and gives `:out`, `:err` and `:status`.
 
+## Windows
+
+`zig build -Dgui` adds windows, and needs SDL2 (`libsdl2-dev` on Debian).
+
+`"." browse` opens a file browser there and leaves the path picked, or nil if it is closed
+without one (`error.no-display` when there is no screen). Click to select and click again to
+open; `Open` with nothing selected picks the folder shown. The arrows, Enter, Backspace (up)
+and Esc work too. The font is Ubuntu, Noto or DejaVu; `PASTICHE_FONT` names another `.ttf`. Tasks do not run while the window is open.
+
 ## Testing
 
 `? assert` and `got expected assert=` stop with an error when they do not hold.

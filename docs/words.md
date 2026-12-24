@@ -60,6 +60,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `at` | `( map key -- val ? )` | val is nil when the key is missing |
 | `at-or` | `( map key default -- v )` | the value under key, or default |
 | `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
+| `browse` | `( dir -- path )` | pick a file in a window, or nil (needs zig build -Dgui) |
 | `bye` | `( -- )` | leave |
 | `call` | `( quot -- )` | run a quotation |
 | `catch` | `( x quot -- x' )` | if x is an error, quot ( err -- value ) gives a value for it |

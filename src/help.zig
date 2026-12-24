@@ -145,6 +145,7 @@ const kernel = [_]Entry{
     .{ "join", "( vec sep -- str )  the strings with sep between them" },
     .{ "trim", "( str -- str )  without blanks at either end" },
     .{ "skip", "( vec n -- vec' )  all but the first n items, without copying" },
+    .{ "browse", "( dir -- path )  pick a file in a window, or nil (needs zig build -Dgui)" },
     .{ "str>num", "( s -- n )  a number as written in a program, 42 -0.7 3/4, or error.invalid-number" },
     .{ "upper", "( s -- s' )  in capitals (ASCII)" },
     .{ "lower", "( s -- s' )  in small letters (ASCII)" },
