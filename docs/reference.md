@@ -15,8 +15,10 @@ A file that starts with `#!` is a script: all that follows its name is its argum
 `exit` ends the program with a status. An error in a file says `file:line:column` and ends
 with status 1.
 
-`"path" load` runs another source file. A relative path is looked for beside the file that
-says `load`. Its `use:` and `in:` end with it.
+`"path" load` runs another source file, and `"path" require` does so only the first time.
+A relative path is looked for beside the file that asks, then in the folders of
+`$PASTICHE_PATH`, then in `~/.local/share/pastiche/lib`; `.pstc` may be left off. A loaded
+file's `use:` and `in:` end with it.
 
 ## Values
 
@@ -140,6 +142,36 @@ work on strings. `length` and `substr` count bytes. `read-line` gives a line of 
 `error.end-of-input`:
 
     : echo ( -- )  read-line dup error? '( drop ) '( print cr echo ) if ;
+
+`str>num` reads a number as it is written in a program (`42`, `-0.7`, `3/4`). `upper` and
+`lower` change case, `replace ( s old new )` replaces, and `index-of` says where a part is,
+or -1. For output, `fixed ( n places )` gives that many decimals and `pad-left`,
+`pad-right ( s width )` make columns:
+
+    "total" 8 pad-right print  3.14159 2 fixed 6 pad-left print cr
+
+## Vectors and maps
+
+`reverse`, `take ( v n )`, `skip ( v n )`, `tail` (all but the first), `find ( v quot )` (or nil), `find-index` (or -1),
+`any?`, `all?`, `contains?`, `index-of` and `zip` look through or reshape a vector; they make
+new ones. `merge ( a b )` joins maps, b winning, and `update ( m key quot )` applies quot to
+one value.
+
+## Files and the system
+
+`read-file`, `write-file`, `append-file`, `list-dir`, `exists?`, `make-dir` and
+`delete-file` work on files, and give an `error.name` value when they cannot. A relative path
+is from the folder pastiche was started in.
+
+`"HOME" env` is an environment variable or nil. `date-time` is a map with `:year` `:month`
+`:day` `:hour` `:minute` `:second` and `:weekday` (Monday is 1). `[ "ls" "-l" ] run-program`
+runs a program, without a shell, and gives `:out`, `:err` and `:status`.
+
+## Testing
+
+`? assert` and `got expected assert=` stop with an error when they do not hold.
+`pastiche test` runs every `.pstc` file of the folder `tests` on its own and says which
+failed; name other files or folders after `test`. It ends with status 1 if any failed.
 
 ## Tasks
 

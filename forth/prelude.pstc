@@ -107,7 +107,7 @@
 \ a, then the items of b
 : append  ( a b -- c )    swap '( conj ) fold ;
 
-\ run quot ( value key -- ) for every entry of a map
+\ run quot ( key value -- ) for every entry of a map
 :: each-pair  ( m quot -- )
     m keys  m quot '( k m quot |  k  m k at drop  quot call ) curry curry  each ;
 
@@ -149,3 +149,44 @@
     >r dup length iota swap r> '( i s c | s i 1 substr c = ) curry curry filter ;
 \ a when the flag is true, else b
 : pick-one  ( ? a b -- a|b )   rot '( drop ) '( nip ) if ;
+
+\ Looking through and reshaping vectors. None of these changes the one it is given.
+
+\ the items in the opposite order
+:: reverse  ( vec -- vec' )
+    vec length iota  '( k | vec  vec length 1 - k -  nth ) map ;
+\ the first n items, or all there are
+:: take  ( vec n -- vec' )
+    vec length n min iota  '( k | vec k nth ) map ;
+\ all but the first item; empty stays empty
+: tail  ( vec -- vec' )  1 skip ;
+\ where the first item that quot says true of is, or -1
+:: find-index  ( vec quot -- i )
+    0 <box> to k
+    -1 <box> to found
+    '( found @ 0 <  k @ vec length <  and )
+    '( vec k @ nth  quot call  '( k @ found ! ) when  1 k +! ) while
+    found @ ;
+\ the first item that quot says true of, or nil
+:: find  ( vec quot -- x )
+    vec quot find-index to at-index
+    at-index 0 <  '( nil )  '( vec at-index nth ) if ;
+\ is quot true of some item
+: any?  ( vec quot -- ? )  find-index 0 >= ;
+\ is quot true of every item
+:: all?  ( vec quot -- ? )
+    vec  '( quot call not ) any?  not ;
+\ is x in a vector, or a part in a string
+: contains?  ( coll x -- ? )  index-of 0 >= ;
+\ pairs of the items of a and b, as long as the shorter
+:: zip  ( a b -- vec )
+    a length b length min iota  '( k | [ a k nth  b k nth ] ) map ;
+
+\ one map with the entries of both; b wins where both have a key
+:: merge  ( a b -- map )
+    a <box> to out
+    b  '( k v | out @ k v assoc out ! ) each-pair
+    out @ ;
+\ the map with quot applied to the value under key, which is nil if there is none
+:: update  ( map key quot -- map' )
+    map key  map key at drop  quot call  assoc ;

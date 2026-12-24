@@ -5,6 +5,7 @@ const help = @import("help.zig");
 const types = @import("types.zig");
 const vm_mod = @import("vm.zig");
 const edit = @import("edit.zig");
+const basics = @import("basics.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -134,6 +135,7 @@ const table = [_]Entry{
     .{ "split", splitP },
     .{ "join", joinP },
     .{ "trim", trimP },
+    .{ "skip", skipP },
     .{ "read-line", readLine },
     .{ "args", argsP },
     .{ "exit", exitP },
@@ -397,6 +399,7 @@ fn typeP(vm: *Vm) Error!void {
 pub fn register(vm: *Vm) !void {
     for (immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (table) |e| try vm.defPrim(e[0], e[1]);
+    for (basics.entries) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -843,14 +846,8 @@ fn exitP(vm: *Vm) Error!void {
 }
 /// ( path -- )  run a source file; a relative path is from the file that says `load`
 fn loadP(vm: *Vm) Error!void {
-    const given = try vm.popStr();
-    const io = vm.io orelse return error.FileFailed;
-    const path = if (std.fs.path.isAbsolute(given) or vm.dir.len == 0) given else try std.fs.path.join(vm.a, &.{ vm.dir, given });
-    const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch {
-        vm.err_token = given;
-        return error.FileFailed;
-    };
-    try vm.load(path, src);
+    const file = try basics.find(vm, try vm.popStr());
+    try vm.load(file.path, file.src);
 }
 
 // ---------------------------------------------------------------- output --
@@ -883,12 +880,12 @@ fn dotS(vm: *Vm) Error!void {
 
 const Vec = vm_mod.Vec;
 
-fn vecValue(vm: *Vm, v: Vec) Error!Value {
+pub fn vecValue(vm: *Vm, v: Vec) Error!Value {
     const p = try vm.a.create(Vec);
     p.* = v;
     return .{ .vec = p };
 }
-fn popVec(vm: *Vm) Error!*const Vec {
+pub fn popVec(vm: *Vm) Error!*const Vec {
     return switch (try vm.pop()) {
         .vec => |v| v,
         else => error.TypeMismatch,
@@ -922,6 +919,12 @@ fn nth(vm: *Vm) Error!void {
     const i = try vm.popInt();
     const v = try popVec(vm);
     try vm.push(v.get(try index(i, v.len)));
+}
+/// ( vec n -- vec' )  without the first n, sharing the storage
+fn skipP(vm: *Vm) Error!void {
+    const n = try vm.popInt();
+    const v = try popVec(vm);
+    try vm.push(try vecValue(vm, try v.skip(vm.a, if (n < 0) 0 else @intCast(n))));
 }
 /// ( vec x -- vec' )
 fn conj(vm: *Vm) Error!void {
@@ -1006,7 +1009,7 @@ fn setBox(vm: *Vm) Error!void {
 
 const Map = vm_mod.Map;
 
-fn mapValue(vm: *Vm, m: Map) Error!Value {
+pub fn mapValue(vm: *Vm, m: Map) Error!Value {
     const p = try vm.a.create(Map);
     p.* = m;
     return .{ .map = p };
@@ -1291,7 +1294,7 @@ fn readFile(vm: *Vm) Error!void {
     try vm.push(.{ .str = text });
 }
 /// Zig's name for an error as ours: `FileNotFound` is `error.file-not-found`
-fn errorValue(vm: *Vm, zig_name: []const u8) Error!Value {
+pub fn errorValue(vm: *Vm, zig_name: []const u8) Error!Value {
     var out: std.ArrayList(u8) = .empty;
     for (zig_name, 0..) |c, i| {
         if (std.ascii.isUpper(c) and i != 0) try out.append(vm.a, '-');

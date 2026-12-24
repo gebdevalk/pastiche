@@ -1038,3 +1038,50 @@ fn expectOutAndError(expected: []const u8, src: []const u8) !void {
     const rest = if (std.mem.indexOfScalar(u8, out, '\n')) |i| out[i + 1 ..] else "";
     try testing.expectEqualStrings(expected, rest);
 }
+
+test "text to numbers and back" {
+    try expectOut("42 -0.7 3/4 error.invalid-number ", "\"42\" str>num . \"-0.7\" str>num . \"3/4\" str>num . \"x\" str>num .");
+    try expectOut("ABC abc a+b 2 -1 ", "\"abc\" upper . \"ABC\" lower . \"a-b\" \"-\" \"+\" replace . \"hello\" \"ll\" index-of . [ 1 ] 2 index-of .");
+    try expectOut("3.14 7.00 0.50|  é|é  |", "3.14159 2 fixed print \" \" print 7 2 fixed print \" \" print 1 2 ratio 2 fixed print \"|\" print \"é\" 3 pad-left print \"|\" print \"é\" 3 pad-right print \"|\" print");
+}
+
+test "looking through and reshaping vectors and maps" {
+    try expectOut("[2 3] [] [3 2 1] [1 2] [1 2 3] [] [2 3] [1 2 3] ", "[ 1 2 3 ] tail . [ ] tail . [ 1 2 3 ] reverse . [ 1 2 3 ] 2 take . [ 1 2 3 ] 9 take . [ 1 2 3 ] -1 take . [ 1 2 3 ] 1 skip . [ 1 2 3 ] -1 skip .");
+    try expectOut("2 nil 1 true false true true ", "[ 1 2 3 ] '( 1 > ) find . [ 1 ] '( 5 > ) find . [ 1 2 3 ] '( 1 > ) find-index . [ 1 2 ] '( 2 = ) any? . [ 1 2 ] '( 1 > ) all? . [ ] '( 1 > ) all? . \"abc\" \"b\" contains? .");
+    try expectOut("[[1 :a] [2 :b]] 2 3 11 1 ", "[ 1 2 3 ] [ :a :b ] zip . { :a 1 } { :a 2 :b 3 } merge dup :a at drop . :b at drop . { :a 1 } :a '( 10 + ) update :a at drop . { } :n '( drop 1 ) update :n at drop .");
+}
+
+test "files, the environment and programs" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var src: [2048]u8 = undefined;
+    const d = try std.fmt.bufPrint(&src, ".zig-cache/tmp/{s}/d", .{tmp.sub_path});
+    var buf: [2048]u8 = undefined;
+    try expectFileOut("false ok true ok [\"f\"] ok error.file-not-found ", try std.fmt.bufPrint(&buf,
+        \\:: t ( d -- ) d "/f" concat to f
+        \\    d exists? . d make-dir . d exists? . "x" f write-file . d list-dir . f delete-file . f delete-file . ;
+        \\"{s}" t
+    , .{d}));
+    try expectFileOut("hi\n0 true true ", "[ \"echo\" \"hi\" ] run-program dup :out at drop print :status at drop . \"HOME\" env nil = not . date-time :year at drop 2000 > .");
+}
+
+test "require loads once, and .pstc may be left off" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "m.pstc", .data = "\"loaded \" print\n" });
+    var buf: [512]u8 = undefined;
+    const p = try std.fmt.bufPrint(&buf, "\".zig-cache/tmp/{s}/m\"", .{tmp.sub_path});
+    var src: [2048]u8 = undefined;
+    try expectFileOut("loaded loaded ", try std.fmt.bufPrint(&src, "{s} require {s} require {s} load", .{ p, p, p }));
+}
+
+test "assertions say what was expected" {
+    try expectOut("", "true assert 1 2 + 3 assert=");
+    try expectErr(error.Failed, "false assert");
+    try expectErr(error.Failed, "[ 1 ] [ 2 ] assert=");
+}
+
+test "tail and skip give the rest of a vector, which can still be changed" {
+    try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 conj . dup 2 skip . dup tail 9 conj . .");
+    try expectOut("4999950000 ", ":: total ( v -- n ) 0 <box> to s v <box> to left '( left @ length 0 > ) '( left @ first s +! left @ tail left ! ) while s @ ; 100000 iota total .");
+}
