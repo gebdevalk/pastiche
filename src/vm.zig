@@ -227,6 +227,8 @@ pub const Word = struct {
     imm: bool = false,
     /// Visible to its own vocabulary only: `use:` does not export it.
     private: bool = false,
+    /// Checked by `pure` to have no effect.
+    pure: bool = false,
     /// What `help` shows: the definition's comments and first line, or a
     /// primitive's description (help.zig).
     doc: []const u8 = "",

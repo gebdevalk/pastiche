@@ -885,3 +885,14 @@ test "what a later quotation and a vector's items are is checked" {
     try expectOut("a!", ": f [ 1 ] 1 '( \"a\" conj ) times 1 nth \"!\" concat ; f print");
     try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
 }
+
+test "pure refuses a word that has an effect" {
+    try expectOut("9 [1 4] 6 ", ": sq dup * ; pure : squares '( sq ) map ; pure : total 0 '( + ) fold ; pure " ++
+        "3 sq . [ 1 2 ] squares . [ 1 2 3 ] total .");
+    try expectOut("0 ", ": down dup 0 = '( ) '( 1 - down ) if ; pure 5 down .");
+    try expectErr(error.Failed, ": say \"x\" print ; pure");
+    try expectErr(error.Failed, ": f '( . ) call ; pure");
+    try expectErr(error.Failed, ": say . ; : f say ; pure");
+    try expectErr(error.Failed, "variable n : f n @ ; pure");
+    try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
+}

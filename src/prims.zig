@@ -106,6 +106,7 @@ const table = [_]Entry{
     .{ "define", define },
     .{ "immediate", immediateP },
     .{ "private", privateP },
+    .{ "pure", pureP },
     .{ "<private", privateOpenP },
     .{ "private>", privateCloseP },
     .{ "compile-word", compileWord },
@@ -1166,6 +1167,15 @@ fn immediateP(vm: *Vm) Error!void {
 /// `private` ( -- )  the word just defined is not exported by `use:`
 fn privateP(vm: *Vm) Error!void {
     (vm.last_def orelse return error.Syntax).private = true;
+}
+/// `pure` ( -- )  refuse the word just defined if anything it runs has an effect
+fn pureP(vm: *Vm) Error!void {
+    const w = vm.last_def orelse return error.Syntax;
+    if (try @import("pure.zig").impurity(vm, w)) |culprit| {
+        vm.err_token = try std.fmt.allocPrint(vm.a, "{s} is not pure: {s} has an effect", .{ w.name, culprit });
+        return error.Failed;
+    }
+    w.pure = true;
 }
 /// `<private` ... `private>`: the words defined between are private
 fn privateOpenP(vm: *Vm) Error!void {

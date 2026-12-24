@@ -139,6 +139,7 @@ const kernel = [_]Entry{
     .{ "union:", "( -- )  `union: :Name variant :Kind bare ... ;` declares a tagged union and `Name.variant` words" },
     .{ "match", "( union map -- ... )  run the quotation for the variant, `:else` for the rest" },
     .{ "variant", "( x of -- union )  what a `Name.variant` word runs" },
+    .{ "pure", "( -- )  check that the word just defined has no effect" },
     .{ "ok", "( -- ok )  done, with nothing to give; `try` and `catch` drop it" },
     .{ "split", "( str sep -- vec )  the parts between each sep" },
     .{ "join", "( vec sep -- str )  the strings with sep between them" },
