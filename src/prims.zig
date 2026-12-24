@@ -157,11 +157,15 @@ fn openMap(vm: *Vm) Error!void {
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
-/// `struct: name  field kind ... ;`: declare a struct, and `.field` for each field
+/// `struct: Name  field Kind ... ;`: declare a struct, and `.field` for each field
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;
     const name = try vm.a.dupe(u8, try vm.nextWordToken());
+    if (!std.ascii.isUpper(name[0])) {
+        vm.err_token = "a struct's name starts with a capital";
+        return error.Syntax;
+    }
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     while (true) {
@@ -172,7 +176,9 @@ fn structP(vm: *Vm) Error!void {
         const kind = try vm.nextWordToken();
         vm.err_token = kind;
         try fields.append(vm.a, field);
-        try kinds.append(vm.a, std.meta.stringToEnum(records.FieldKind, kind) orelse return error.UnknownWord);
+        try kinds.append(vm.a, for (std.enums.values(records.FieldKind)) |k| {
+            if (std.mem.eql(u8, records.typeName(k), kind)) break k;
+        } else return error.UnknownWord);
     }
     // every name is checked before any word is made, so a refused struct leaves none
     const accessors = try vm.a.alloc([]const u8, fields.items.len);
@@ -1049,11 +1055,15 @@ fn startsWith(vm: *Vm) Error!void {
     const s = try vm.popStr();
     try vm.push(.{ .boolean = std.mem.startsWith(u8, s, p) });
 }
-/// ( x -- kw )  :int :rat :float :boolean :str :quot :vec :box :map :kw :word :nil, or a struct's name
+/// ( x -- kw )  :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
     // a struct's type is its own name
-    try vm.push(.{ .kw = try vm.intern(if (v == .record) v.record.type.name else @tagName(v)) });
+    try vm.push(.{ .kw = try vm.intern(switch (v) {
+        .record => |r| r.type.name,
+        .boolean => "Bool",
+        else => vm_mod.records.typeName(std.meta.activeTag(v)),
+    }) });
 }
 fn bye(_: *Vm) Error!void {
     return error.Quit;

@@ -1,9 +1,16 @@
-//! Structs: named fields of declared kinds, never changed. `struct: note pitch num dur num ;`
-//! declares one, `#note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
+//! Structs: named fields of declared kinds, never changed. `struct: Note pitch Num dur Num ;`
+//! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Value = vm_mod.Value;
+
+/// A type as the language writes it: with a capital, which tells it from a word.
+pub fn typeName(tag: anytype) []const u8 {
+    return switch (tag) {
+        inline else => |t| comptime &[_]u8{std.ascii.toUpper(@tagName(t)[0])} ++ @tagName(t)[1..],
+    };
+}
 
 pub const FieldKind = enum {
     num,

@@ -30,7 +30,7 @@ around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the
 |---|---|
 | `[ 1 2 3 ]` | vector |
 | `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
-| `#note{ 60 1/4 }` | struct, after `struct: note pitch num dur num ;` |
+| `#Note{ 60 1/4 }` | struct, after `struct: Note pitch Num dur Num ;` |
 | `'( dup * )` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
@@ -46,8 +46,11 @@ change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( 
 `>map` makes one from a vector. `'[ ]` also takes `nil`, `true`, `false`, `./.` (the value before
 again) and inner lists, as `'[ ]` or `( )`.
 
-**Structs** have named fields of a declared kind (`num bool str kw vec map any`). `.pitch` reads a
-field and `note :pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
+Names are case sensitive. A type is written with a capital (`Num`, `Note`), so it is never
+mistaken for a word, a field or a type still unknown (`a`, `b`).
+
+**Structs** have named fields of a declared kind (`Num Bool Str Kw Vec Map Any`). `.pitch` reads a
+field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
@@ -65,14 +68,14 @@ behind your back.
 
 A definition's types are inferred as it is made, and `type name` shows them:
 
-    : square dup * ;  type square      square ( num -- num )
+    : square dup * ;  type square      square ( Num -- Num )
 
 A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
 gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `num bool str kw vec box map record word quot`. What vectors, boxes and maps hold is not
+- The kinds are `Num Bool Str Kw Vec Box Map Record Word Quot`. What vectors, boxes and maps hold is not
   tracked; there are no `union`s yet.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
