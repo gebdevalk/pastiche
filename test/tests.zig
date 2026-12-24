@@ -353,11 +353,11 @@ test "a file's error says where" {
     var vm = try root.Vm.init(heap.allocator(), &aw.writer);
     vm.heap = &heap;
     try root.loadPrelude(&vm);
-    try testing.expect(!root.run(&vm, "1 2 +\n  nosuch", "f.fth"));
-    try testing.expectEqualStrings("f.fth:2:3: unknown word: 'nosuch'\n", aw.written());
+    try testing.expect(!root.run(&vm, "1 2 +\n  nosuch", "f.pstc"));
+    try testing.expectEqualStrings("f.pstc:2:3: unknown word: 'nosuch'\n", aw.written());
     aw.clearRetainingCapacity();
-    try testing.expect(!root.run(&vm, "\n\n  +", "g.fth"));
-    try testing.expectEqualStrings("g.fth:3:3: stack underflow (near '+')\n", aw.written());
+    try testing.expect(!root.run(&vm, "\n\n  +", "g.pstc"));
+    try testing.expectEqualStrings("g.pstc:3:3: stack underflow (near '+')\n", aw.written());
     aw.clearRetainingCapacity();
     // the prompt's own name has no position
     try testing.expect(!root.run(&vm, "1 2 3 +  nosuch", "error"));
@@ -843,16 +843,16 @@ test "read-line reads lines until the input ends" {
 test "load runs a file, and files it loads are found from where it is" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.fth", .data = "\"b.fth\" load : twice double double ;" });
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b.fth", .data = ": double 2 * ;" });
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "open.fth", .data = ": never-ended 1" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "a.pstc", .data = "\"b.pstc\" load : twice double double ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "b.pstc", .data = ": double 2 * ;" });
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "open.pstc", .data = ": never-ended 1" });
     var buf: [256]u8 = undefined;
     const dir = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}", .{tmp.sub_path});
     var src: [1024]u8 = undefined;
-    try expectFileOut("12 ", try std.fmt.bufPrint(&src, "\"{s}/a.fth\" load 3 twice .", .{dir}));
+    try expectFileOut("12 ", try std.fmt.bufPrint(&src, "\"{s}/a.pstc\" load 3 twice .", .{dir}));
     var src2: [1024]u8 = undefined;
-    try testing.expectError(error.Syntax, expectFileOut("", try std.fmt.bufPrint(&src2, "\"{s}/open.fth\" load", .{dir})));
-    try testing.expectError(error.FileFailed, expectFileOut("", "\"no/such.fth\" load"));
+    try testing.expectError(error.Syntax, expectFileOut("", try std.fmt.bufPrint(&src2, "\"{s}/open.pstc\" load", .{dir})));
+    try testing.expectError(error.FileFailed, expectFileOut("", "\"no/such.pstc\" load"));
 }
 
 test "a tagged union is one of its variants, and match picks by it" {

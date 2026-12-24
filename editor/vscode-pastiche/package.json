@@ -1,0 +1,39 @@
+{
+  "name": "pastiche",
+  "displayName": "Pastiche",
+  "description": "Syntax for the .pstc files of Pastiche: a Factor-flavoured Forth with quotations, locals, keywords and vocabularies",
+  "version": "0.4.0",
+  "publisher": "local",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "pastiche",
+        "aliases": [
+          "Pastiche",
+          "pastiche"
+        ],
+        "extensions": [
+          ".pstc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "pastiche",
+        "scopeName": "source.pastiche",
+        "path": "./syntaxes/pastiche.tmLanguage.json"
+      }
+    ]
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:pastiche"
+  ]
+}
