@@ -51,13 +51,16 @@ In collection words the collection lies deepest: `( vec i x -- vec' )`.
     : count  ( -- n )  0 to n  n 1 + to n  n ;
 
 `:: name ( a b -- c )` names the inputs, and `x to name` sets a local inside a word, making it the
-first time. A quotation cannot set a local from outside it; share a box for that.
+first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
 ## Quotations and control
 
-`'( ... )` holds code back; `call` runs it. A quotation sees only the stack and its own
-names, so values are handed to it with `curry`, and named with a header:
-`'( x | x x * )`.
+`'( ... )` holds code back; `call` runs it. A quotation reads the locals around it, with the
+value they had when it was made, and cannot set them. It names what it takes from the stack
+with a header, and `curry` puts a value in front of what it takes:
+
+    :: scale ( v k -- v' )  v '( k * ) map ;
+    [ 1 2 3 ] '( x | x x * ) map .
 
     5 0 > '( "yes" ) '( "no" ) if print
     3 0 '( i . ) loop                      \ 0 1 2, `j` and `k` are the loops around
