@@ -1,0 +1,34 @@
+/* The look of the HTML pages. */
+:root { --ink:#1d1d1f; --muted:#5b6070; --rule:#d9dce3; --accent:#2f5d8a; --soft:#f3f5f8; --code:#0f2940; }
+@page { size: A4; margin: 16mm 15mm 16mm 15mm; }
+* { box-sizing: border-box; }
+body { font: 10.5pt/1.5 "Source Serif 4", Georgia, serif; color: var(--ink); background: #fff;
+       max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+@media print { body { max-width: none; margin: 0; padding: 0; } }
+h1, h2, h3, h4 { font-family: "Inter", "Helvetica Neue", Arial, sans-serif; line-height: 1.2; break-after: avoid; }
+h1 { font-size: 22pt; font-weight: 600; margin: 0 0 8pt; letter-spacing: -0.01em; }
+h2 { font-size: 14pt; font-weight: 600; margin: 20pt 0 6pt; color: var(--accent); }
+h3 { font-size: 11.5pt; font-weight: 600; margin: 14pt 0 4pt; }
+h4 { font-size: 10.5pt; font-weight: 600; margin: 10pt 0 4pt; }
+p { margin: 0 0 7pt; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+ul, ol { margin: 0 0 8pt 16pt; padding: 0; }
+li { margin-bottom: 2pt; }
+code { font-family: "JetBrains Mono", "DejaVu Sans Mono", Menlo, monospace; font-size: 8.8pt; color: var(--code); }
+pre { background: var(--soft); border-radius: 3pt; padding: 6pt 8pt; overflow-x: auto; break-inside: avoid; }
+pre code { font-size: 8.4pt; white-space: pre; }
+@media print { pre code { white-space: pre-wrap; } }
+blockquote { margin: 0 0 8pt; padding: 2pt 10pt; border-left: 3px solid var(--rule); color: var(--muted); }
+table { border-collapse: collapse; width: 100%; margin: 4pt 0 10pt; font-size: 9pt; }
+th, td { border-bottom: 1px solid var(--rule); padding: 3pt 5pt; text-align: left; vertical-align: top; }
+th { font: 600 8pt "Inter", Arial, sans-serif; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+nav.docs { font: 9pt "Inter", Arial, sans-serif; color: var(--muted); border-bottom: 1px solid var(--rule);
+           padding-bottom: 6pt; margin-bottom: 14pt; }
+@media print { nav.docs { display: none; } }
+p.stamp { color:#666; font-size:.85em; margin:0 0 1em }
+td code { white-space: nowrap; }
+@media print { pre code { white-space: pre-wrap; } }
+nav.docs a[aria-current] { font-weight: 600; color: var(--ink); }
+/* what an example of the tutorial prints */
+pre.text { background: none; border-left: 3px solid var(--rule); border-radius: 0; margin-top: -4pt; }
