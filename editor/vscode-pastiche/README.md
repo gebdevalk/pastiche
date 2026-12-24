@@ -1,7 +1,7 @@
 # Pastiche for VS Code
 
 Syntax highlighting for `.pstc`: comments (`\`, stack effects), strings, `:`/`::` definitions,
-`:>` locals, `'( )` quotations, `:keywords`, `vocab/word`, rationals, `in:`/`use:`.
+`to` locals, `'( )` quotations, `:keywords`, `vocab/word`, rationals, `in:`/`use:`.
 
 Install by linking it into VS Code's extensions folder, then reload the window:
 

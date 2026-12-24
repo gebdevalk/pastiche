@@ -19,7 +19,7 @@ lists every word.
 
 ## The language
 
-Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`:>`), quotations
+Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`x to name`), quotations
 `'( x | ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
 `exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after

@@ -152,7 +152,7 @@ const immediates = [_]Entry{
     .{ ":", colonP },
     .{ "::", colonColonP },
     .{ ";", semicolonP },
-    .{ ":>", localP },
+    .{ "to", localP },
     .{ "'(", openQuoteP },
     .{ "'[", openDataP },
     .{ ")", closeQuoteP },
