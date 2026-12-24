@@ -4,6 +4,7 @@ const Io = std.Io;
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
 const rational = @import("rational.zig");
+const options = @import("build_options");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
@@ -30,6 +31,7 @@ pub const entries = [_]Entry{
     .{ "require", require },
     .{ "assert", assert },
     .{ "assert=", assertEqual },
+    .{ "browse", browse },
 };
 
 // ------------------------------------------------------------------ text --
@@ -254,6 +256,29 @@ fn runProgram(vm: *Vm) Error!void {
     m = try put(vm, m, "err", .{ .str = r.stderr });
     m = try put(vm, m, "status", .{ .int = if (r.term == .exited) r.term.exited else -1 });
     try vm.push(try prims.mapValue(vm, m));
+}
+
+// --------------------------------------------------------------- windows --
+
+/// gui/browse.c
+extern fn pstc_browse(start: [*:0]const u8, out: [*]u8, cap: usize) c_int;
+
+/// ( dir -- path )  pick a file in a window; nil when it is closed without one
+fn browse(vm: *Vm) Error!void {
+    const start = try vm.a.dupeZ(u8, try vm.popStr());
+    if (!options.gui) {
+        vm.err_token = "browse: built without windows, use zig build -Dgui";
+        return error.Failed;
+    }
+    if (options.gui) {
+        vm.out.flush() catch return error.Failed;
+        var buf: [4096]u8 = undefined;
+        switch (pstc_browse(start.ptr, &buf, buf.len)) {
+            1 => try vm.push(.{ .str = try vm.a.dupe(u8, std.mem.sliceTo(&buf, 0)) }),
+            0 => try vm.push(.nil),
+            else => try vm.push(.{ .@"error" = try vm.intern("no-display") }),
+        }
+    }
 }
 
 // ------------------------------------------------------------ assertions --

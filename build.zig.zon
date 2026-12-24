@@ -75,6 +75,8 @@
         "build.zig.zon",
         "src",
         "forth",
+        "gui",
+        "vendor",
         "LICENSE",
         "README.md",
         // For example...

@@ -8,10 +8,11 @@ const std = @import("std");
 // know when a step doesn't need to be re-run).
 /// The library: Zig in src/, the Forth prelude in forth/ embedded by name.
 /// With `coverage`, the VM counts how often each word runs (src/coverage.zig).
-fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, readline: bool, expose: bool) *std.Build.Module {
+fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, readline: bool, gui: bool, expose: bool) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(bool, "coverage", coverage);
     options.addOption(bool, "readline", readline);
+    options.addOption(bool, "gui", gui);
     options.addOption([]const u8, "version", @import("build.zig.zon").version);
     const config: std.Build.Module.CreateOptions = .{
         .root_source_file = b.path("src/root.zig"),
@@ -22,6 +23,13 @@ fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: boo
     mod.addOptions("build_options", options);
     // line editing for the REPL on a terminal (src/line.zig)
     if (readline) mod.linkSystemLibrary("readline", .{});
+    // windows: gui/*.c, drawn by Nuklear on SDL2
+    if (gui) {
+        mod.addIncludePath(b.path("vendor/nuklear"));
+        mod.addCSourceFile(.{ .file = b.path("gui/browse.c"), .flags = &.{ "-std=gnu11", "-fno-sanitize=undefined" } });
+        mod.linkSystemLibrary("SDL2", .{});
+        mod.linkSystemLibrary("m", .{});
+    }
     mod.addAnonymousImport("prelude.pstc", .{ .root_source_file = b.path("forth/prelude.pstc") });
     return mod;
 }
@@ -47,7 +55,8 @@ pub fn build(b: *std.Build) void {
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
     const readline = b.option(bool, "readline", "line editing with GNU readline (default: true)") orelse true;
-    const mod = pasticheModule(b, target, false, readline, true);
+    const gui = b.option(bool, "gui", "the `browse` window; needs SDL2 (default: false)") orelse false;
+    const mod = pasticheModule(b, target, false, readline, gui, true);
     // Here we define an executable. An executable needs to have a root module
     // which needs to expose a `main` function. While we could add a main function
     // to the module defined above, it's sometimes preferable to split business
@@ -168,7 +177,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("test/tests.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "pastiche", .module = pasticheModule(b, target, true, readline, false) }},
+            .imports = &.{.{ .name = "pastiche", .module = pasticheModule(b, target, true, readline, gui, false) }},
         }),
     });
     const run_cov_tests = b.addRunArtifact(cov_tests);
