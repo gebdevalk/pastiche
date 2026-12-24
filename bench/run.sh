@@ -3,7 +3,7 @@
 cd "$(dirname "$0")/.." || exit 1
 zig build -Doptimize=ReleaseFast || exit 1
 runs=${1:-3}
-for f in bench/*.fth; do
+for f in bench/*.pstc; do
     best=
     for _ in $(seq "$runs"); do
         s=$(date +%s.%N)

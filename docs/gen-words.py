@@ -8,7 +8,7 @@ exe = os.path.join(root, "zig-out", "bin", "pastiche")
 
 
 def run(source):
-    with tempfile.NamedTemporaryFile("w", suffix=".fth") as f:
+    with tempfile.NamedTemporaryFile("w", suffix=".pstc") as f:
         f.write(source)
         f.flush()
         return subprocess.run([exe, f.name], capture_output=True, text=True, check=True).stdout

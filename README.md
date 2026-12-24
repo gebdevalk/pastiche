@@ -10,8 +10,8 @@ A Factor-flavoured Forth in Zig 0.16.
     zig build coverage             the tests, and the library words that never ran
     zig build -Doptimize=ReleaseFast && bash bench/run.sh 3
 
-`pastiche file.fth` runs a file (an error says `file:line:col`), no argument is the REPL, and
-`pastiche -i file.fth` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
+Source files end in `.pstc`. `pastiche file.pstc` runs a file (an error says `file:line:col`), no argument is the REPL, and
+`pastiche -i file.pstc` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
 with `-Dreadline=false`, GNU readline (which is GPL).
 
 The [language reference](docs/reference.md) says how it works, and [docs/words.md](docs/words.md)
@@ -136,8 +136,8 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/math.zig                          the `math` vocabulary
     src/line.zig, no_line.zig             readline, and the build without it
     docs/                                 the reference and the word list
-    forth/prelude.fth                     words written in the language
-    editor/vscode-fth                     VS Code: highlighting, outline, go to definition
+    forth/prelude.pstc                     words written in the language
+    editor/vscode-pastiche                     VS Code: highlighting, outline, go to definition
 
 ## License
 
