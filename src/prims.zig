@@ -70,8 +70,11 @@ const table = [_]Entry{
     .{ "emit", emit },
     .{ ".s", dotS },
     // vectors: they never change
-    .{ "{", openBrace },
-    .{ "}", closeBrace },
+    .{ "mark", markP },
+    .{ "mark>vec", markVec },
+    .{ "mark>map", markMap },
+    .{ "mark>struct", markStruct },
+    .{ "field", fieldP },
     .{ "nth", nth },
     .{ "conj", conj },
     .{ "pop-last", popLast },
@@ -120,6 +123,11 @@ const table = [_]Entry{
 
 /// The syntax. These run while compiling, in whatever vocabulary resolves them.
 const immediates = [_]Entry{
+    .{ "[", openVec },
+    .{ "]", closeVec },
+    .{ "{", openMap },
+    .{ "}", closeCurly },
+    .{ "struct:", structP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
@@ -136,6 +144,51 @@ const immediates = [_]Entry{
     .{ "postpone", postponeP },
     .{ "type", typeP },
 };
+
+fn openVec(vm: *Vm) Error!void {
+    try vm.openBrace(.vec);
+}
+fn closeVec(vm: *Vm) Error!void {
+    try vm.closeBrace(false);
+}
+fn openMap(vm: *Vm) Error!void {
+    try vm.openBrace(.map);
+}
+fn closeCurly(vm: *Vm) Error!void {
+    try vm.closeBrace(true);
+}
+/// `struct: name  field kind ... ;`: declare a struct, and `.field` for each field
+fn structP(vm: *Vm) Error!void {
+    const records = vm_mod.records;
+    if (vm.builders.items.len != 0) return error.Syntax;
+    const name = try vm.a.dupe(u8, try vm.nextWordToken());
+    var fields: std.ArrayList([]const u8) = .empty;
+    var kinds: std.ArrayList(records.FieldKind) = .empty;
+    while (true) {
+        const word = try vm.nextWordToken();
+        if (std.mem.eql(u8, word, ";")) break;
+        const field = try vm.intern(word);
+        for (fields.items) |f| if (f.ptr == field.ptr) return error.Syntax;
+        const kind = try vm.nextWordToken();
+        vm.err_token = kind;
+        try fields.append(vm.a, field);
+        try kinds.append(vm.a, std.meta.stringToEnum(records.FieldKind, kind) orelse return error.UnknownWord);
+    }
+    for (fields.items) |f| {
+        const accessor = try std.fmt.allocPrint(vm.a, ".{s}", .{f});
+        if (vm.lookup(accessor)) |w| if (w.impl == .prim or w.impl == .immediate) {
+            vm.err_token = accessor;
+            return error.Syntax;
+        };
+        const ops = try vm.a.dupe(vm_mod.Op, &.{ .{ .push = .{ .kw = f } }, .{ .call = vm.kernel.words.get("field").? } });
+        const code = try vm.a.create(vm_mod.Code);
+        code.* = .{ .ops = ops, .nslots = 0 };
+        (try vm.getOrCreateWord(accessor)).impl = .{ .code = code };
+    }
+    const t = try vm.a.create(records.Type);
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items };
+    try vm.structs.put(vm.a, name, t);
+}
 
 fn commentP(vm: *Vm) Error!void {
     (vm.lex orelse return error.Syntax).skipPast(')');
@@ -205,7 +258,6 @@ pub fn register(vm: *Vm) !void {
     for (table) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
-    try vm.defPrim("}>map", closeMap);
     try @import("math.zig").register(vm);
     try help.register(vm);
 }
@@ -638,12 +690,12 @@ fn index(i: i64, len_: usize) Error!usize {
     return @intCast(i);
 }
 
-/// `{` starts collecting values; `}` turns everything pushed since into a vector.
-fn openBrace(vm: *Vm) Error!void {
+/// `mark` starts collecting values; `mark>vec` turns everything pushed since into a vector.
+fn markP(vm: *Vm) Error!void {
     if (vm.marks.items.len == vm.marks.capacity) return error.StackOverflow;
     vm.marks.appendAssumeCapacity(vm.stack.items.len);
 }
-fn closeBrace(vm: *Vm) Error!void {
+fn markVec(vm: *Vm) Error!void {
     const m = vm.marks.pop() orelse return error.Syntax;
     if (m > vm.stack.items.len) return error.StackUnderflow;
     const v = try vecValue(vm, try Vec.fromSlice(vm.a, vm.stack.items[m..]));
@@ -682,6 +734,14 @@ fn assoc(vm: *Vm) Error!void {
         .map => |m| {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
+        },
+        .record => |r| {
+            if (key != .kw) return error.TypeMismatch;
+            const i = r.type.find(key.kw) orelse return error.OutOfRange;
+            if (!r.type.kinds[i].admits(x)) return error.TypeMismatch;
+            const items = try vm.a.dupe(Value, r.values);
+            items[i] = x;
+            try vm.push(try recordValue(vm, r.type, items));
         },
         else => return error.TypeMismatch,
     }
@@ -766,21 +826,44 @@ fn newMap(vm: *Vm) Error!void {
 fn toMap(vm: *Vm) Error!void {
     try vm.push(try mapOf(vm, try itemsOf(vm, try popVec(vm))));
 }
-/// `} >map` compiled as one: a map straight from the stack
-fn closeMap(vm: *Vm) Error!void {
+/// everything since the mark, keys and values in turn, as a map
+fn markMap(vm: *Vm) Error!void {
     const mark = vm.marks.pop() orelse return error.Syntax;
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const m = try mapOf(vm, vm.stack.items[mark..]);
     vm.stack.shrinkRetainingCapacity(mark);
     try vm.push(m);
 }
-/// the one word that does what `prev` and then `next` do, if there is one
-pub fn fused(vm: *const Vm, prev: vm_mod.Op, next: *vm_mod.Word) ?*vm_mod.Word {
-    if (prev != .call or !isPrim(prev.call, closeBrace) or !isPrim(next, toMap)) return null;
-    return vm.kernel.words.get("}>map");
+/// ( ... name -- struct )  the fields since the mark
+fn markStruct(vm: *Vm) Error!void {
+    const name = switch (try vm.pop()) {
+        .kw => |k| k,
+        else => return error.TypeMismatch,
+    };
+    const t = vm.structs.get(name) orelse return error.UnknownWord;
+    const mark = vm.marks.pop() orelse return error.Syntax;
+    if (mark > vm.stack.items.len) return error.StackUnderflow;
+    const given = vm.stack.items[mark..];
+    if (given.len != t.fields.len) return error.OutOfRange;
+    for (given, t.kinds) |v, k| if (!k.admits(v)) return error.TypeMismatch;
+    const r = try recordValue(vm, t, try vm.a.dupe(Value, given));
+    vm.stack.shrinkRetainingCapacity(mark);
+    try vm.push(r);
 }
-fn isPrim(w: *const vm_mod.Word, p: vm_mod.Prim) bool {
-    return w.impl == .prim and w.impl.prim == p;
+fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
+    const r = try vm.a.create(vm_mod.records.Record);
+    r.* = .{ .type = t, .values = items };
+    return .{ .record = r };
+}
+/// ( struct field -- x )
+fn fieldP(vm: *Vm) Error!void {
+    const k = try vm.pop();
+    const r = switch (try vm.pop()) {
+        .record => |r| r,
+        else => return error.TypeMismatch,
+    };
+    if (k != .kw) return error.TypeMismatch;
+    try vm.push(r.values[r.type.find(k.kw) orelse return error.OutOfRange]);
 }
 
 /// ( -- )  free what nothing can reach any more
@@ -966,7 +1049,8 @@ fn startsWith(vm: *Vm) Error!void {
 /// ( x -- kw )  :int :boolean :str :quot :arr :box :map :kw :word :nil
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
-    try vm.push(.{ .kw = try vm.intern(@tagName(v)) });
+    // a struct's type is its own name
+    try vm.push(.{ .kw = try vm.intern(if (v == .record) v.record.type.name else @tagName(v)) });
 }
 fn bye(_: *Vm) Error!void {
     return error.Quit;

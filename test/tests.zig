@@ -95,7 +95,7 @@ test "locals" {
     // a header names the inputs, last name from the top of the stack
     try expectOut("7 ", "10 3 '( a b | a b - ) call .");
     try expectOut("25 ", "5 '( x | x x * ) call .");
-    try expectOut("'[1 4 9] ", "{ 1 2 3 } '( n | n n * ) map .");
+    try expectOut("[1 4 9] ", "[ 1 2 3 ] '( n | n n * ) map .");
     // no `|` means no header
     try expectOut("7 ", "5 '( 2 + ) call .");
     try expectOut("3 ", "1 2 '( + ) call .");
@@ -113,21 +113,21 @@ test "defining words" {
 }
 
 test "vectors never change" {
-    try expectOut("20 ", "{ 10 20 30 } 1 nth .");
-    try expectOut("'[1 2] '[1 2 3] ", "{ 1 2 } dup 3 conj swap . .");
-    try expectOut("'[1 2] '[9 2] ", "{ 1 2 } dup 0 9 assoc swap . .");
-    try expectOut("'[1] 2 '[1 2] ", "{ 1 2 } dup pop-last swap . . .");
-    try expectOut("2 2 :vec ", "{ 1 2 } dup length . dup 1 nth . type-of .");
-    try expectOut("true false ", "{ 1 2 } { 1 2 } = . { } { 1 } = .");
-    try expectOut("'[2 4 6] ", "{ 1 2 3 } '( 2 * ) map .");
-    try expectOut("'[2 3] 6 ", "{ 1 2 3 } '( 1 > ) filter . { 1 2 3 } sum .");
-    try expectOut("'[1 2 3 4] ", "{ 1 2 } { 3 4 } append .");
+    try expectOut("20 ", "[ 10 20 30 ] 1 nth .");
+    try expectOut("[1 2] [1 2 3] ", "[ 1 2 ] dup 3 conj swap . .");
+    try expectOut("[1 2] [9 2] ", "[ 1 2 ] dup 0 9 assoc swap . .");
+    try expectOut("[1] 2 [1 2] ", "[ 1 2 ] dup pop-last swap . . .");
+    try expectOut("2 2 :vec ", "[ 1 2 ] dup length . dup 1 nth . type-of .");
+    try expectOut("true false ", "[ 1 2 ] [ 1 2 ] = . [ ] [ 1 ] = .");
+    try expectOut("[2 4 6] ", "[ 1 2 3 ] '( 2 * ) map .");
+    try expectOut("[2 3] 6 ", "[ 1 2 3 ] '( 1 > ) filter . [ 1 2 3 ] sum .");
+    try expectOut("[1 2 3 4] ", "[ 1 2 ] [ 3 4 ] append .");
     try expectOut("3 ", "5 iota 3 nth .");
-    try expectOut("'[] ", "0 iota .");
+    try expectOut("[] ", "0 iota .");
     // across many leaves, and through a collection
     try expectOut("5000 0 4999 ", "5000 iota constant v gc v length . v 0 nth . v 4999 nth .");
-    try expectErr(error.OutOfRange, "{ } 0 nth");
-    try expectErr(error.OutOfRange, "{ } pop-last");
+    try expectErr(error.OutOfRange, "[ ] 0 nth");
+    try expectErr(error.OutOfRange, "[ ] pop-last");
 }
 
 test "boxes" {
@@ -139,15 +139,15 @@ test "boxes" {
 }
 
 test "maps never change" {
-    try expectOut("1 2 ", "{ :a 1 } >map dup :a 2 assoc swap :a at drop . :a at drop .");
-    try expectOut("true false ", "{ :a 1 } >map dup :a dissoc :a at swap drop swap :a at swap drop . .");
-    try expectOut("<map :a=>1 > <map > ", "{ :a 1 } >map dup :a dissoc swap . .");
+    try expectOut("1 2 ", "{ :a 1 } dup :a 2 assoc swap :a at drop . :a at drop .");
+    try expectOut("true false ", "{ :a 1 } dup :a dissoc :a at swap drop swap :a at swap drop . .");
+    try expectOut("{:a 1} {} ", "{ :a 1 } dup :a dissoc swap . .");
     try expectOut("false nil ", "<map> \"z\" at . .");
-    try expectOut("2 :map 9 ", "{ :a 1 :b 2 } >map dup length . dup type-of . :z 9 at-or .");
-    try expectOut("true false ", "{ 1 5 } >map dup 1 key? . 2 key? .");
-    try expectOut("true false ", "{ :a 1 :b 2 } >map { :b 2 :a 1 } >map = . { :a 1 } >map { :a 2 } >map = .");
-    try expectOut("3 3 ", "{ :a 1 :b 2 } >map dup keys length 1 + . values sum .");
-    try expectOut("1 ", "{ true 1 } >map true at drop .");
+    try expectOut("2 :map 9 ", "{ :a 1 :b 2 } dup length . dup type-of . :z 9 at-or .");
+    try expectOut("true false ", "{ 1 5 } dup 1 key? . 2 key? .");
+    try expectOut("true false ", "{ :a 1 :b 2 } { :b 2 :a 1 } = . { :a 1 } { :a 2 } = .");
+    try expectOut("3 3 ", "{ :a 1 :b 2 } dup keys length 1 + . values sum .");
+    try expectOut("1 ", "{ true 1 } true at drop .");
     try expectOut("3000 2999 false ", "<map> constant e : fill ( -- m ) e 3000 0 '( i i assoc ) loop ; fill constant m gc m length . m 2999 at drop . m 3000 at swap drop .");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
 }
@@ -160,12 +160,12 @@ test "errors" {
     try expectErr(error.CallDepth, ": loop loop ; loop");
     try expectErr(error.Syntax, ")");
     try expectErr(error.TypeMismatch, "5 @");
-    try expectErr(error.OutOfRange, "{ 1 } 5 nth");
-    try expectErr(error.OutOfRange, "{ } pop-last");
-    try expectErr(error.OutOfRange, "{ 1 } >map");
+    try expectErr(error.OutOfRange, "[ 1 ] 5 nth");
+    try expectErr(error.OutOfRange, "[ ] pop-last");
+    try expectErr(error.OutOfRange, "{ 1 }");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
-    try expectErr(error.Syntax, "}");
-    try expectErr(error.OutOfRange, "{ 1 } -1 nth");
+    try expectErr(error.Syntax, "]");
+    try expectErr(error.OutOfRange, "[ 1 ] -1 nth");
     try expectErr(error.OutOfRange, "-1 sleep");
 }
 
@@ -246,10 +246,10 @@ test "vocabulary state can be saved and restored" {
 test "syntax is words" {
     // quotations are '( ... ), and need no spaces next to the delimiters
     try expectOut("3 ", "1 2 '(+) call .");
-    try expectOut("'[3 4] ", "{1 2} '(2 +) map .");
-    // [ and ] mean nothing to the kernel, so a vocabulary can have them
-    try expectErr(error.UnknownWord, "[ 1 ]");
-    try expectOut("3 ", "in: m : [ 1 ; : ] 2 ; in: kernel use: m [ ] + .");
+    try expectOut("[3 4] ", "[1 2] '(2 +) map .");
+    // << and >> mean nothing to the kernel, so a vocabulary can have them
+    try expectErr(error.UnknownWord, "<< 1 >>");
+    try expectOut("3 ", "in: m : << 1 ; : >> 2 ; in: kernel use: m << >> + .");
     // the same goes for the syntax words: a vocabulary's own ( wins over the comment
     try expectOut("1 ", "( a comment ) 1 .");
     try expectOut("5 ", "in: m : ( 5 ; in: kernel use: m ( .");
@@ -263,7 +263,7 @@ test "syntax is words" {
 test "keywords" {
     // interned: the same name is the same keyword, and a usable map key
     try expectOut("true false ", ":a :a = . :a :b = .");
-    try expectOut("1 ", "{ :a 1 } >map :a at drop .");
+    try expectOut("1 ", "{ :a 1 } :a at drop .");
     try expectOut(":seq :int :kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
@@ -275,9 +275,9 @@ test "words defined in the language can run while compiling" {
     // postpone compiles a call to the named word into whatever is being compiled
     try expectOut("5 ", ": plus postpone + ; immediate : f 2 3 plus ; f .");
     try expectOut("12 ", ": double postpone dup postpone + ; immediate : f 6 double ; f .");
-    // a vocabulary can use that to give [ ] their own meaning
-    try expectOut("'[1 2] ", "in: m : [ postpone kernel/{ ; immediate : ] postpone kernel/} ; immediate in: kernel use: m [ 1 2 ] .");
-    try expectErr(error.UnknownWord, "[ 1 2 ]");
+    // a vocabulary can use that to give << >> a meaning
+    try expectOut("[1 2] ", "in: m : << postpone mark ; immediate : >> postpone mark>vec ; immediate in: kernel use: m << 1 2 >> .");
+    try expectErr(error.UnknownWord, "<< 1 2 >>");
 }
 
 test "rationals" {
@@ -305,8 +305,8 @@ test "rationals" {
     try expectOut("3 4 ", "3/4 numerator . 3/4 denominator .");
     try expectOut("5 1 4 ", "5 numerator . 5 denominator . 8/2 numerator .");
     // usable as a map key and a sum
-    try expectOut("1 :two ", "{ 1/2 1 } >map 1/2 at drop . { 2 :two } >map 4/2 at drop .");
-    try expectOut("2/1 ", "{ 1/2 1/2 1/2 1/2 } sum .");
+    try expectOut("1 :two ", "{ 1/2 1 } 1/2 at drop . { 2 :two } 4/2 at drop .");
+    try expectOut("2/1 ", "[ 1/2 1/2 1/2 1/2 ] sum .");
     // gcd and lcm
     try expectOut("6 36 5 0 ", "12 18 gcd . 12 18 lcm . 0 5 gcd . 0 4 lcm .");
     // errors
@@ -338,9 +338,9 @@ test "private words are not exported by use:" {
 }
 
 test "sorting and ordering strings" {
-    try expectOut("'[1 2 3] '[\"a\" \"b\"] '[:a :b] '[1/3 1/2] ", "{ 3 1 2 } sort . { \"b\" \"a\" } sort . { :b :a } sort . { 1/2 1/3 } sort .");
+    try expectOut("[1 2 3] [\"a\" \"b\"] [:a :b] [1/3 1/2] ", "[ 3 1 2 ] sort . [ \"b\" \"a\" ] sort . [ :b :a ] sort . [ 1/2 1/3 ] sort .");
     try expectOut("true false ", "\"a\" \"b\" < . :b :a < .");
-    try expectErr(error.TypeMismatch, "{ 1 \"a\" } sort");
+    try expectErr(error.TypeMismatch, "[ 1 \"a\" ] sort");
     try expectErr(error.TypeMismatch, "1 \"a\" <");
     try expectOut("true false false ", "\"a_1\" ident? . \"1a\" ident? . \"\" ident? .");
 }
@@ -365,8 +365,8 @@ test "a file's error says where" {
 }
 
 test "equality of maps and vectors is by what they hold" {
-    try expectOut("true ", "{ 1 { 2 3 } } { 1 { 2 3 } } = .");
-    try expectOut("true ", "{ :k { 1 } } >map { :k { 1 } } >map = .");
+    try expectOut("true ", "[ 1 [ 2 3 ] ] [ 1 [ 2 3 ] ] = .");
+    try expectOut("true ", "{ :k [ 1 ] } { :k [ 1 ] } = .");
 }
 
 test "words that were never exercised" {
@@ -414,9 +414,9 @@ test "the lexer" {
     try expectOut("A\x00B", "\"A\\0B\" print");
     // a string may hold delimiters and spaces
     try expectOut("[ a ] ", "\"[ a ]\" .");
-    // delimiters are words of their own; `name/{` is one word
-    try expectOut("'[1 2] ", "{1 2} .");
-    try expectOut("'[1 2] ", "kernel/{ 1 2 kernel/} .");
+    // delimiters are words of their own; `name/[` is one word
+    try expectOut("[1 2] ", "[1 2] .");
+    try expectOut("[1 2] ", "kernel/[ 1 2 kernel/] .");
     // an apostrophe is only a quotation start before a paren
     try expectOut("3 ", "1 2 '(+) call .");
     // comments
@@ -461,8 +461,8 @@ test "the fixed capacities" {
     // the locals of all live frames together
     try expectErr(error.StackOverflow, ":: deep ( a b c d -- ) 1 2 3 4 deep ; 1 2 3 4 deep");
     // open `{` marks
-    try expectErr(error.StackOverflow, "{ " ** 65);
-    try expectOut("'[] ", "{ " ** 40 ++ "} " ** 40 ++ "drop { } .");
+    try expectErr(error.StackOverflow, "[ " ** 65);
+    try expectOut("[] ", "[ " ** 40 ++ "] " ** 40 ++ "drop [ ] .");
     // the return stack
     try expectErr(error.StackOverflow, ": r 1 >r r ; r");
     // the data stack
@@ -471,7 +471,7 @@ test "the fixed capacities" {
 
 
 test "refer: an alias for a vocabulary" {
-    try expectOut("3 ", "refer kernel as k k/{ 1 2 3 k/} length .");
+    try expectOut("3 ", "refer kernel as k k/[ 1 2 3 k/] length .");
     try expectOut("7 ", "refer kernel as k : f ( -- n ) 3 4 k/+ ; f .");
     try expectOut("1/2 ", "refer kernel as k 1/2 .");
     try expectOut("5 ", "in: far : five 5 ; in: kernel refer far as f f/five .");
@@ -482,25 +482,25 @@ test "refer: an alias for a vocabulary" {
 }
 
 test "data lists" {
-    try expectOut("'[1 -2 1/2 :a \"x\" nil true] ", "'[ 1 -2 1/2 :a \"x\" nil true ] .");
-    try expectOut("'[] '['[1] '[2 3]] ", "'[] . '[ '[ 1 ] ( 2 3 ) ] .");
-    try expectOut("'[7 7] ", "'[ 7 ./. ] .");
+    try expectOut("[1 -2 1/2 :a \"x\" nil true] ", "'[ 1 -2 1/2 :a \"x\" nil true ] .");
+    try expectOut("[] [[1] [2 3]] ", "'[] . '[ '[ 1 ] ( 2 3 ) ] .");
+    try expectOut("[7 7] ", "'[ 7 ./. ] .");
     // it may run over lines
-    try expectOut("'[60 '[64 67]] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
+    try expectOut("[60 [64 67]] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
     // a new list each time, in a definition and in a quotation
     // pushing into one does not change what is written
-    try expectOut("'[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 conj drop f .");
-    try expectOut("'[3] ", "'( '[ 3 ] ) call .");
+    try expectOut("[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 conj drop f .");
+    try expectOut("[3] ", "'( '[ 3 ] ) call .");
     try expectErr(error.UnknownWord, "'[ dup ]");
     try expectErr(error.Syntax, "'[ 1 )");
 }
 
 test "gc frees what nothing reaches, and mem says what is in use" {
     // what a constant, the stack, a local and a word's own literal hold is kept
-    try expectOut("'[1 2] ab '[3] word ", "{ 1 2 } constant kept \"a\" \"b\" concat : w ( -- s ) \"word\" ; { 3 } gc kept . swap . . w .");
+    try expectOut("[1 2] ab [3] word ", "[ 1 2 ] constant kept \"a\" \"b\" concat : w ( -- s ) \"word\" ; [ 3 ] gc kept . swap . . w .");
     // the same work again, after collecting, needs no more than before
-    try expectOut("true ", ": churn 2000 '( { :a 1 } >map drop \"x\" \"y\" concat drop ) times ; churn gc mem churn gc mem swap - 4096 < .");
-    try expectOut("3 ", ":: f ( -- ) { 1 2 3 } :> x gc x length . ; f");
+    try expectOut("true ", ": churn 2000 '( { :a 1 } drop \"x\" \"y\" concat drop ) times ; churn gc mem churn gc mem swap - 4096 < .");
+    try expectOut("3 ", ":: f ( -- ) [ 1 2 3 ] :> x gc x length . ; f");
 }
 
 test "a decimal is a decimal" {
@@ -509,7 +509,7 @@ test "a decimal is a decimal" {
     try expectOut("0.75 0.1 3/4 :float ", "1 4 ratio 0.5 + . 1.0 10 / . 1 4 ratio 2 * 1 4 ratio + . 0.5 type-of .");
     try expectOut("true true true false ", "0.5 1 2 ratio = . 2.0 2 = . 0.4 1 2 ratio < . 0.1 0.2 + 0.3 = .");
     try expectOut("3 -4 2 9/10 3 ", "3.7 floor . -3.7 floor . 2.0 exact . 0.9 exact . 2.6 nearest .");
-    try expectOut("'[0.5 -0.7] ", "'[0.5 -0.7] .");
+    try expectOut("[0.5 -0.7] ", "'[0.5 -0.7] .");
     try expectErr(error.UnknownWord, "1.2.3");
     try expectErr(error.UnknownWord, "1.-5");
 }
@@ -621,7 +621,7 @@ test "types are inferred" {
     // a recursive word takes its type from the way out
     try expectOut("f ( num -- num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
     // a combinator is followed with the quotation it is given
-    try expectOut("h ( -- a )\n", ": h { 1 2 } '( 1 + ) map ; type h");
+    try expectOut("h ( -- a )\n", ": h [ 1 2 ] '( 1 + ) map ; type h");
     // what one branch needs does not bind the other
     try expectOut("e ( a bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
 }
@@ -643,7 +643,28 @@ test "types: collections are deepest" {
     try expectOut("f ( vec -- vec )\n", ": f 1 conj ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
     try expectOut("h ( map -- a bool )\n", ": h :k at ; type h");
-    try expectErr(error.TypeMismatch, ": bad { 1 } :a at ;");
+    try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
     try expectErr(error.TypeMismatch, ": bad <map> 2 conj ;");
 }
 
+
+test "literals: vectors run their contents, maps are written as maps" {
+    try expectOut("[3] {:a 2} ", "[ 1 2 + ] . { :a 1 1 + } .");
+    try expectOut("[[1] {:k [2]}] ", "[ [ 1 ] { :k [ 2 ] } ] .");
+    try expectOut("[1 2] ", ": f ( -- v ) [ 1 2 ] ; f .");
+    try expectErr(error.Syntax, "[ 1 }");
+    try expectErr(error.Syntax, "{ 1 ]");
+}
+
+test "structs" {
+    const note = "struct: note pitch num dur num ; ";
+    try expectOut("#note{60 1/4} 60 ", note ++ "#note{ 60 1/4 } dup . .pitch .");
+    try expectOut("#note{60 1} #note{62 1} :note ", note ++ "#note{ 60 1 } dup :pitch 62 assoc swap . dup . type-of .");
+    try expectOut("true false ", note ++ "#note{ 1 2 } #note{ 1 2 } = . #note{ 1 2 } #note{ 1 3 } = .");
+    try expectOut("low ( -- num )\n", note ++ ": low #note{ 60 1/4 } .dur ; type low");
+    try expectErr(error.TypeMismatch, note ++ "#note{ \"x\" 1 }");
+    try expectErr(error.TypeMismatch, note ++ ": a #note{ \"x\" 1 } ;");
+    try expectErr(error.TypeMismatch, note ++ ": b #note{ 60 } ;");
+    try expectErr(error.TypeMismatch, note ++ "struct: rest dur num ; : c #note{ 60 1 } .dur drop #note{ 60 1 } :vel 1 assoc ;");
+    try expectErr(error.UnknownWord, "#nope{ 1 }");
+}
