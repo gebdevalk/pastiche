@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
-  "name": "Forth (Pastiche)",
-  "scopeName": "source.fth",
+  "name": "Pastiche",
+  "scopeName": "source.pastiche",
   "patterns": [
     {
       "include": "#comment"
@@ -51,20 +51,20 @@
   ],
   "repository": {
     "comment": {
-      "name": "comment.line.backslash.fth",
+      "name": "comment.line.backslash.pastiche",
       "match": "(?<=^|\\s)\\\\(?:\\s.*)?$"
     },
     "stack-effect": {
-      "name": "comment.block.stack-effect.fth",
+      "name": "comment.block.stack-effect.pastiche",
       "match": "(?<=^|\\s)\\((?:\\s[^)]*)?\\s\\)(?=\\s|$)"
     },
     "string": {
-      "name": "string.quoted.double.fth",
+      "name": "string.quoted.double.pastiche",
       "begin": "\"",
       "end": "\"",
       "patterns": [
         {
-          "name": "constant.character.escape.fth",
+          "name": "constant.character.escape.pastiche",
           "match": "\\\\."
         }
       ]
@@ -73,10 +73,10 @@
       "match": "(?<=^|\\s)(::?)\\s+(\\S+)",
       "captures": {
         "1": {
-          "name": "keyword.other.definition.fth"
+          "name": "keyword.other.definition.pastiche"
         },
         "2": {
-          "name": "entity.name.function.fth"
+          "name": "entity.name.function.pastiche"
         }
       }
     },
@@ -84,10 +84,10 @@
       "match": "(?<=^|\\s)(:>)\\s+(\\S+)",
       "captures": {
         "1": {
-          "name": "keyword.operator.local.fth"
+          "name": "keyword.operator.local.pastiche"
         },
         "2": {
-          "name": "variable.other.local.fth"
+          "name": "variable.other.local.pastiche"
         }
       }
     },
@@ -95,47 +95,47 @@
       "match": "(?<=^|\\s)(in:|use:|unuse:)(?:\\s+(\\S+))?",
       "captures": {
         "1": {
-          "name": "keyword.control.vocabulary.fth"
+          "name": "keyword.control.vocabulary.pastiche"
         },
         "2": {
-          "name": "entity.name.namespace.fth"
+          "name": "entity.name.namespace.pastiche"
         }
       }
     },
     "modifier": {
-      "name": "storage.modifier.fth",
+      "name": "storage.modifier.pastiche",
       "match": "(?<=^|\\s)(?:;|immediate|private|<private|private>|postpone|constant|variable)(?=\\s|$)"
     },
     "control": {
-      "name": "keyword.control.fth",
+      "name": "keyword.control.pastiche",
       "match": "(?<=^|\\s)(?:if|when|unless|times|while|each|map|filter|fold|each-pair|call|curry|dip|keep|bi|tri|fail|need)(?=\\s|$)"
     },
     "keyword": {
-      "name": "constant.other.keyword.fth",
+      "name": "constant.other.keyword.pastiche",
       "match": "(?<=^|\\s):[^\\s:>(){}\\[\\]'\"][^\\s(){}\\[\\]\"]*"
     },
     "id": {
-      "name": "entity.name.tag.id.fth",
+      "name": "entity.name.tag.id.pastiche",
       "match": "(?<=^|\\s)[A-Za-z][\\w-]*:(?=\\s|$)"
     },
     "qualified": {
-      "name": "support.function.qualified.fth",
+      "name": "support.function.qualified.pastiche",
       "match": "(?<=^|\\s)[A-Za-z][\\w-]*:[^\\s(){}\\[\\]]+"
     },
     "number": {
-      "name": "constant.numeric.fth",
+      "name": "constant.numeric.pastiche",
       "match": "(?<=^|\\s)(?:-?\\d+(?:/\\d+)?|-?\\d*\\.\\d+)(?=\\s|$|[)\\]}])"
     },
     "quote-open": {
-      "name": "punctuation.definition.quotation.fth",
+      "name": "punctuation.definition.quotation.pastiche",
       "match": "'\\("
     },
     "brackets": {
-      "name": "punctuation.bracket.fth",
+      "name": "punctuation.bracket.pastiche",
       "match": "[\\[\\]{}()]"
     },
     "builtin-words": {
-      "name": "support.function.builtin.fth",
+      "name": "support.function.builtin.pastiche",
       "match": "(?<=^|\\s)(?:compile\\-literal|compile\\-word|starts\\-with\\?|append\\-file|clock\\-start|denominator|mark>struct|sleep\\-until|parse\\-name|write\\-file|floor\\-mod|numerator|peek\\-name|read\\-file|read\\-line|run\\-tasks|str\\-loose|chars\\-at|log\\-base|mark>map|mark>vec|pick\\-one|pop\\-last|apropos|ceiling|nearest|set\\-box|sort\\-by|str>int|struct:|type\\-of|variant|append|concat|define|dissoc|error\\?|ident\\?|kw>str|length|negate|random|substr|union:|unuse:|values|vocabs|\\+loop|2drop|3drop|<box>|<map>|assoc|at\\-or|atan2|catch|depth|exact|false|field|first|floor|gamma|hypot|lines|log10|match|print|ratio|refer|sleep|spawn|split|trunc|unbox|words|yield|2dup|>map|>str|acos|args|asin|atan|cbrt|conj|cosh|drop|emit|exit|help|iota|join|key\\?|keys|last|load|log2|loop|mark|over|pick|pure|seed|sinh|sort|sqrt|swap|tanh|trim|true|tuck|type|use:|>kw|abs|and|bye|cos|dup|exp|gcd|in:|lcm|max|mem|min|mod|nil|nip|not|nth|pow|rot|sin|sum|tan|tau|try|'\\[|\\+!|\\.s|0=|1\\+|1\\-|<=|<>|>=|>r|at|cr|gc|ln|or|pi|r>|r@|!|\\*|\\+|\\-|\\.|/|<|=|>|\\?|@|e|i|j|k)(?=\\s|$)"
     }
   }

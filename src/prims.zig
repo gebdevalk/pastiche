@@ -1,4 +1,4 @@
-//! Primitive words implemented in Zig. Everything else lives in forth/prelude.fth.
+//! Primitive words implemented in Zig. Everything else lives in forth/prelude.pstc.
 const std = @import("std");
 const Io = std.Io;
 const help = @import("help.zig");

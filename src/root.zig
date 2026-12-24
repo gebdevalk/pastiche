@@ -10,7 +10,7 @@ pub const version = build_options.version;
 pub const Heap = vm.Heap;
 pub const coverage = vm.coverage;
 
-const prelude_src = @embedFile("prelude.fth");
+const prelude_src = @embedFile("prelude.pstc");
 
 pub fn loadPrelude(v: *Vm) !void {
     v.evalStatic(prelude_src) catch |e| {

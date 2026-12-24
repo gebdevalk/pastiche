@@ -1,4 +1,4 @@
-// Outline, breadcrumbs, "Go to Symbol" and "Go to Definition" for .fth files.
+// Outline, breadcrumbs, "Go to Symbol" and "Go to Definition" for .pstc files.
 // A definition is `: name` or `:: name`; `x constant name` and `variable name` define data;
 // `in: vocab` starts a vocabulary; a comment `\ ---- title ----` is a section.
 const vscode = require('vscode');
@@ -41,7 +41,7 @@ function symbols(doc) {
 }
 
 function activate(context) {
-  const sel = { language: 'fth' };
+  const sel = { language: 'pastiche' };
   context.subscriptions.push(
     vscode.languages.registerDocumentSymbolProvider(sel, {
       provideDocumentSymbols(doc) {
@@ -61,7 +61,7 @@ function activate(context) {
         const colon = word.lastIndexOf(':');
         if (colon > 0 && colon < word.length - 1) word = word.slice(colon + 1); // vocab:word
         const found = [];
-        for (const uri of await vscode.workspace.findFiles('**/*.fth')) {
+        for (const uri of await vscode.workspace.findFiles('**/*.pstc')) {
           const d = await vscode.workspace.openTextDocument(uri);
           for (const s of symbols(d)) {
             if (s.name === word && s.kind !== vscode.SymbolKind.Namespace && s.kind !== vscode.SymbolKind.String) {

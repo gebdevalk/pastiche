@@ -7,9 +7,9 @@ there. `3 4 + .` prints `7`. Every word is listed in [words.md](words.md); at th
 ## Running
 
     pastiche                      a prompt
-    pastiche a.fth b.fth          run files, in order
-    pastiche -i a.fth             run, then go on at the prompt
-    pastiche a.fth -- x y         `args` gives [ "x" "y" ]
+    pastiche a.pstc b.pstc          run files, in order
+    pastiche -i a.pstc             run, then go on at the prompt
+    pastiche a.pstc -- x y         `args` gives [ "x" "y" ]
 
 A file that starts with `#!` is a script: all that follows its name is its arguments.
 `exit` ends the program with a status. An error in a file says `file:line:column` and ends

@@ -22,7 +22,7 @@ fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: boo
     mod.addOptions("build_options", options);
     // line editing for the REPL on a terminal (src/line.zig)
     if (readline) mod.linkSystemLibrary("readline", .{});
-    mod.addAnonymousImport("prelude.fth", .{ .root_source_file = b.path("forth/prelude.fth") });
+    mod.addAnonymousImport("prelude.pstc", .{ .root_source_file = b.path("forth/prelude.pstc") });
     return mod;
 }
 

@@ -2,9 +2,9 @@ const std = @import("std");
 const Io = std.Io;
 const pastiche = @import("pastiche");
 
-const prompt_name = "pastiche";
+const prompt_name = "pstc";
 
-/// `pastiche<2> `: the name and the stack depth. A continued input gets `... `
+/// `pstc<2> `: the name and the stack depth. A continued input gets `... `
 /// right-aligned under it.
 fn prompt(out: *Io.Writer, depth: usize, continued: bool) !void {
     if (!continued) return out.print("{s}<{d}> ", .{ prompt_name, depth });
@@ -13,15 +13,15 @@ fn prompt(out: *Io.Writer, depth: usize, continued: bool) !void {
     try out.writeAll("... ");
 }
 
-/// A session copied along with its prompts runs as typed: a leading `pastiche<n>`
+/// A session copied along with its prompts runs as typed: a leading `pstc<n>`
 /// or `...` is not part of the input.
 fn stripPrompt(line: []const u8) []const u8 {
     var rest = std.mem.trimStart(u8, line, " \t");
     if (std.mem.startsWith(u8, rest, "...")) {
         rest = rest[3..];
-    } else if (std.mem.startsWith(u8, rest, "pastiche<")) {
+    } else if (std.mem.startsWith(u8, rest, "pstc<")) {
         const close = std.mem.indexOfScalar(u8, rest, '>') orelse return line;
-        for (rest[9..close]) |c| if (!std.ascii.isDigit(c)) return line;
+        for (rest[5..close]) |c| if (!std.ascii.isDigit(c)) return line;
         rest = rest[close + 1 ..];
     } else return line;
     if (rest.len > 0 and (rest[0] == ' ' or rest[0] == '\t')) rest = rest[1..];
@@ -160,12 +160,12 @@ pub fn main(init: std.process.Init) !void {
 
 test "a copied session runs as typed" {
     const t = std.testing;
-    try t.expectEqualStrings("1 2 +", stripPrompt("pastiche<0> 1 2 +"));
+    try t.expectEqualStrings("1 2 +", stripPrompt("pstc<0> 1 2 +"));
     try t.expectEqualStrings("+ ;", stripPrompt("   ... + ;"));
-    try t.expectEqualStrings("x", stripPrompt("pastiche<12>\tx"));
-    try t.expectEqualStrings("pastiche<x> 1", stripPrompt("pastiche<x> 1")); // not a prompt
+    try t.expectEqualStrings("x", stripPrompt("pstc<12>\tx"));
+    try t.expectEqualStrings("pstc<x> 1", stripPrompt("pstc<x> 1")); // not a prompt
     try t.expectEqualStrings("1 2 +", stripPrompt("1 2 +"));
-    try t.expectEqualStrings("", stripPrompt("pastiche<3>"));
+    try t.expectEqualStrings("", stripPrompt("pstc<3>"));
 }
 
 test "the prompt shows the stack depth; a continued input lines up under it" {
@@ -173,11 +173,11 @@ test "the prompt shows the stack depth; a continued input lines up under it" {
     var aw: Io.Writer.Allocating = .init(t.allocator);
     defer aw.deinit();
     try prompt(&aw.writer, 0, false);
-    try t.expectEqualStrings("pastiche<0> ", aw.written());
+    try t.expectEqualStrings("pstc<0> ", aw.written());
     aw.clearRetainingCapacity();
     try prompt(&aw.writer, 12, false);
-    try t.expectEqualStrings("pastiche<12> ", aw.written());
+    try t.expectEqualStrings("pstc<12> ", aw.written());
     aw.clearRetainingCapacity();
     try prompt(&aw.writer, 2, true);
-    try t.expectEqualStrings("         ... ", aw.written());
+    try t.expectEqualStrings("     ... ", aw.written());
 }
