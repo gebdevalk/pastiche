@@ -107,7 +107,7 @@ const kernel = [_]Entry{
     .{ ":", "( -- )  `: name ... ;` defines a word" },
     .{ "::", "( -- )  `:: name ( a b -- c ) ... ;` defines a word with named inputs" },
     .{ ";", "( -- )  end a definition" },
-    .{ ":>", "( x -- )  `:> name` names a value inside a word" },
+    .{ "to", "( x -- )  `x to name` sets a local, making it the first time" },
     .{ "'(", "( -- quot )  start a quotation; it sees only the stack and its own names" },
     .{ "'[", "( -- arr )  start a data list, read as written" },
     .{ ")", "( -- )  end a quotation" },

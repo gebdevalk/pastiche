@@ -47,9 +47,11 @@ In collection words the collection lies deepest: `( vec i x -- vec' )`.
 
     : square ( x -- y )  dup * ;
     :: between ( x lo hi -- ? )  x lo >=  x hi <=  and ;
-    : twice  dup + :> d  d ;
+    : twice  dup + to d  d ;
+    : count  ( -- n )  0 to n  n 1 + to n  n ;
 
-`:: name ( a b -- c )` names the inputs, and `:> name` names a value inside a word.
+`:: name ( a b -- c )` names the inputs, and `x to name` sets a local inside a word, making it the
+first time. A quotation cannot set a local from outside it; share a box for that.
 
 ## Quotations and control
 
