@@ -70,7 +70,7 @@ const kernel = [_]Entry{
     .{ "]", "( -- )  end a vector" },
     .{ "{", "( -- )  start a map, keys and values in turn: { :a 1 }" },
     .{ "}", "( -- )  end a map, or a struct" },
-    .{ "struct:", "( -- )  `struct: Name field Kind ... ;` declares a struct and `.field` words" },
+    .{ "struct:", "( -- )  `struct: :Name field :Kind ... ;` declares a struct and `.field` words" },
     .{ "mark", "( -- )  start collecting values" },
     .{ "mark>vec", "( ... -- vec )  what was pushed since the mark" },
     .{ "mark>map", "( k v ... -- map )  keys and values since the mark" },
