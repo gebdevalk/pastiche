@@ -71,7 +71,7 @@
 \ `variable name`: a box called name, holding 0
 : variable  ( "name" -- )    parse-name 0 <box> '( ) curry define ;
 
-\ Sequence combinators. A quotation sees only the stack and its own locals, so
+\ Sequence combinators. A quotation reads the locals around it; here
 \ state is handed to it with `curry` (which pushes the value before the body
 \ runs) and picked up again with a header (`'( a b | ... )` is `'( to b to a ... )`). The loop index lives in a box.
 

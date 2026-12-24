@@ -23,8 +23,9 @@ Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`x to 
 `'( x | ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
 `exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
-`refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation sees
-only the stack and its own locals; data comes in with `curry`. `words` lists what is visible.
+`refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation reads
+the locals around it, with the value they had when it was made, and cannot set them; `curry` puts
+a value in front of what it takes. `words` lists what is visible.
 
 `limit start '( … ) loop` is Forth's `do … loop`: it runs the body for each number from `start` up
 to, not including, `limit`, with `i` the number, `j` that of the loop around it and `k` of the one

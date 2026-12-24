@@ -173,7 +173,7 @@ pub fn valuesEqual(a: Value, b: Value) bool {
 }
 
 /// A quotation at runtime: compiled code + values pushed before the body runs
-/// (`curried`). A quotation sees only the stack and its own locals.
+/// (`curried`). What it reads from the bodies around it is curried in.
 pub const Closure = struct {
     code: *const Code,
     curried: []const Value,
@@ -269,10 +269,15 @@ const Scope = struct {
     }
 };
 
+const Capture = struct { from: u32, to: u32 };
+
 const Builder = struct {
     kind: enum { def, quote },
     ops: std.ArrayList(Op) = .empty,
     scope: *Scope,
+    /// the locals of bodies around a quotation that it reads: where each is out there,
+    /// and where in here
+    captures: std.ArrayList(Capture) = .empty,
     /// how many brackets were open when the body began
     braces: usize,
 };
@@ -930,8 +935,7 @@ pub const Vm = struct {
         }
 
         // ---- locals ----
-        const scope = self.currentScope();
-        if (scope.find(w)) |idx| return self.emit(.{ .local_get = idx });
+        if (try self.reachLocal(self.builders.items.len, w)) |idx| return self.emit(.{ .local_get = idx });
         if (found) |word| return self.emit(.{ .call = word });
         if (std.fmt.parseInt(i64, w, 10)) |n| return self.emit(.{ .push = .{ .int = n } }) else |_| {}
         if (rational.decimal(w)) |x| return self.emit(.{ .push = .{ .float = x } });
@@ -1031,7 +1035,19 @@ pub const Vm = struct {
         try self.quoteHeader();
     }
 
-    /// Is `name` a local of a body around the open quotation? A quotation cannot reach it.
+    /// The slot of local `name` in the body `level` deep (0 is the top), if it has one.
+    /// A quotation that reads a local from around it gets a slot of its own for it.
+    fn reachLocal(self: *Vm, level: usize, name: []const u8) Allocator.Error!?u32 {
+        const scope = if (level == 0) self.top else self.builders.items[level - 1].scope;
+        if (scope.find(name)) |i| return i;
+        if (level == 0 or self.builders.items[level - 1].kind == .def) return null;
+        const from = try self.reachLocal(level - 1, name) orelse return null;
+        const to = try scope.declare(self.a, name);
+        try self.builders.items[level - 1].captures.append(self.a, .{ .from = from, .to = to });
+        return to;
+    }
+
+    /// Is `name` a local of a body around the open quotation, which it can only read?
     fn isOuterLocal(self: *const Vm, name: []const u8) bool {
         var i = self.builders.items.len;
         if (i == 0 or self.builders.items[i - 1].kind == .def) return false;
@@ -1049,7 +1065,13 @@ pub const Vm = struct {
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
         const scope = self.currentScope();
-        if (scope.find(name) == null and self.isOuterLocal(name)) {
+        const own = scope.find(name);
+        const borrowed = if (own) |i| borrowed: {
+            const body = self.builders.getLastOrNull() orelse break :borrowed false;
+            for (body.captures.items) |c| if (c.to == i) break :borrowed true;
+            break :borrowed false;
+        } else self.isOuterLocal(name);
+        if (borrowed) {
             self.err_token = "to: a quotation cannot change a local from outside; use a box";
             return error.Syntax;
         }
@@ -1107,12 +1129,17 @@ pub const Vm = struct {
     pub fn endQuote(self: *Vm) Error!void {
         const n = self.builders.items.len;
         if (n == 0 or self.builders.items[n - 1].kind != .quote) return error.Syntax;
+        const body = &self.builders.items[n - 1];
+        const captures = body.captures.items;
+        // what it reads from outside is handed to it as `curry` would: taken first
+        for (captures) |c| try body.ops.insert(self.a, 0, .{ .local_set = c.to });
         const code = try self.finishBody();
-        // A quotation sees nothing outside itself, so its closure is a
-        // constant: build it once.
+        // the code is a constant; the values are those of the moment it is made
         const cl = try self.a.create(Closure);
         cl.* = .{ .code = code, .curried = &.{} };
-        return self.emit(.{ .push = .{ .quot = cl } });
+        for (captures) |c| try self.emit(.{ .local_get = c.from });
+        try self.emit(.{ .push = .{ .quot = cl } });
+        for (captures) |_| try self.emit(.{ .call = self.kernel.words.get("curry").? });
     }
 
     /// `: name ... ;`   or   `:: name ( a b -- c ) ... ;`
