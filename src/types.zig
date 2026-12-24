@@ -14,7 +14,7 @@ const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error" };
 
 /// What stopped an inference.
 const Stop = error{
@@ -214,6 +214,7 @@ const Checker = struct {
             .boolean => c.item(.bool),
             .str => c.item(.str),
             .kw => |k| .{ .ty = try c.fresh(.kw), .name = k },
+            .@"error" => c.item(.@"error"),
             .record => |r| .{ .ty = try c.fresh(.record), .of = r.type },
             .vec => c.item(.vec),
             .box => c.item(.box),
@@ -240,6 +241,12 @@ const Checker = struct {
             if (c.steps > max_steps) return c.giveUp("too much to follow");
             switch (op) {
                 .push => |v| try c.push(try c.literal(v)),
+                // what follows is the way without an error
+                .@"try" => {
+                    const x = try c.pop();
+                    if (c.kindOf(x.ty) == .@"error") return error.Diverge;
+                    try c.push(x);
+                },
                 .local_get => |i| {
                     if (i >= locals.len) return c.giveUp("a local from outside");
                     try c.push(locals[i] orelse try c.item(null));
@@ -603,6 +610,7 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .kw => .kw,
         .vec => .vec,
         .map => .map,
+        .@"error" => .@"error",
         .any => null,
     };
 }
@@ -668,10 +676,10 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "v -- m" },
     .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
     .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
-    .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- s" },
+    .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
     .{ "write-file", "s s --" },   .{ "append-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
     .{ "sleep-until", "n --" },    .{ "spawn", ". --" },       .{ "yield", "--" },
-    .{ "run-tasks", "--" },
+    .{ "run-tasks", "--" },      .{ "error?", ". -- b" },     .{ "catch", ". . -- ." },
 });
 
 /// those of `math` that are not `n -- n`

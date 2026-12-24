@@ -125,6 +125,9 @@ const table = [_]Entry{
     .{ "spawn", spawnP },
     .{ "yield", yieldP },
     .{ "run-tasks", runTasks },
+    // errors are values
+    .{ "catch", catchP },
+    .{ "error?", errorQ },
 };
 
 /// The syntax. These run while compiling, in whatever vocabulary resolves them.
@@ -134,6 +137,7 @@ const immediates = [_]Entry{
     .{ "{", openMap },
     .{ "}", closeCurly },
     .{ "struct:", structP },
+    .{ "try", tryP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
@@ -204,6 +208,10 @@ fn structP(vm: *Vm) Error!void {
     const t = try vm.a.create(records.Type);
     t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items };
     try vm.structs.put(vm.a, name, t);
+}
+
+fn tryP(vm: *Vm) Error!void {
+    try vm.compileTry();
 }
 
 fn commentP(vm: *Vm) Error!void {
@@ -1076,12 +1084,35 @@ fn bye(_: *Vm) Error!void {
 }
 // --------------------------------------------------------- files and time --
 
-/// ( path -- text )  a whole file
+/// ( path -- text|error )  a whole file
 fn readFile(vm: *Vm) Error!void {
     const path = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
-    const text = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch return error.FileFailed;
+    const text = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        // a file that cannot be read is something to expect: the word returns it
+        else => return vm.push(try errorValue(vm, @errorName(e))),
+    };
     try vm.push(.{ .str = text });
+}
+/// Zig's name for an error as ours: `FileNotFound` is `error.file-not-found`
+fn errorValue(vm: *Vm, zig_name: []const u8) Error!Value {
+    var out: std.ArrayList(u8) = .empty;
+    for (zig_name, 0..) |c, i| {
+        if (std.ascii.isUpper(c) and i != 0) try out.append(vm.a, '-');
+        try out.append(vm.a, std.ascii.toLower(c));
+    }
+    return .{ .@"error" = try vm.intern(out.items) };
+}
+/// ( x quot -- x' )  Zig's `catch`: an error is handed to quot, anything else stays
+fn catchP(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const x = try vm.peek();
+    if (x == .@"error") try vm.callClosure(q);
+}
+/// ( x -- ? )
+fn errorQ(vm: *Vm) Error!void {
+    try vm.push(.{ .boolean = try vm.pop() == .@"error" });
 }
 
 /// ( text path -- )  write a file
