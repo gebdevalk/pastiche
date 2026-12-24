@@ -53,6 +53,24 @@ mistaken for a word, a field or a type still unknown (`a`, `b`).
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
+### Tasks
+
+`spawn` makes a task of a quotation and `run-tasks` runs the tasks until each has ended. They
+take turns at `yield`, `sleep` and `sleep-until`. In a task `sleep` holds up only that task, and
+counts from when the task last meant to wake, so voices keep their own time without drifting:
+
+    '( 4 '( "kick " print 500 sleep ) times ) spawn
+    '( 8 '( "hat " print 250 sleep ) times ) spawn
+    run-tasks
+
+A task starts with an empty stack (`curry` hands it values) and tasks share what they find in
+a `box`. One that goes on for more than a millisecond without stopping is interrupted, between
+two passes of a loop or at a word's last call, so none can stall the rest; what one pass does is
+never cut in two. An error ends the task it happens in, and the others go on.
+
+A word whose last act is to call a word takes no extra depth, so a voice may be written as a
+word that calls itself.
+
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
 acos atan atan2 sinh cosh tanh hypot gamma ceiling trunc pi tau e`. From exact numbers a result is
 exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a decimal.
@@ -87,6 +105,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
     src/record.zig                        structs
+    src/tasks.zig                         tasks taking turns
     src/types.zig                         type inference
     src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions

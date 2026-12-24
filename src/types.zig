@@ -670,7 +670,8 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- s" },
     .{ "write-file", "s s --" },   .{ "append-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
-    .{ "sleep-until", "n --" },
+    .{ "sleep-until", "n --" },    .{ "spawn", ". --" },       .{ "yield", "--" },
+    .{ "run-tasks", "--" },
 });
 
 /// those of `math` that are not `n -- n`
