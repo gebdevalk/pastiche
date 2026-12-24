@@ -1,4 +1,4 @@
-//! Structs: named fields of declared kinds, never changed. `struct: Note pitch Num dur Num ;`
+//! Structs: named fields of declared kinds, never changed. `struct: :Note pitch :Num dur :Num ;`
 //! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
 const std = @import("std");

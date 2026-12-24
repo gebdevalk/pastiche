@@ -167,15 +167,16 @@ fn openMap(vm: *Vm) Error!void {
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
-/// `struct: Name  field Kind ... ;`: declare a struct, and `.field` for each field
+/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;
-    const name = try vm.a.dupe(u8, try vm.nextWordToken());
-    if (!std.ascii.isUpper(name[0])) {
-        vm.err_token = "a struct's name starts with a capital";
+    const written = try vm.nextWordToken();
+    if (written.len < 2 or written[0] != ':' or !std.ascii.isUpper(written[1])) {
+        vm.err_token = "a type is written :Name, as in struct: :Note";
         return error.Syntax;
     }
+    const name = try vm.a.dupe(u8, written[1..]);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     while (true) {
@@ -187,7 +188,7 @@ fn structP(vm: *Vm) Error!void {
         vm.err_token = kind;
         try fields.append(vm.a, field);
         try kinds.append(vm.a, for (std.enums.values(records.FieldKind)) |k| {
-            if (std.mem.eql(u8, records.typeName(k), kind)) break k;
+            if (kind.len > 1 and kind[0] == ':' and std.mem.eql(u8, records.typeName(k), kind[1..])) break k;
         } else return error.UnknownWord);
     }
     // every name is checked before any word is made, so a refused struct leaves none

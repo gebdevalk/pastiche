@@ -614,16 +614,16 @@ test "zz coverage report" {
 }
 
 test "types are inferred" {
-    try expectOut("sq ( Num -- Num )\n", ": sq dup * ; type sq");
-    try expectOut("g ( Str -- Str )\n", ": g \"hi \" swap concat ; type g");
+    try expectOut("sq ( :Num -- :Num )\n", ": sq dup * ; type sq");
+    try expectOut("g ( :Str -- :Str )\n", ": g \"hi \" swap concat ; type g");
     try expectOut("max ( a a -- a )\n", "type max");
     try expectOut("rot ( a b c -- b c a )\n", "type rot");
     // a recursive word takes its type from the way out
-    try expectOut("f ( Num -- Num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
+    try expectOut("f ( :Num -- :Num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
     // a combinator is followed with the quotation it is given
     try expectOut("h ( -- a )\n", ": h [ 1 2 ] '( 1 + ) map ; type h");
     // what one branch needs does not bind the other
-    try expectOut("e ( a Bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
+    try expectOut("e ( a :Bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
 }
 
 test "a definition that can never work is refused" {
@@ -640,9 +640,9 @@ test "what cannot be inferred still runs" {
 
 
 test "types: collections are deepest" {
-    try expectOut("f ( Vec -- Vec )\n", ": f 1 conj ; type f");
+    try expectOut("f ( :Vec -- :Vec )\n", ": f 1 conj ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
-    try expectOut("h ( Map -- a Bool )\n", ": h :k at ; type h");
+    try expectOut("h ( :Map -- a :Bool )\n", ": h :k at ; type h");
     try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
     try expectErr(error.TypeMismatch, ": bad <map> 2 conj ;");
 }
@@ -662,18 +662,18 @@ test "literals: vectors run their contents, maps are written as maps" {
 }
 
 test "structs" {
-    const note = "struct: Note pitch Num dur Num ; ";
+    const note = "struct: :Note pitch :Num dur :Num ; ";
     try expectOut("#Note{60 1/4} 60 ", note ++ "#Note{ 60 1/4 } dup . .pitch .");
     try expectOut("#Note{60 1} #Note{62 1} :Note ", note ++ "#Note{ 60 1 } dup :pitch 62 assoc swap . dup . type-of .");
     try expectOut("true false ", note ++ "#Note{ 1 2 } #Note{ 1 2 } = . #Note{ 1 2 } #Note{ 1 3 } = .");
-    try expectOut("low ( -- Num )\n", note ++ ": low #Note{ 60 1/4 } .dur ; type low");
+    try expectOut("low ( -- :Num )\n", note ++ ": low #Note{ 60 1/4 } .dur ; type low");
     try expectErr(error.TypeMismatch, note ++ "#Note{ \"x\" 1 }");
     try expectErr(error.TypeMismatch, note ++ ": a #Note{ \"x\" 1 } ;");
     try expectErr(error.TypeMismatch, note ++ ": b #Note{ 60 } ;");
-    try expectErr(error.TypeMismatch, note ++ "struct: Rest dur Num ; : c #Note{ 60 1 } .dur drop #Note{ 60 1 } :vel 1 assoc ;");
+    try expectErr(error.TypeMismatch, note ++ "struct: :Rest dur :Num ; : c #Note{ 60 1 } .dur drop #Note{ 60 1 } :vel 1 assoc ;");
     try expectErr(error.UnknownWord, "#Nope{ 1 }");
     // declaring a name again leaves what is compiled as it was
-    try expectOut("#P{1} #P{2 3} ", "struct: P x Num ; : mk #P{ 1 } ; struct: P x Num y Num ; mk . #P{ 2 3 } .");
+    try expectOut("#P{1} #P{2 3} ", "struct: :P x :Num ; : mk #P{ 1 } ; struct: :P x :Num y :Num ; mk . #P{ 2 3 } .");
     try expectErr(error.TypeMismatch, note ++ ": d #Note{ 60 1 } :pitch \"x\" assoc ;");
     try expectOut("#Note{62 1} ", note ++ ": e #Note{ 60 1 } :pitch 62 assoc ; e .");
 }
@@ -713,7 +713,7 @@ test "a refused struct leaves no field words" {
     defer aw.deinit();
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
-    try testing.expectError(error.Syntax, vm.eval("struct: P x Num s Num ;"));
+    try testing.expectError(error.Syntax, vm.eval("struct: :P x :Num s :Num ;"));
     try testing.expect(vm.lookup(".x") == null);
 }
 
@@ -726,8 +726,9 @@ test "data lists hold vectors written as [ ]" {
 test "types have capitals, and case tells names apart" {
     try expectOut("2 1 ", ": Sq 1 ; : sq 2 ; Sq sq . .");
     try expectOut(":Bool :Nil ", "true type-of . nil type-of .");
-    try expectErr(error.Syntax, "struct: note pitch Num ;");
-    try expectErr(error.UnknownWord, "struct: Note pitch num ;");
+    try expectErr(error.Syntax, "struct: :note pitch :Num ;");
+    try expectErr(error.Syntax, "struct: Note pitch :Num ;");
+    try expectErr(error.UnknownWord, "struct: :Note pitch :num ;");
 }
 
 test "append-file adds to the end" {
