@@ -129,6 +129,7 @@ const kernel = [_]Entry{
     .{ "sleep-until", "( ms -- )  wait until ms after `clock-start`, without drifting" },
     .{ "read-file", "( path -- text )  a whole file" },
     .{ "write-file", "( text path -- )  write a file" },
+    .{ "append-file", "( text path -- )  add to the end of a file" },
 };
 
 const math = [_]Entry{

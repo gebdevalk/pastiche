@@ -116,6 +116,7 @@ const table = [_]Entry{
     // files and time
     .{ "read-file", readFile },
     .{ "write-file", writeFile },
+    .{ "append-file", appendFile },
     .{ "sleep", sleep },
     .{ "clock-start", clockStart },
     .{ "sleep-until", sleepUntil },
@@ -1084,6 +1085,17 @@ fn writeFile(vm: *Vm) Error!void {
     const text = try vm.popStr();
     const io = vm.io orelse return error.FileFailed;
     Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return error.FileFailed;
+}
+
+/// ( text path -- )  add to the end of a file, made if it is not there
+fn appendFile(vm: *Vm) Error!void {
+    const path = try vm.popStr();
+    const text = try vm.popStr();
+    const io = vm.io orelse return error.FileFailed;
+    const file = Io.Dir.cwd().createFile(io, path, .{ .truncate = false }) catch return error.FileFailed;
+    defer file.close(io);
+    const end = file.length(io) catch return error.FileFailed;
+    file.writePositionalAll(io, text, end) catch return error.FileFailed;
 }
 
 fn sleep(vm: *Vm) Error!void {

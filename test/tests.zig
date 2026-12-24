@@ -729,3 +729,12 @@ test "types have capitals, and case tells names apart" {
     try expectErr(error.Syntax, "struct: note pitch Num ;");
     try expectErr(error.UnknownWord, "struct: Note pitch num ;");
 }
+
+test "append-file adds to the end" {
+    var tmp = testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var buf: [256]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/log", .{tmp.sub_path});
+    var src: [1024]u8 = undefined;
+    try expectFileOut("one two ", try std.fmt.bufPrint(&src, "\"one \" \"{s}\" append-file \"two\" \"{s}\" append-file \"{s}\" read-file .", .{ path, path, path }));
+}
