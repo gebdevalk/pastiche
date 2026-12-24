@@ -23,6 +23,32 @@ fn lineOf(src: []const u8, off: usize) usize {
     return std.mem.count(u8, src[0..@min(off, src.len)], "\n") + 1;
 }
 
+/// Say what was wrong with `src`.
+pub fn report(v: *Vm, e: vm.Error, name: []const u8, src: []const u8) void {
+    // a file says where: name:line:column
+    var where: [32]u8 = undefined;
+    const at: []const u8 = if (std.mem.eql(u8, name, "error")) "" else blk: {
+        const off = @min(v.err_offset, src.len);
+        const ln = std.mem.count(u8, src[0..off], "\n") + 1;
+        const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
+        break :blk std.fmt.bufPrint(&where, ":{d}:{d}", .{ ln, col }) catch "";
+    };
+    if (v.type_note.len > 0) {
+        v.out.print("{s}{s}: type mismatch in '{s}': {s}\n", .{ name, at, v.err_token, v.type_note }) catch {};
+        v.type_note = "";
+    } else switch (e) {
+        error.UnknownWord, error.UndefinedWord => v.out.print(
+            "{s}{s}: {s}: '{s}'\n",
+            .{ name, at, vm.errorMessage(e), v.err_token },
+        ) catch {},
+        else => v.out.print(
+            "{s}{s}: {s} (near '{s}')\n",
+            .{ name, at, vm.errorMessage(e), v.err_token },
+        ) catch {},
+    }
+    if (v.load_note.len > 0) v.out.print("{s}\n", .{v.load_note}) catch {};
+}
+
 /// Evaluate `src`, printing any error to the VM's output. Returns false on error
 /// (after resetting the VM so it can keep going).
 pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
@@ -32,28 +58,7 @@ pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
             v.quit = true;
             return false;
         }
-        // a file says where: name:line:column
-        var where: [32]u8 = undefined;
-        const at: []const u8 = if (std.mem.eql(u8, name, "error")) "" else blk: {
-            const off = @min(v.err_offset, src.len);
-            const ln = std.mem.count(u8, src[0..off], "\n") + 1;
-            const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
-            break :blk std.fmt.bufPrint(&where, ":{d}:{d}", .{ ln, col }) catch "";
-        };
-        if (v.type_note.len > 0) {
-            v.out.print("{s}{s}: type mismatch in '{s}': {s}\n", .{ name, at, v.err_token, v.type_note }) catch {};
-            v.type_note = "";
-        } else switch (e) {
-            error.UnknownWord, error.UndefinedWord => v.out.print(
-                "{s}{s}: {s}: '{s}'\n",
-                .{ name, at, vm.errorMessage(e), v.err_token },
-            ) catch {},
-            else => v.out.print(
-                "{s}{s}: {s} (near '{s}')\n",
-                .{ name, at, vm.errorMessage(e), v.err_token },
-            ) catch {},
-        }
-        if (v.load_note.len > 0) v.out.print("{s}\n", .{v.load_note}) catch {};
+        report(v, e, name, src);
         v.reset();
         return false;
     };

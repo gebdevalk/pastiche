@@ -228,6 +228,10 @@ pub const Word = struct {
     imm: bool = false,
     /// Visible to its own vocabulary only: `use:` does not export it.
     private: bool = false,
+    /// The text that defined it, for `see`, `edit` and `save`.
+    source: []const u8 = "",
+    /// When it was first defined outside the prelude; 0 for the prelude's and built-ins.
+    seq: u32 = 0,
     /// Checked by `pure` to have no effect.
     pure: bool = false,
     /// What `help` shows: the definition's comments and first line, or a
@@ -286,6 +290,8 @@ const Builder = struct {
 
 pub const Brace = union(enum) { vec, map, record: *const records.Type };
 
+pub const TypeSource = struct { name: []const u8, text: []const u8 };
+
 pub const Vm = struct {
     a: Allocator,
     out: *Io.Writer,
@@ -328,6 +334,22 @@ pub const Vm = struct {
     /// how many `load`s are running, and where the innermost one failed
     loading: usize = 0,
     load_note: []const u8 = "",
+
+    /// the declaration of each struct and union, for `see` and `save`
+    type_sources: std.ArrayList(TypeSource) = .empty,
+    /// the text of the definition being read, over as many inputs as it takes
+    def_text: std.ArrayList(u8) = .empty,
+    /// where in the current input that text goes on
+    def_from: usize = 0,
+    /// where the last definition or declaration of the current input ended
+    said: usize = 0,
+    defined: u32 = 0,
+    /// what `edit` was last given, and whether it did not load
+    edit_name: []const u8 = "",
+    edit_text: []const u8 = "",
+    edit_failed: bool = false,
+    /// the editor's command, when not `$VISUAL` or `$EDITOR`
+    editor: ?[]const u8 = null,
 
     /// bytes in use at which to collect
     gc_limit: usize = gc_floor,
@@ -818,11 +840,20 @@ pub const Vm = struct {
         const prev = self.lex;
         self.lex = &lx;
         defer self.lex = prev;
+        const said = self.said;
+        self.said = 0;
+        defer self.said = said;
         errdefer {
             self.err_src = src;
             self.err_offset = lx.tok_start;
         }
         while (try lx.next(self.a)) |tok| try self.feed(tok);
+        // a definition that goes on in the next input
+        if (self.def_word != null) {
+            try self.def_text.appendSlice(self.a, src[@min(self.def_from, src.len)..]);
+            try self.def_text.append(self.a, '\n');
+            self.def_from = 0;
+        }
     }
 
     /// `load`: run a file's source inside the program that asks for it. Its `use:` and
@@ -863,6 +894,36 @@ pub const Vm = struct {
     /// True while a `:`, `'(` or bracket is still open.
     pub fn incomplete(self: *const Vm) bool {
         return self.builders.items.len != 0 or self.data.open.items.len != 0 or self.braces.items.len != 0;
+    }
+
+    /// Drop what a refused text left half done, keeping the stack as high as `height`.
+    pub fn abandon(self: *Vm, height: usize) void {
+        if (self.def_word) |word| self.restoreDef(word);
+        self.def_word = null;
+        self.stack.shrinkRetainingCapacity(@min(self.stack.items.len, height));
+        self.rstack.clearRetainingCapacity();
+        self.marks.clearRetainingCapacity();
+        self.frames.clearRetainingCapacity();
+        self.fp = 0;
+    }
+
+    /// Note where a word or type came from. `text` is a copy that stays.
+    pub fn noteDefined(self: *Vm, word: *Word, text: []const u8) void {
+        word.source = text;
+        const prelude = if (self.lex) |lx| lx.static else false;
+        if (!prelude and word.seq == 0) {
+            self.defined += 1;
+            word.seq = self.defined;
+        }
+    }
+
+    pub fn noteType(self: *Vm, name: []const u8, text: []const u8) Error!void {
+        const copy = try self.a.dupe(u8, text);
+        for (self.type_sources.items) |*t| if (std.mem.eql(u8, t.name, name)) {
+            t.text = copy;
+            return;
+        };
+        try self.type_sources.append(self.a, .{ .name = name, .text = copy });
     }
 
     /// Drop half-compiled state and the stacks after an error.
@@ -1149,6 +1210,11 @@ pub const Vm = struct {
         const name = try self.nextWordToken();
         const word = try self.getOrCreateWord(name);
         const doc = help.region(self.lex.?.src, at);
+        // the comments above come along, but not code before the `:` on its line
+        const src = self.lex.?.src;
+        const line_at = if (std.mem.lastIndexOfScalar(u8, src[0..at], '\n')) |i| i + 1 else 0;
+        self.def_from = if (std.mem.trim(u8, src[line_at..at], " \t").len == 0) @intFromPtr(doc.ptr) - @intFromPtr(src.ptr) else at;
+        self.def_text.clearRetainingCapacity();
         const old_doc = word.doc;
         const old_imm = word.imm;
         word.doc = if (self.lex.?.static) doc else try self.a.dupe(u8, doc);
@@ -1194,6 +1260,11 @@ pub const Vm = struct {
             if (old == .undefined) _ = self.current.words.remove(word.name);
         }
         try self.checkTypes(word);
+        word.pure = false;
+        const lx = self.lex.?;
+        try self.def_text.appendSlice(self.a, lx.src[@min(self.def_from, lx.pos)..lx.pos]);
+        self.noteDefined(word, try self.a.dupe(u8, self.def_text.items));
+        self.said = lx.pos;
         self.last_def = word;
     }
 

@@ -246,10 +246,13 @@
     pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
     table { border-collapse: collapse; display: block; overflow-x: auto; }
     th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav.pages { display: flex; gap: 1.4em; white-space: nowrap; overflow-x: auto; padding: 0 0 .6em; margin-bottom: 1.5em; border-bottom: 1px solid var(--line); }
+    nav.pages a[aria-current] { font-weight: 700; color: var(--ink); text-decoration: none; }
     nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
   </style>
 </head>
 <body>
+<nav class="pages"><a href="../README.html">Intro</a><a href="../docs/tutorial.html" aria-current="page">Tutorial</a><a href="../docs/reference.html">Reference</a><a href="../docs/words.html">Words</a><a href="../editor/vscode-pastiche/README.html">Editor</a><a href="../docs/zig-vs-pstc.html">Internals</a></nav>
 <nav id="TOC" role="doc-toc">
 <ul>
 <li><a href="#a-pastiche-tutorial" id="toc-a-pastiche-tutorial">A
@@ -279,6 +282,8 @@ checked</a></li>
 input</a></li>
 <li><a href="#tasks" id="toc-tasks">Tasks</a></li>
 <li><a href="#vocabularies" id="toc-vocabularies">Vocabularies</a></li>
+<li><a href="#working-at-the-prompt"
+id="toc-working-at-the-prompt">Working at the prompt</a></li>
 <li><a href="#scripts" id="toc-scripts">Scripts</a></li>
 <li><a href="#where-next" id="toc-where-next">Where next</a></li>
 </ul></li>
@@ -619,6 +624,15 @@ use: music
 use: math
 16 sqrt .  2 10 pow .</code></pre>
 <pre class="text"><code>72 72 4 1024</code></pre>
+<h2 id="working-at-the-prompt">Working at the prompt</h2>
+<p><code>see</code> shows how a word was written.</p>
+<pre class="forth"><code>: area ( r -- a )  dup * 3 * ;
+see area</code></pre>
+<pre class="text"><code>: area ( r -- a )  dup * 3 * ;</code></pre>
+<p><code>edit area</code> opens that text in your editor
+(<code>$EDITOR</code>); save and close, and the new version is in use.
+<code>save "shapes.pstc"</code> writes what you have defined to a file,
+for <code>load</code> or for the command line.</p>
 <h2 id="scripts">Scripts</h2>
 <p>A file that starts with <code>#!</code> can be run as a program.
 <code>args</code> gives its arguments and <code>exit</code> ends it with

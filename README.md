@@ -11,7 +11,8 @@ A Factor-flavoured Forth in Zig 0.16.
     zig build -Doptimize=ReleaseFast && bash bench/run.sh 3
 
 Source files end in `.pstc`. `pastiche file.pstc` runs a file (an error says `file:line:col`), no argument is the REPL, and
-`pastiche -i file.pstc` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
+At the prompt `edit name` opens a word in your editor, `see name` prints it and `save "file"`
+keeps what you defined. `pastiche -i file.pstc` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
 with `-Dreadline=false`, GNU readline (which is GPL).
 
 Start with the [tutorial](docs/tutorial.md). The [language reference](docs/reference.md) says how it works, and [docs/words.md](docs/words.md)
@@ -129,6 +130,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
     src/record.zig                        structs and tagged unions
+    src/edit.zig                          see, edit and save
     src/pure.zig                          the check behind `pure`
     src/tasks.zig                         tasks taking turns
     src/types.zig                         type inference

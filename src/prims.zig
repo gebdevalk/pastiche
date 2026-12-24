@@ -4,6 +4,7 @@ const Io = std.Io;
 const help = @import("help.zig");
 const types = @import("types.zig");
 const vm_mod = @import("vm.zig");
+const edit = @import("edit.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -146,6 +147,9 @@ const immediates = [_]Entry{
     .{ "}", closeCurly },
     .{ "struct:", structP },
     .{ "union:", unionP },
+    .{ "see", edit.see },
+    .{ "edit", edit.edit },
+    .{ "save", edit.save },
     .{ "try", tryP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
@@ -203,6 +207,7 @@ fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
 fn unionP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;
+    const from = vm.lex.?.tok_start;
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
@@ -232,6 +237,8 @@ fn unionP(vm: *Vm) Error!void {
         (try vm.getOrCreateWord(try std.fmt.allocPrint(vm.a, "{s}.{s}", .{ name, f }))).impl = .{ .code = code };
     }
     try vm.structs.put(vm.a, name, t);
+    try vm.noteType(name, vm.lex.?.src[from..vm.lex.?.pos]);
+    vm.said = vm.lex.?.pos;
 }
 /// ( x? of -- union )  `of` says which variant, and whether it takes a value
 fn variantP(vm: *Vm) Error!void {
@@ -283,6 +290,7 @@ fn matchP(vm: *Vm) Error!void {
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;
+    const from = vm.lex.?.tok_start;
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
@@ -314,6 +322,8 @@ fn structP(vm: *Vm) Error!void {
     const t = try vm.a.create(records.Type);
     t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items };
     try vm.structs.put(vm.a, name, t);
+    try vm.noteType(name, vm.lex.?.src[from..vm.lex.?.pos]);
+    vm.said = vm.lex.?.pos;
 }
 
 fn tryP(vm: *Vm) Error!void {
@@ -1113,6 +1123,15 @@ fn define(vm: *Vm) Error!void {
         const doc = help.lineRegion(lx.src, lx.tok_start);
         break :blk if (lx.static) doc else try vm.a.dupe(u8, doc);
     } else "";
+    w.pure = false;
+    // what made it, on its line, is what `see` shows and `save` writes
+    if (vm.lex) |lx| {
+        const region = help.lineRegion(lx.src, lx.tok_start);
+        const from = @max(@intFromPtr(region.ptr) - @intFromPtr(lx.src.ptr), vm.said);
+        const text = std.mem.trim(u8, lx.src[@min(from, lx.pos)..lx.pos], " \t\r\n");
+        vm.noteDefined(w, if (lx.static) text else try vm.a.dupe(u8, text));
+        vm.said = lx.pos;
+    }
     vm.last_def = w;
 }
 /// ( -- name )  read the next token from the input
