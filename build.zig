@@ -8,7 +8,7 @@ const std = @import("std");
 // know when a step doesn't need to be re-run).
 /// The library: Zig in src/, the Forth prelude in forth/ embedded by name.
 /// With `coverage`, the VM counts how often each word runs (src/coverage.zig).
-fn stolzModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, expose: bool) *std.Build.Module {
+fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, expose: bool) *std.Build.Module {
     const options = b.addOptions();
     options.addOption(bool, "coverage", coverage);
     const config: std.Build.Module.CreateOptions = .{
@@ -16,7 +16,7 @@ fn stolzModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: bool, 
         .target = target,
         .link_libc = true,
     };
-    const mod = if (expose) b.addModule("stolz", config) else b.createModule(config);
+    const mod = if (expose) b.addModule("pastiche", config) else b.createModule(config);
     mod.addOptions("build_options", options);
     // line editing for the REPL on a terminal (src/line.zig)
     mod.linkSystemLibrary("readline", .{});
@@ -44,7 +44,7 @@ pub fn build(b: *std.Build) void {
     // to our consumers. We must give it a name because a Zig package can expose
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
-    const mod = stolzModule(b, target, false, true);
+    const mod = pasticheModule(b, target, false, true);
     // Here we define an executable. An executable needs to have a root module
     // which needs to expose a `main` function. While we could add a main function
     // to the module defined above, it's sometimes preferable to split business
@@ -62,7 +62,7 @@ pub fn build(b: *std.Build) void {
     // If neither case applies to you, feel free to delete the declaration you
     // don't need and to put everything under a single module.
     const exe = b.addExecutable(.{
-        .name = "stolz",
+        .name = "pastiche",
         .root_module = b.createModule(.{
             // b.createModule defines a new module just like b.addModule but,
             // unlike b.addModule, it does not expose the module to consumers of
@@ -82,7 +82,7 @@ pub fn build(b: *std.Build) void {
                 // repeated because you are allowed to rename your imports, which
                 // can be extremely useful in case of collisions (which can happen
                 // importing modules from different packages).
-                .{ .name = "stolz", .module = mod },
+                .{ .name = "pastiche", .module = mod },
             },
         }),
     });
@@ -145,7 +145,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("test/tests.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "stolz", .module = mod }},
+            .imports = &.{.{ .name = "pastiche", .module = mod }},
         }),
     });
     const run_int_tests = b.addRunArtifact(int_tests);
@@ -165,7 +165,7 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("test/tests.zig"),
             .target = target,
             .optimize = optimize,
-            .imports = &.{.{ .name = "stolz", .module = stolzModule(b, target, true, false) }},
+            .imports = &.{.{ .name = "pastiche", .module = pasticheModule(b, target, true, false) }},
         }),
     });
     const run_cov_tests = b.addRunArtifact(cov_tests);

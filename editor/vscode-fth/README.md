@@ -1,4 +1,4 @@
-# Forth (Stolz) for VS Code
+# Forth (Pastiche) for VS Code
 
 Syntax highlighting for `.fth`: comments (`\`, stack effects), strings, `:`/`::` definitions,
 `:>` locals, `'( )` quotations, `:keywords`, `vocab/word`, rationals, `in:`/`use:`.
