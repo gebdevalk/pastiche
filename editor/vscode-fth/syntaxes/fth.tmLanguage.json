@@ -1,0 +1,142 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Forth (Stolz)",
+  "scopeName": "source.fth",
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#stack-effect"
+    },
+    {
+      "include": "#string"
+    },
+    {
+      "include": "#definition"
+    },
+    {
+      "include": "#locals"
+    },
+    {
+      "include": "#vocab"
+    },
+    {
+      "include": "#modifier"
+    },
+    {
+      "include": "#control"
+    },
+    {
+      "include": "#keyword"
+    },
+    {
+      "include": "#id"
+    },
+    {
+      "include": "#qualified"
+    },
+    {
+      "include": "#number"
+    },
+    {
+      "include": "#quote-open"
+    },
+    {
+      "include": "#brackets"
+    },
+    {
+      "include": "#builtin-words"
+    }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.backslash.fth",
+      "match": "(?<=^|\\s)\\\\(?:\\s.*)?$"
+    },
+    "stack-effect": {
+      "name": "comment.block.stack-effect.fth",
+      "match": "(?<=^|\\s)\\((?:\\s[^)]*)?\\s\\)(?=\\s|$)"
+    },
+    "string": {
+      "name": "string.quoted.double.fth",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.fth",
+          "match": "\\\\."
+        }
+      ]
+    },
+    "definition": {
+      "match": "(?<=^|\\s)(::?)\\s+(\\S+)",
+      "captures": {
+        "1": {
+          "name": "keyword.other.definition.fth"
+        },
+        "2": {
+          "name": "entity.name.function.fth"
+        }
+      }
+    },
+    "locals": {
+      "match": "(?<=^|\\s)(:>)\\s+(\\S+)",
+      "captures": {
+        "1": {
+          "name": "keyword.operator.local.fth"
+        },
+        "2": {
+          "name": "variable.other.local.fth"
+        }
+      }
+    },
+    "vocab": {
+      "match": "(?<=^|\\s)(in:|use:|unuse:)(?:\\s+(\\S+))?",
+      "captures": {
+        "1": {
+          "name": "keyword.control.vocabulary.fth"
+        },
+        "2": {
+          "name": "entity.name.namespace.fth"
+        }
+      }
+    },
+    "modifier": {
+      "name": "storage.modifier.fth",
+      "match": "(?<=^|\\s)(?:;|immediate|private|<private|private>|postpone|constant|variable)(?=\\s|$)"
+    },
+    "control": {
+      "name": "keyword.control.fth",
+      "match": "(?<=^|\\s)(?:if|when|unless|times|while|each|map|filter|fold|each-pair|call|curry|dip|keep|bi|tri|fail|need)(?=\\s|$)"
+    },
+    "keyword": {
+      "name": "constant.other.keyword.fth",
+      "match": "(?<=^|\\s):[^\\s:>(){}\\[\\]'\"][^\\s(){}\\[\\]\"]*"
+    },
+    "id": {
+      "name": "entity.name.tag.id.fth",
+      "match": "(?<=^|\\s)[A-Za-z][\\w-]*:(?=\\s|$)"
+    },
+    "qualified": {
+      "name": "support.function.qualified.fth",
+      "match": "(?<=^|\\s)[A-Za-z][\\w-]*:[^\\s(){}\\[\\]]+"
+    },
+    "number": {
+      "name": "constant.numeric.fth",
+      "match": "(?<=^|\\s)(?:-?\\d+(?:/\\d+)?|-?\\d*\\.\\d+)(?=\\s|$|[)\\]}])"
+    },
+    "quote-open": {
+      "name": "punctuation.definition.quotation.fth",
+      "match": "'\\("
+    },
+    "brackets": {
+      "name": "punctuation.bracket.fth",
+      "match": "[\\[\\]{}()]"
+    },
+    "builtin-words": {
+      "name": "support.function.builtin.fth",
+      "match": "(?<=^|\\s)(?:compile\\-literal|compile\\-word|starts\\-with\\?|clock\\-start|denominator|sleep\\-until|deep\\-clone|parse\\-name|write\\-file|delete\\-at|floor\\-mod|numerator|peek\\-name|read\\-file|str\\-loose|chars\\-at|log\\-base|pick\\-one|<array>|apropos|ceiling|nearest|set\\-box|set\\-nth|sort\\-by|str>int|type\\-of|append|concat|define|ident\\?|kw>str|length|negate|random|set\\-at|substr|unuse:|values|vocabs|\\+loop|2drop|3drop|<box>|<map>|at\\-or|atan2|clone|depth|exact|false|first|floor|gamma|hypot|log10|print|ratio|refer|same\\?|sleep|trunc|unbox|words|\\}>map|2dup|>map|>str|acos|asin|atan|cbrt|cosh|drop|emit|help|iota|key\\?|keys|last|log2|loop|over|pick|push|seed|sinh|sort|sqrt|swap|tanh|true|tuck|use:|>kw|abs|and|bye|cos|dup|exp|gcd|in:|lcm|max|mem|min|mod|nil|nip|not|nth|pop|pow|rot|sin|sum|tan|tau|'\\[|\\+!|\\.s|0=|1\\+|1\\-|<=|<>|>=|>r|at|cr|gc|ln|or|pi|r>|r@|!|\\*|\\+|\\-|\\.|/|<|=|>|\\?|@|e|i|j|k)(?=\\s|$)"
+    }
+  }
+}

@@ -1,0 +1,137 @@
+const std = @import("std");
+const Io = std.Io;
+const stolz = @import("stolz");
+
+const prompt_name = "stolz";
+
+/// `stolz<2> `: the name and the stack depth. A continued input gets `... `
+/// right-aligned under it.
+fn prompt(out: *Io.Writer, depth: usize, continued: bool) !void {
+    if (!continued) return out.print("{s}<{d}> ", .{ prompt_name, depth });
+    const width = prompt_name.len + 2 + std.fmt.count("{d}", .{depth}) + 2;
+    try out.splatByteAll(' ', width -| 4);
+    try out.writeAll("... ");
+}
+
+/// A session copied along with its prompts runs as typed: a leading `stolz<n>`
+/// or `...` is not part of the input.
+fn stripPrompt(line: []const u8) []const u8 {
+    var rest = std.mem.trimStart(u8, line, " \t");
+    if (std.mem.startsWith(u8, rest, "...")) {
+        rest = rest[3..];
+    } else if (std.mem.startsWith(u8, rest, "stolz<")) {
+        const close = std.mem.indexOfScalar(u8, rest, '>') orelse return line;
+        for (rest[6..close]) |c| if (!std.ascii.isDigit(c)) return line;
+        rest = rest[close + 1 ..];
+    } else return line;
+    if (rest.len > 0 and (rest[0] == ' ' or rest[0] == '\t')) rest = rest[1..];
+    return rest;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const arena = init.arena.allocator();
+    const io = init.io;
+
+    var out_buf: [4096]u8 = undefined;
+    var out_file: Io.File.Writer = .init(.stdout(), io, &out_buf);
+    const out = &out_file.interface;
+    defer out.flush() catch {};
+
+    var heap: stolz.Heap = .{};
+    defer heap.deinit();
+    var vm = try stolz.Vm.init(heap.allocator(), out);
+    vm.heap = &heap;
+    vm.io = io;
+    try stolz.loadPrelude(&vm);
+
+    const args = try init.minimal.args.toSlice(arena);
+    // `-i`: run the files, then go on at the prompt
+    const interactive = args.len > 1 and std.mem.eql(u8, args[1], "-i");
+    const files = args[if (interactive) 2 else @min(args.len, 1)..];
+    if (files.len > 0) {
+        for (files) |path| {
+            const src = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 << 20));
+            // a file's `use:` and `in:` end with the file
+            const saved = try vm.saveVocabs();
+            defer vm.restoreVocabs(saved);
+            if (!stolz.run(&vm, src, path)) {
+                try out.flush();
+                std.process.exit(1);
+            }
+            if (vm.incomplete()) {
+                try out.print("{s}: unterminated definition or quotation\n", .{path});
+                try out.flush();
+                std.process.exit(1);
+            }
+        }
+        try out.flush();
+        if (!interactive) {
+            return;
+        }
+    }
+
+    // REPL
+    var in_buf: [4096]u8 = undefined;
+    var in_file: Io.File.Reader = .init(.stdin(), io, &in_buf);
+    const in = &in_file.interface;
+    var cap: Io.Writer.Allocating = .init(std.heap.page_allocator);
+    defer cap.deinit();
+    // An error resets the VM; the vocabularies in use go back to what they were before the input.
+    var saved = try vm.saveVocabs();
+    const tty = stolz.line.isTty();
+    if (tty) stolz.line.init(&vm);
+    while (true) {
+        const line = blk: {
+            if (tty) {
+                // readline shows the prompt, and keeps history and completes words
+                var pbuf: [64]u8 = undefined;
+                var pw: Io.Writer = .fixed(&pbuf);
+                try prompt(&pw, vm.stack.items.len, vm.incomplete());
+                pbuf[pw.end] = 0;
+                try out.flush();
+                break :blk (try stolz.line.readLine(arena, pbuf[0..pw.end :0])) orelse break;
+            }
+            try prompt(out, vm.stack.items.len, vm.incomplete());
+            try out.flush();
+            break :blk (in.takeDelimiter('\n') catch break) orelse break;
+        };
+        const owned = try arena.dupe(u8, stripPrompt(line));
+        if (!vm.incomplete() and std.mem.trim(u8, owned, " \t\r").len == 0) continue;
+        // What the input prints is collected, so `ok` can go on a line of its own.
+        cap.clearRetainingCapacity();
+        vm.out = &cap.writer;
+        if (!vm.incomplete()) saved = try vm.saveVocabs();
+        const ok = stolz.run(&vm, owned, "error");
+        if (!ok) vm.restoreVocabs(saved);
+        vm.out = out;
+        const printed = cap.written();
+        try out.writeAll(printed);
+        if (printed.len > 0 and printed[printed.len - 1] != '\n') try out.writeByte('\n');
+        if (ok and !vm.incomplete()) try out.writeAll("ok\n");
+    }
+    try out.writeByte('\n');
+}
+
+test "a copied session runs as typed" {
+    const t = std.testing;
+    try t.expectEqualStrings("1 2 +", stripPrompt("stolz<0> 1 2 +"));
+    try t.expectEqualStrings("+ ;", stripPrompt("   ... + ;"));
+    try t.expectEqualStrings("x", stripPrompt("stolz<12>\tx"));
+    try t.expectEqualStrings("stolz<x> 1", stripPrompt("stolz<x> 1")); // not a prompt
+    try t.expectEqualStrings("1 2 +", stripPrompt("1 2 +"));
+    try t.expectEqualStrings("", stripPrompt("stolz<3>"));
+}
+
+test "the prompt shows the stack depth; a continued input lines up under it" {
+    const t = std.testing;
+    var aw: Io.Writer.Allocating = .init(t.allocator);
+    defer aw.deinit();
+    try prompt(&aw.writer, 0, false);
+    try t.expectEqualStrings("stolz<0> ", aw.written());
+    aw.clearRetainingCapacity();
+    try prompt(&aw.writer, 12, false);
+    try t.expectEqualStrings("stolz<12> ", aw.written());
+    aw.clearRetainingCapacity();
+    try prompt(&aw.writer, 2, true);
+    try t.expectEqualStrings("      ... ", aw.written());
+}

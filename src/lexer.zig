@@ -1,0 +1,104 @@
+//! Tokenizer. Whitespace-separated words, "string literals", and a few
+//! single-character delimiter words. It gives no meaning to any of them: the
+//! compiler looks every word up in the current vocabularies.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+
+pub const Token = union(enum) {
+    word: []const u8,
+    string: []const u8,
+};
+
+pub const LexError = error{ OutOfMemory, UnterminatedString };
+
+/// These are words of their own even without surrounding spaces, so `{1 2 3}`
+/// and `'(1 2 +)` read as they look. What they mean is up to the vocabularies.
+fn isDelimiter(c: u8) bool {
+    return switch (c) {
+        '[', ']', '{', '}', ')' => true,
+        else => false,
+    };
+}
+
+pub const Lexer = struct {
+    src: []const u8,
+    pos: usize = 0,
+    /// `src` stays in memory as long as the VM does
+    static: bool = false,
+    /// where the token last read began
+    tok_start: usize = 0,
+
+    fn isSpace(c: u8) bool {
+        return c == ' ' or c == '\t' or c == '\n' or c == '\r';
+    }
+
+    pub fn next(self: *Lexer, a: Allocator) LexError!?Token {
+        while (self.pos < self.src.len and isSpace(self.src[self.pos])) self.pos += 1;
+        if (self.pos >= self.src.len) return null;
+        self.tok_start = self.pos;
+
+        const c = self.src[self.pos];
+        if (isDelimiter(c)) {
+            self.pos += 1;
+            return .{ .word = self.src[self.pos - 1 .. self.pos] };
+        }
+        // `'(` opens a quotation, `'[` a data list
+        if (c == '\'' and self.pos + 1 < self.src.len and (self.src[self.pos + 1] == '(' or self.src[self.pos + 1] == '[')) {
+            self.pos += 2;
+            return .{ .word = self.src[self.pos - 2 .. self.pos] };
+        }
+        if (c == '"') return .{ .string = try self.readString(a) };
+
+        const start = self.pos;
+        while (self.pos < self.src.len) : (self.pos += 1) {
+            const d = self.src[self.pos];
+            if (isSpace(d)) break;
+            // a delimiter right after `vocab/` belongs to the word: `kernel/{`, `k/{`
+            if (isDelimiter(d)) {
+                const prev = self.src[self.pos - 1];
+                if (!(prev == '/' and self.pos - start > 1)) break;
+            }
+        }
+        return .{ .word = self.src[start..self.pos] };
+    }
+
+    /// Skip everything up to and including `delim` (used for `( ... )` comments).
+    pub fn skipPast(self: *Lexer, delim: u8) void {
+        while (self.pos < self.src.len) {
+            const d = self.src[self.pos];
+            self.pos += 1;
+            if (d == delim) return;
+        }
+    }
+
+    /// Skip to end of line (used for `\ ...` comments).
+    pub fn skipLine(self: *Lexer) void {
+        self.skipPast('\n');
+    }
+
+    fn readString(self: *Lexer, a: Allocator) LexError![]const u8 {
+        self.pos += 1; // opening quote
+        var buf: std.ArrayList(u8) = .empty;
+        while (self.pos < self.src.len) {
+            const c = self.src[self.pos];
+            self.pos += 1;
+            switch (c) {
+                '"' => return buf.toOwnedSlice(a),
+                '\\' => {
+                    if (self.pos >= self.src.len) break;
+                    const e = self.src[self.pos];
+                    self.pos += 1;
+                    try buf.append(a, switch (e) {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        '0' => 0,
+                        else => e, // \" and \\ and anything else: literal
+                    });
+                },
+                else => try buf.append(a, c),
+            }
+        }
+        return error.UnterminatedString;
+    }
+};

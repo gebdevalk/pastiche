@@ -1,0 +1,1065 @@
+//! Primitive words implemented in Zig. Everything else lives in forth/prelude.fth.
+const std = @import("std");
+const Io = std.Io;
+const help = @import("help.zig");
+const vm_mod = @import("vm.zig");
+const Vm = vm_mod.Vm;
+const Value = vm_mod.Value;
+const Error = vm_mod.Error;
+const Closure = vm_mod.Closure;
+
+const Entry = struct { []const u8, vm_mod.Prim };
+
+const table = [_]Entry{
+    // stack
+    .{ "dup", dup },
+    .{ "drop", drop },
+    .{ "swap", swap },
+    .{ "over", over },
+    .{ "pick", pick },
+    .{ "depth", depth },
+    .{ ">r", toR },
+    .{ "r>", fromR },
+    .{ "r@", fetchR },
+    // arithmetic / logic
+    .{ "+", add },
+    .{ "-", sub },
+    .{ "*", mul },
+    .{ "/", div },
+    .{ "mod", mod },
+    .{ "gcd", gcdP },
+    .{ "lcm", lcmP },
+    .{ "sort", sortP },
+    .{ "sort-by", sortBy },
+    .{ "ident?", identP },
+    .{ "ratio", ratio },
+    .{ "exact", exactP },
+    .{ "floor", floorP },
+    .{ "numerator", numerator },
+    .{ "denominator", denominator },
+    .{ "=", eq },
+    .{ "<", lt },
+    .{ "and", andP },
+    .{ "or", orP },
+    .{ "not", notP },
+    .{ "nil", pushNil },
+    .{ "true", pushTrue },
+    .{ "false", pushFalse },
+    // quotations / control
+    .{ "call", call },
+    .{ "if", ifP },
+    .{ "times", times },
+    .{ "while", whileP },
+    .{ "loop", loopP },
+    .{ "+loop", plusLoop },
+    .{ "i", innerIndex },
+    .{ "j", middleIndex },
+    .{ "k", outerIndex },
+    .{ "curry", curry },
+    // strings
+    .{ "length", length },
+    .{ "concat", concat },
+    .{ "substr", substr },
+    .{ ">str", toStr },
+    .{ "str>int", strToInt },
+    // output
+    .{ ".", dot },
+    .{ "print", print },
+    .{ "cr", cr },
+    .{ "emit", emit },
+    .{ ".s", dotS },
+    // arrays
+    .{ "{", openBrace },
+    .{ "}", closeBrace },
+    .{ "<array>", newArray },
+    .{ "nth", nth },
+    .{ "set-nth", setNth },
+    .{ "push", pushP },
+    .{ "pop", popP },
+    .{ "clone", clone },
+    .{ "deep-clone", deepCloneP },
+    .{ "random", randomP },
+    .{ "seed", seedP },
+    .{ "same?", same },
+    // boxes
+    .{ "<box>", newBox },
+    .{ "unbox", unbox },
+    .{ "set-box", setBox },
+    // keywords
+    .{ ">kw", toKw },
+    .{ "kw>str", kwToStr },
+    .{ "str-loose", strLoose },
+    .{ "starts-with?", startsWith },
+    .{ "type-of", typeOf },
+    // hash maps
+    .{ "<map>", newMap },
+    .{ ">map", toMap },
+    .{ "at", at },
+    .{ "set-at", setAt },
+    .{ "delete-at", deleteAt },
+    .{ "keys", keys },
+    .{ "values", values },
+    // defining words
+    .{ "define", define },
+    .{ "immediate", immediateP },
+    .{ "private", privateP },
+    .{ "<private", privateOpenP },
+    .{ "private>", privateCloseP },
+    .{ "compile-word", compileWord },
+    .{ "compile-literal", compileLiteral },
+    .{ "peek-name", peekName },
+    .{ "fail", failP },
+    .{ "parse-name", parseName },
+    .{ "words", words },
+    .{ "vocabs", vocabsP },
+    .{ "bye", bye },
+    // files and time
+    .{ "read-file", readFile },
+    .{ "write-file", writeFile },
+    .{ "sleep", sleep },
+    .{ "clock-start", clockStart },
+    .{ "sleep-until", sleepUntil },
+};
+
+/// The syntax. These run while compiling, in whatever vocabulary resolves them.
+const immediates = [_]Entry{
+    .{ "(", commentP },
+    .{ "\\", lineCommentP },
+    .{ ":", colonP },
+    .{ "::", colonColonP },
+    .{ ";", semicolonP },
+    .{ ":>", localP },
+    .{ "'(", openQuoteP },
+    .{ "'[", openDataP },
+    .{ ")", closeQuoteP },
+    .{ "use:", useP },
+    .{ "unuse:", unuseP },
+    .{ "in:", inP },
+    .{ "refer", referP },
+    .{ "postpone", postponeP },
+};
+
+fn commentP(vm: *Vm) Error!void {
+    (vm.lex orelse return error.Syntax).skipPast(')');
+}
+fn lineCommentP(vm: *Vm) Error!void {
+    (vm.lex orelse return error.Syntax).skipLine();
+}
+fn colonP(vm: *Vm) Error!void {
+    try vm.startDef(false);
+}
+fn colonColonP(vm: *Vm) Error!void {
+    try vm.startDef(true);
+}
+fn semicolonP(vm: *Vm) Error!void {
+    try vm.endDef();
+}
+fn localP(vm: *Vm) Error!void {
+    try vm.declareLocal();
+}
+fn openQuoteP(vm: *Vm) Error!void {
+    try vm.openQuote();
+}
+fn closeQuoteP(vm: *Vm) Error!void {
+    try vm.endQuote();
+}
+fn openDataP(vm: *Vm) Error!void {
+    try @import("data.zig").open(vm);
+}
+fn useP(vm: *Vm) Error!void {
+    try vm.useVocab(try vm.nextWordToken());
+}
+fn unuseP(vm: *Vm) Error!void {
+    try vm.unuseVocab(try vm.nextWordToken());
+}
+fn inP(vm: *Vm) Error!void {
+    try vm.inVocab(try vm.nextWordToken());
+}
+
+fn referP(vm: *Vm) Error!void {
+    const name = try vm.nextWordToken();
+    if (!std.mem.eql(u8, try vm.nextWordToken(), "as")) return error.Syntax;
+    try vm.referVocab(name, try vm.nextWordToken());
+}
+
+pub fn register(vm: *Vm) !void {
+    for (immediates) |e| try vm.defImmediate(e[0], e[1]);
+    for (table) |e| try vm.defPrim(e[0], e[1]);
+    try vm.defPrim("gc", gcP);
+    try vm.defPrim("mem", memP);
+    try vm.defPrim("}>map", closeMap);
+    try @import("math.zig").register(vm);
+    try help.register(vm);
+}
+
+// ----------------------------------------------------------------- stack --
+
+fn dup(vm: *Vm) Error!void {
+    try vm.push(try vm.peek());
+}
+fn drop(vm: *Vm) Error!void {
+    _ = try vm.pop();
+}
+fn swap(vm: *Vm) Error!void {
+    const items = vm.stack.items;
+    if (items.len < 2) return error.StackUnderflow;
+    std.mem.swap(Value, &items[items.len - 1], &items[items.len - 2]);
+}
+fn over(vm: *Vm) Error!void { // a b -- a b a
+    const items = vm.stack.items;
+    if (items.len < 2) return error.StackUnderflow;
+    try vm.push(items[items.len - 2]);
+}
+fn pick(vm: *Vm) Error!void { // ... n -- ... x   (0 pick == dup)
+    const n = try vm.popInt();
+    const items = vm.stack.items;
+    if (n < 0 or n >= items.len) return error.StackUnderflow;
+    try vm.push(items[items.len - 1 - @as(usize, @intCast(n))]);
+}
+fn depth(vm: *Vm) Error!void {
+    try vm.push(.{ .int = @intCast(vm.stack.items.len) });
+}
+fn toR(vm: *Vm) Error!void {
+    try vm.pushR(try vm.pop());
+}
+fn fromR(vm: *Vm) Error!void {
+    try vm.push(vm.rstack.pop() orelse return error.StackUnderflow);
+}
+fn fetchR(vm: *Vm) Error!void {
+    const n = vm.rstack.items.len;
+    if (n == 0) return error.StackUnderflow;
+    try vm.push(vm.rstack.items[n - 1]);
+}
+
+// ------------------------------------------------------ arithmetic/logic --
+
+const rational = vm_mod.rational;
+
+/// An int or a fraction as a fraction; anything else is a type error.
+fn frac(v: Value) Error!rational.Frac {
+    return switch (v) {
+        .int => |i| .{ .num = i, .den = 1 },
+        .rat => |r| .{ .num = r.num, .den = r.den },
+        else => error.TypeMismatch,
+    };
+}
+fn ratErr(e: rational.Error) Error {
+    return switch (e) {
+        error.DivideByZero => error.DivideByZero,
+        error.OutOfRange => error.OutOfRange,
+    };
+}
+/// `a op b` on two numbers: ints give an int, and a fraction on either side
+/// gives an exact fraction (which stays one, even when whole).
+fn arith(vm: *Vm, comptime op: enum { add, sub, mul, div }) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (a == .int and b == .int) {
+        const x = a.int;
+        const y = b.int;
+        return vm.push(.{ .int = switch (op) {
+            .add => std.math.add(i64, x, y) catch return error.OutOfRange,
+            .sub => std.math.sub(i64, x, y) catch return error.OutOfRange,
+            .mul => std.math.mul(i64, x, y) catch return error.OutOfRange,
+            .div => std.math.divTrunc(i64, x, y) catch |e| return switch (e) {
+                error.DivisionByZero => error.DivideByZero,
+                error.Overflow => error.OutOfRange,
+            },
+        } });
+    }
+    if (a == .float or b == .float) {
+        const x = vm_mod.number(a) orelse return error.TypeMismatch;
+        const y = vm_mod.number(b) orelse return error.TypeMismatch;
+        if (op == .div and y == 0) return error.DivideByZero;
+        return vm.push(.{ .float = switch (op) {
+            .add => x + y,
+            .sub => x - y,
+            .mul => x * y,
+            .div => x / y,
+        } });
+    }
+    const fa = try frac(a);
+    const fb = try frac(b);
+    const r = (switch (op) {
+        .add => rational.add(fa, fb),
+        .sub => rational.sub(fa, fb),
+        .mul => rational.mul(fa, fb),
+        .div => rational.div(fa, fb),
+    }) catch |e| return ratErr(e);
+    try vm.push(.{ .rat = r });
+}
+fn add(vm: *Vm) Error!void {
+    return arith(vm, .add);
+}
+fn sub(vm: *Vm) Error!void {
+    return arith(vm, .sub);
+}
+fn mul(vm: *Vm) Error!void {
+    return arith(vm, .mul);
+}
+/// Whole numbers divide truncating (`7 2 /` is 3); with a fraction on either
+/// side the quotient is exact (`7 2 ratio 2 /` is 7/4). `ratio` makes 7/2.
+fn div(vm: *Vm) Error!void {
+    return arith(vm, .div);
+}
+fn mod(vm: *Vm) Error!void {
+    const b = try vm.popInt();
+    const a = try vm.popInt();
+    if (b == 0) return error.DivideByZero;
+    // minInt rem -1 overflows in the machine; the remainder is 0
+    try vm.push(.{ .int = if (b == -1) 0 else @rem(a, b) });
+}
+/// ( a b -- g )  greatest common divisor
+fn gcdP(vm: *Vm) Error!void {
+    const b = try vm.popInt();
+    const a = try vm.popInt();
+    try vm.push(.{ .int = std.math.cast(i64, rational.gcd(a, b)) orelse return error.OutOfRange });
+}
+/// ( a b -- l )  least common multiple
+fn lcmP(vm: *Vm) Error!void {
+    const b = try vm.popInt();
+    const a = try vm.popInt();
+    try vm.push(.{ .int = rational.lcm(a, b) catch |e| return ratErr(e) });
+}
+/// ( x -- x' )  a decimal as the fraction it stands for (0.9 is 9/10); anything else as it is
+fn exactP(vm: *Vm) Error!void {
+    const v = try vm.pop();
+    if (v != .float) return vm.push(v);
+    const r = rational.closest(v.float, rational.decimal_den) catch |e| return ratErr(e);
+    try vm.push(if (r.den == 1) .{ .int = r.num } else .{ .rat = r });
+}
+/// ( x -- n )  the whole number not above x
+fn floorP(vm: *Vm) Error!void {
+    const v = try vm.pop();
+    try vm.push(.{ .int = switch (v) {
+        .int => |i| i,
+        .rat => |r| @divFloor(@as(i64, r.num), r.den),
+        .float => |f| if (@abs(f) < 0x1p62) @intFromFloat(@floor(f)) else return error.OutOfRange,
+        else => return error.TypeMismatch,
+    } });
+}
+/// ( n d -- n/d )  the exact fraction
+fn ratio(vm: *Vm) Error!void {
+    const d = try vm.popInt();
+    const n = try vm.popInt();
+    try vm.push(.{ .rat = rational.make(n, d) catch |e| return ratErr(e) });
+}
+/// ( n -- int )  an int is its own numerator
+fn numerator(vm: *Vm) Error!void {
+    try vm.push(.{ .int = @intCast((try frac(try vm.pop())).num) });
+}
+/// ( n -- int )
+fn denominator(vm: *Vm) Error!void {
+    try vm.push(.{ .int = @intCast((try frac(try vm.pop())).den) });
+}
+
+const valuesEqual = vm_mod.valuesEqual;
+fn eq(vm: *Vm) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    try vm.push(.{ .boolean = valuesEqual(a, b) });
+}
+/// The order `<` and `sort` use: numbers by value, strings and keywords
+/// alphabetically (two of the same kind only).
+fn lessThan(a: Value, b: Value) Error!bool {
+    if (a == .int and b == .int) return a.int < b.int;
+    if (a == .arr and b == .arr) { // lexicographic, the shorter first when one starts the other
+        for (a.arr.items, 0..) |x, i| {
+            if (i >= b.arr.items.len) return false;
+            if (try lessThan(x, b.arr.items[i])) return true;
+            if (try lessThan(b.arr.items[i], x)) return false;
+        }
+        return a.arr.items.len < b.arr.items.len;
+    }
+    if (a == .str and b == .str) return std.mem.lessThan(u8, a.str, b.str);
+    if (a == .kw and b == .kw) return std.mem.lessThan(u8, a.kw, b.kw);
+    if (a == .float or b == .float)
+        return (vm_mod.number(a) orelse return error.TypeMismatch) < (vm_mod.number(b) orelse return error.TypeMismatch);
+    return rational.less(try frac(a), try frac(b));
+}
+/// ( a b -- ? )
+fn lt(vm: *Vm) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (a == .int and b == .int) return vm.push(.{ .boolean = a.int < b.int });
+    try vm.push(.{ .boolean = try lessThan(a, b) });
+}
+/// ( arr -- sorted )  a new array in the order of `<`
+fn sortP(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    const out = try makeArray(vm, arr.items);
+    var failed = false;
+    std.mem.sort(Value, out.items, &failed, struct {
+        fn less(f: *bool, a: Value, b: Value) bool {
+            return lessThan(a, b) catch {
+                f.* = true;
+                return false;
+            };
+        }
+    }.less);
+    if (failed) return error.TypeMismatch;
+    try vm.push(.{ .arr = out });
+}
+/// ( arr keys -- arr' )  the items in the order of their keys (arrays compare
+/// element by element); items with equal keys stay in their order
+fn sortBy(vm: *Vm) Error!void {
+    const keys_ = try popArr(vm);
+    const arr = try popArr(vm);
+    if (keys_.items.len != arr.items.len) return error.OutOfRange;
+    const idx = try vm.a.alloc(usize, arr.items.len);
+    defer vm.a.free(idx);
+    for (idx, 0..) |*x, i| x.* = i;
+    var failed = false;
+    const Ctx = struct { keys: []const Value, failed: *bool };
+    std.sort.block(usize, idx, Ctx{ .keys = keys_.items, .failed = &failed }, struct {
+        fn less(c: Ctx, a: usize, b: usize) bool {
+            return lessThan(c.keys[a], c.keys[b]) catch {
+                c.failed.* = true;
+                return false;
+            };
+        }
+    }.less);
+    if (failed) return error.TypeMismatch;
+    const out = try vm.a.create(Array);
+    out.* = .empty;
+    try out.ensureTotalCapacity(vm.a, idx.len);
+    for (idx) |i| out.appendAssumeCapacity(arr.items[i]);
+    try vm.push(.{ .arr = out });
+}
+/// ( str -- ? )  a name: a letter, then letters, digits and _
+fn identP(vm: *Vm) Error!void {
+    const s = try vm.popStr();
+    var ok = s.len > 0 and std.ascii.isAlphabetic(s[0]);
+    for (s) |c| ok = ok and (std.ascii.isAlphanumeric(c) or c == '_');
+    try vm.push(.{ .boolean = ok });
+}
+fn andP(vm: *Vm) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (a == .boolean and b == .boolean) return vm.push(.{ .boolean = a.boolean and b.boolean });
+    if (a == .int and b == .int) return vm.push(.{ .int = a.int & b.int });
+    return error.TypeMismatch;
+}
+fn orP(vm: *Vm) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (a == .boolean and b == .boolean) return vm.push(.{ .boolean = a.boolean or b.boolean });
+    if (a == .int and b == .int) return vm.push(.{ .int = a.int | b.int });
+    return error.TypeMismatch;
+}
+fn notP(vm: *Vm) Error!void {
+    switch (try vm.pop()) {
+        .boolean => |b| try vm.push(.{ .boolean = !b }),
+        .int => |i| try vm.push(.{ .int = ~i }),
+        else => return error.TypeMismatch,
+    }
+}
+fn pushTrue(vm: *Vm) Error!void {
+    try vm.push(.{ .boolean = true });
+}
+fn pushFalse(vm: *Vm) Error!void {
+    try vm.push(.{ .boolean = false });
+}
+
+// ------------------------------------------------- quotations / control --
+
+fn call(vm: *Vm) Error!void {
+    try vm.callValue(try vm.pop());
+}
+/// ( cond then else -- )
+fn ifP(vm: *Vm) Error!void {
+    const e = try vm.popQuot();
+    const t = try vm.popQuot();
+    const c = try vm.popBool();
+    try vm.callClosure(if (c) t else e);
+}
+/// ( n quot -- )
+fn times(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const n = try vm.popInt();
+    try vm.repeat(n, q);
+}
+/// ( limit start quot -- )
+fn loopP(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const start = try vm.popInt();
+    try vm.counted(try vm.popInt(), start, 1, q);
+}
+/// ( limit start step quot -- )
+fn plusLoop(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const step = try vm.popInt();
+    if (step == 0) return error.OutOfRange;
+    const start = try vm.popInt();
+    try vm.counted(try vm.popInt(), start, step, q);
+}
+/// ( -- n )   the index of a running `loop`: 0 the innermost
+fn loopIndex(vm: *Vm, out: usize) Error!void {
+    try vm.push(.{ .int = vm.loopIndex(out) orelse {
+        vm.err_token = "not inside that many loops: 3 0 '( i . ) loop";
+        return error.Failed;
+    } });
+}
+fn innerIndex(vm: *Vm) Error!void {
+    try loopIndex(vm, 0);
+}
+fn middleIndex(vm: *Vm) Error!void {
+    try loopIndex(vm, 1);
+}
+fn outerIndex(vm: *Vm) Error!void {
+    try loopIndex(vm, 2);
+}
+/// ( cond-quot body-quot -- )   cond-quot leaves a bool
+fn whileP(vm: *Vm) Error!void {
+    const body = try vm.popQuot();
+    const cond = try vm.popQuot();
+    try vm.loopWhile(cond, body);
+}
+/// ( x quot -- quot' )   quot' pushes x, then runs quot
+fn curry(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const v = try vm.pop();
+    // the closure and what it holds in one block
+    const n = q.curried.len + 1;
+    const block = try vm.a.alignedAlloc(u8, .of(Closure), @sizeOf(Closure) + n * @sizeOf(Value));
+    const curried = @as([*]Value, @ptrCast(@alignCast(block.ptr + @sizeOf(Closure))))[0..n];
+    curried[0] = v;
+    @memcpy(curried[1..], q.curried);
+    const cl: *Closure = @ptrCast(block.ptr);
+    cl.* = .{ .code = q.code, .curried = curried };
+    try vm.push(.{ .quot = cl });
+}
+
+// --------------------------------------------------------------- strings --
+
+/// ( seq -- n )  string, array or map
+fn length(vm: *Vm) Error!void {
+    const n: usize = switch (try vm.pop()) {
+        .str => |s| s.len,
+        .arr => |a| a.items.len,
+        .map => |m| m.count(),
+        else => return error.TypeMismatch,
+    };
+    try vm.push(.{ .int = @intCast(n) });
+}
+fn concat(vm: *Vm) Error!void {
+    const b = try vm.popStr();
+    const a = try vm.popStr();
+    const out = try vm.a.alloc(u8, a.len + b.len);
+    @memcpy(out[0..a.len], a);
+    @memcpy(out[a.len..], b);
+    try vm.push(.{ .str = out });
+}
+/// ( s start len -- sub )
+fn substr(vm: *Vm) Error!void {
+    const n = try vm.popInt();
+    const start = try vm.popInt();
+    const s = try vm.popStr();
+    if (start < 0 or n < 0) return error.OutOfRange;
+    const lo: usize = @intCast(start);
+    const cnt: usize = @intCast(n);
+    if (lo > s.len or cnt > s.len - lo) return error.OutOfRange;
+    try vm.push(.{ .str = s[lo .. lo + cnt] });
+}
+fn toStr(vm: *Vm) Error!void {
+    var aw: std.Io.Writer.Allocating = .init(vm.a);
+    try vm_mod.writeValue(&aw.writer, try vm.pop(), false);
+    try vm.push(.{ .str = aw.written() });
+}
+fn strToInt(vm: *Vm) Error!void {
+    const s = try vm.popStr();
+    const n = std.fmt.parseInt(i64, s, 10) catch return error.TypeMismatch;
+    try vm.push(.{ .int = n });
+}
+
+// ---------------------------------------------------------------- output --
+
+fn dot(vm: *Vm) Error!void {
+    try vm_mod.writeValue(vm.out, try vm.pop(), false);
+    try vm.out.writeByte(' ');
+}
+fn print(vm: *Vm) Error!void {
+    try vm_mod.writeValue(vm.out, try vm.pop(), false);
+}
+fn cr(vm: *Vm) Error!void {
+    try vm.out.writeByte('\n');
+}
+fn emit(vm: *Vm) Error!void {
+    const n = try vm.popInt();
+    const b = std.math.cast(u8, n) orelse return error.OutOfRange;
+    try vm.out.writeByte(b);
+}
+fn dotS(vm: *Vm) Error!void {
+    try vm.out.print("<{d}> ", .{vm.stack.items.len});
+    for (vm.stack.items) |v| {
+        try vm_mod.writeValue(vm.out, v, true);
+        try vm.out.writeByte(' ');
+    }
+    try vm.out.writeByte('\n');
+}
+
+// ---------------------------------------------------------------- arrays --
+
+const Array = vm_mod.Array;
+
+fn popArr(vm: *Vm) Error!*Array {
+    return switch (try vm.pop()) {
+        .arr => |a| a,
+        else => error.TypeMismatch,
+    };
+}
+fn makeArray(vm: *Vm, items: []const Value) Error!*Array {
+    const arr = try vm.a.create(Array);
+    arr.* = .empty;
+    try arr.ensureTotalCapacityPrecise(vm.a, items.len);
+    arr.appendSliceAssumeCapacity(items);
+    return arr;
+}
+fn index(i: i64, len_: usize) Error!usize {
+    if (i < 0 or i >= len_) return error.OutOfRange;
+    return @intCast(i);
+}
+
+/// `{` starts collecting values; `}` turns everything pushed since into an array.
+fn openBrace(vm: *Vm) Error!void {
+    if (vm.marks.items.len == vm.marks.capacity) return error.StackOverflow;
+    vm.marks.appendAssumeCapacity(vm.stack.items.len);
+}
+fn closeBrace(vm: *Vm) Error!void {
+    const m = vm.marks.pop() orelse return error.Syntax;
+    if (m > vm.stack.items.len) return error.StackUnderflow;
+    const arr = try makeArray(vm, vm.stack.items[m..]);
+    vm.stack.shrinkRetainingCapacity(m);
+    try vm.push(.{ .arr = arr });
+}
+/// ( n -- arr )  n slots filled with 0
+fn newArray(vm: *Vm) Error!void {
+    const n = try vm.popInt();
+    if (n < 0) return error.OutOfRange;
+    const arr = try makeArray(vm, &.{});
+    try arr.appendNTimes(vm.a, .{ .int = 0 }, @intCast(n));
+    try vm.push(.{ .arr = arr });
+}
+/// ( i arr -- x )
+fn nth(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    const i = try index(try vm.popInt(), arr.items.len);
+    try vm.push(arr.items[i]);
+}
+/// ( x i arr -- )
+fn setNth(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    const i = try index(try vm.popInt(), arr.items.len);
+    arr.items[i] = try vm.pop();
+}
+/// ( x arr -- )
+fn pushP(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    try arr.append(vm.a, try vm.pop());
+}
+/// ( arr -- x )
+fn popP(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    try vm.push(arr.pop() orelse return error.OutOfRange);
+}
+/// ( arr|map -- copy )  shallow
+fn clone(vm: *Vm) Error!void {
+    switch (try vm.pop()) {
+        .arr => |a| try vm.push(.{ .arr = try makeArray(vm, a.items) }),
+        .map => |m| {
+            const c = try vm.a.create(Map);
+            c.* = try m.clone(vm.a);
+            try vm.push(.{ .map = c });
+        },
+        else => return error.TypeMismatch,
+    }
+}
+/// a copy of arrays and maps all the way down (everything else is shared)
+fn deepClone(vm: *Vm, v: Value) Error!Value {
+    switch (v) {
+        .arr => |a| {
+            const out = try vm.a.create(Array);
+            out.* = .empty;
+            try out.ensureTotalCapacity(vm.a, a.items.len);
+            for (a.items) |x| out.appendAssumeCapacity(try deepClone(vm, x));
+            return .{ .arr = out };
+        },
+        .map => |m| {
+            const c = try vm.a.create(Map);
+            c.* = .empty;
+            try c.ensureTotalCapacity(vm.a, m.count());
+            var it = m.iterator();
+            while (it.next()) |e| c.putAssumeCapacity(e.key_ptr.*, try deepClone(vm, e.value_ptr.*));
+            return .{ .map = c };
+        },
+        else => return v,
+    }
+}
+var prng: std.Random.DefaultPrng = .init(0x6d75);
+/// the next random number, in millionths: 0 to 999999
+fn randomMillionths() i64 {
+    return prng.random().intRangeLessThan(i64, 0, 1_000_000);
+}
+/// ( -- r )  a rational in [0, 1), a millionth at a time
+fn randomP(vm: *Vm) Error!void {
+    const n = randomMillionths();
+    try vm.push(.{ .rat = rational.make(n, 1_000_000) catch unreachable });
+}
+/// ( n -- )  start the random numbers from n: the same n gives the same numbers
+fn seedP(vm: *Vm) Error!void {
+    prng = .init(@bitCast(try vm.popInt()));
+}
+/// ( x -- copy )
+fn deepCloneP(vm: *Vm) Error!void {
+    try vm.push(try deepClone(vm, try vm.pop()));
+}
+/// ( a b -- ? )  the very same array or map (`=` compares what they hold)
+fn same(vm: *Vm) Error!void {
+    const b = try vm.pop();
+    const a = try vm.pop();
+    const r = switch (a) {
+        .arr => |x| b == .arr and b.arr == x,
+        .map => |x| b == .map and b.map == x,
+        else => vm_mod.valuesEqual(a, b),
+    };
+    try vm.push(.{ .boolean = r });
+}
+// ------------------------------------------------------------------ boxes --
+
+/// ( x -- box )
+fn newBox(vm: *Vm) Error!void {
+    const v = try vm.pop();
+    const b = try vm.a.create(Value);
+    b.* = v;
+    try vm.push(.{ .box = b });
+}
+fn popBox(vm: *Vm) Error!*Value {
+    return switch (try vm.pop()) {
+        .box => |b| b,
+        else => error.TypeMismatch,
+    };
+}
+/// ( box -- x )
+fn unbox(vm: *Vm) Error!void {
+    try vm.push((try popBox(vm)).*);
+}
+/// ( x box -- )
+fn setBox(vm: *Vm) Error!void {
+    const b = try popBox(vm);
+    b.* = try vm.pop();
+}
+
+// ------------------------------------------------------------- hash maps --
+
+const Map = vm_mod.Map;
+
+fn popMap(vm: *Vm) Error!*Map {
+    return switch (try vm.pop()) {
+        .map => |m| m,
+        else => error.TypeMismatch,
+    };
+}
+fn makeMap(vm: *Vm) Error!*Map {
+    const m = try vm.a.create(Map);
+    m.* = .empty;
+    return m;
+}
+fn popKey(vm: *Vm) Error!Value {
+    const k = try vm.pop();
+    if (!vm_mod.isKey(k)) return error.TypeMismatch;
+    return k;
+}
+/// ( -- map )
+fn newMap(vm: *Vm) Error!void {
+    try vm.push(.{ .map = try makeMap(vm) });
+}
+/// ( { k1 v1 k2 v2 ... } -- map )
+fn toMap(vm: *Vm) Error!void {
+    const arr = try popArr(vm);
+    try vm.push(.{ .map = try mapOf(vm, arr.items) });
+}
+/// keys and values in turn
+fn mapOf(vm: *Vm, items: []const Value) Error!*Map {
+    if (items.len % 2 != 0) return error.OutOfRange;
+    const m = try makeMap(vm);
+    // room for just these; a small map is searched without an index
+    if (items.len <= 16) try m.entries.setCapacity(vm.a, items.len / 2) else try m.ensureTotalCapacity(vm.a, items.len / 2);
+    var i: usize = 0;
+    while (i < items.len) : (i += 2) {
+        if (!vm_mod.isKey(items[i])) return error.TypeMismatch;
+        try m.put(vm.a, items[i], items[i + 1]);
+    }
+    return m;
+}
+/// `} >map` compiled as one: a map straight from the stack
+fn closeMap(vm: *Vm) Error!void {
+    const mark = vm.marks.pop() orelse return error.Syntax;
+    if (mark > vm.stack.items.len) return error.StackUnderflow;
+    const m = try mapOf(vm, vm.stack.items[mark..]);
+    vm.stack.shrinkRetainingCapacity(mark);
+    try vm.push(.{ .map = m });
+}
+/// the one word that does what `prev` and then `next` do, if there is one
+pub fn fused(vm: *const Vm, prev: vm_mod.Op, next: *vm_mod.Word) ?*vm_mod.Word {
+    if (prev != .call or !isPrim(prev.call, closeBrace) or !isPrim(next, toMap)) return null;
+    return vm.kernel.words.get("}>map");
+}
+fn isPrim(w: *const vm_mod.Word, p: vm_mod.Prim) bool {
+    return w.impl == .prim and w.impl.prim == p;
+}
+
+/// ( -- )  free what nothing can reach any more
+fn gcP(vm: *Vm) Error!void {
+    try vm.collect();
+}
+/// ( -- n )  bytes in use
+fn memP(vm: *Vm) Error!void {
+    const heap = vm.heap orelse return error.Failed;
+    try vm.push(.{ .int = @intCast(heap.used) });
+}
+/// ( key map -- val ? )  val is nil when the key is missing
+fn at(vm: *Vm) Error!void {
+    const m = try popMap(vm);
+    const k = try popKey(vm);
+    if (m.get(k)) |v| {
+        try vm.push(v);
+        try vm.push(.{ .boolean = true });
+    } else {
+        try vm.push(.nil);
+        try vm.push(.{ .boolean = false });
+    }
+}
+/// ( val key map -- )
+fn setAt(vm: *Vm) Error!void {
+    const m = try popMap(vm);
+    const k = try popKey(vm);
+    try m.put(vm.a, k, try vm.pop());
+}
+/// ( key map -- )
+fn deleteAt(vm: *Vm) Error!void {
+    const m = try popMap(vm);
+    const k = try popKey(vm);
+    _ = m.orderedRemove(k);
+}
+/// ( map -- arr )
+fn keys(vm: *Vm) Error!void {
+    const m = try popMap(vm);
+    try vm.push(.{ .arr = try makeArray(vm, m.keys()) });
+}
+/// ( map -- arr )
+fn values(vm: *Vm) Error!void {
+    const m = try popMap(vm);
+    try vm.push(.{ .arr = try makeArray(vm, m.values()) });
+}
+// -------------------------------------------------------- defining words --
+
+/// ( name quot -- )  create or redefine a word at runtime
+fn define(vm: *Vm) Error!void {
+    const q = try vm.popQuot();
+    const name = try vm.popStr();
+    const w = try vm.getOrCreateWord(name);
+    w.impl = .{ .closure = q };
+    // what `constant` and `variable` make is described by the comment on their line, or above
+    w.doc = if (vm.lex) |lx| blk: {
+        const doc = help.lineRegion(lx.src, lx.tok_start);
+        break :blk if (lx.static) doc else try vm.a.dupe(u8, doc);
+    } else "";
+    vm.last_def = w;
+}
+/// ( -- name )  read the next token from the input
+fn parseName(vm: *Vm) Error!void {
+    const lx = vm.lex orelse return error.Syntax;
+    const t = (try lx.next(vm.a)) orelse return error.Syntax;
+    switch (t) {
+        .word => |w| try vm.push(.{ .str = w }),
+        else => return error.Syntax,
+    }
+}
+/// the names a program can write now: the current vocabulary, those in use, the kernel; sorted
+pub fn visibleWords(vm: *Vm, a: std.mem.Allocator) ![]const []const u8 {
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    const chain = [_][]const *vm_mod.Vocab{ &.{vm.current}, vm.order.items, &.{vm.kernel} };
+    for (chain) |vs| for (vs) |v| {
+        var it = v.words.keyIterator();
+        while (it.next()) |k| {
+            const visible = vm.lookup(k.*) orelse continue;
+            if (visible != v.words.get(k.*).?) continue;
+            if ((try seen.getOrPut(a, k.*)).found_existing) continue;
+            try names.append(a, k.*);
+        }
+    };
+    std.mem.sort([]const u8, names.items, {}, struct {
+        fn lessThan(_: void, x: []const u8, y: []const u8) bool {
+            return std.mem.lessThan(u8, x, y);
+        }
+    }.lessThan);
+    return names.items;
+}
+fn words(vm: *Vm) Error!void {
+    for (try visibleWords(vm, vm.a)) |n| try vm.out.print("{s} ", .{n});
+    try vm.out.writeByte('\n');
+}
+/// Print the search order, first searched first; the kernel is always last.
+fn vocabsP(vm: *Vm) Error!void {
+    if (vm.current != vm.kernel) try vm.out.print("{s} ", .{vm.current.name});
+    for (vm.order.items) |v| try vm.out.print("{s} ", .{v.name});
+    try vm.out.print("{s}\n", .{vm.kernel.name});
+}
+/// `immediate` ( -- )  the word just defined runs while compiling
+fn immediateP(vm: *Vm) Error!void {
+    (vm.last_def orelse return error.Syntax).imm = true;
+}
+/// `private` ( -- )  the word just defined is not exported by `use:`
+fn privateP(vm: *Vm) Error!void {
+    (vm.last_def orelse return error.Syntax).private = true;
+}
+/// `<private` ... `private>`: the words defined between are private
+fn privateOpenP(vm: *Vm) Error!void {
+    vm.private_mode = true;
+}
+fn privateCloseP(vm: *Vm) Error!void {
+    vm.private_mode = false;
+}
+/// `postpone name` inside a definition: when that word runs, it compiles `name`.
+fn postponeP(vm: *Vm) Error!void {
+    const name = try vm.nextWordToken();
+    const w = vm.lookup(name) orelse {
+        vm.err_token = name;
+        return error.UnknownWord;
+    };
+    try vm.emit(.{ .push = .{ .word = w } });
+    try vm.emit(.{ .call = vm.kernel.words.get("compile-word").? });
+}
+/// ( word -- )  append a call to `word` to the body being compiled
+fn compileWord(vm: *Vm) Error!void {
+    const w = switch (try vm.pop()) {
+        .word => |w| w,
+        else => return error.TypeMismatch,
+    };
+    try vm.emit(.{ .call = w });
+}
+/// ( x -- )  append a push of x to the body being compiled
+fn compileLiteral(vm: *Vm) Error!void {
+    try vm.emit(.{ .push = try vm.pop() });
+}
+/// ( -- name )  the next token, left in the input; "" at its end or before a string
+fn peekName(vm: *Vm) Error!void {
+    const lx = vm.lex orelse return error.Syntax;
+    const start = lx.pos;
+    defer lx.pos = start;
+    const t = (try lx.next(vm.a)) orelse return vm.push(.{ .str = "" });
+    switch (t) {
+        .word => |w| try vm.push(.{ .str = w }),
+        else => try vm.push(.{ .str = "" }),
+    }
+}
+/// ( msg -- )  stop with an error
+fn failP(vm: *Vm) Error!void {
+    vm.err_token = try vm.popStr();
+    return error.Failed;
+}
+fn pushNil(vm: *Vm) Error!void {
+    try vm.push(.nil);
+}
+/// ( str -- kw )
+fn toKw(vm: *Vm) Error!void {
+    const s = try vm.popStr();
+    try vm.push(.{ .kw = try vm.intern(s) });
+}
+/// ( kw -- str )
+fn kwToStr(vm: *Vm) Error!void {
+    switch (try vm.pop()) {
+        .kw => |k| try vm.push(.{ .str = k }),
+        else => return error.TypeMismatch,
+    }
+}
+/// ( s -- s' )  lower case, without - _ or spaces: names compared loosely
+fn strLoose(vm: *Vm) Error!void {
+    const s = try vm.popStr();
+    const out = try vm.a.alloc(u8, s.len);
+    var n: usize = 0;
+    for (s) |c| {
+        if (c == '-' or c == '_' or c == ' ') continue;
+        out[n] = std.ascii.toLower(c);
+        n += 1;
+    }
+    try vm.push(.{ .str = out[0..n] });
+}
+/// ( s prefix -- ? )
+fn startsWith(vm: *Vm) Error!void {
+    const p = try vm.popStr();
+    const s = try vm.popStr();
+    try vm.push(.{ .boolean = std.mem.startsWith(u8, s, p) });
+}
+/// ( x -- kw )  :int :boolean :str :quot :arr :box :map :kw :word :nil
+fn typeOf(vm: *Vm) Error!void {
+    const v = try vm.pop();
+    try vm.push(.{ .kw = try vm.intern(@tagName(v)) });
+}
+fn bye(_: *Vm) Error!void {
+    return error.Quit;
+}
+// --------------------------------------------------------- files and time --
+
+/// ( path -- text )  a whole file
+fn readFile(vm: *Vm) Error!void {
+    const path = try vm.popStr();
+    const io = vm.io orelse return error.FileFailed;
+    const text = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch return error.FileFailed;
+    try vm.push(.{ .str = text });
+}
+
+/// ( text path -- )  write a file
+fn writeFile(vm: *Vm) Error!void {
+    const path = try vm.popStr();
+    const text = try vm.popStr();
+    const io = vm.io orelse return error.FileFailed;
+    Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text }) catch return error.FileFailed;
+}
+
+fn sleep(vm: *Vm) Error!void {
+    const ms = try vm.popInt();
+    if (ms < 0) return error.OutOfRange;
+    try vm.out.flush();
+    var ts: std.c.timespec = .{
+        .sec = @intCast(@divTrunc(ms, 1000)),
+        .nsec = @intCast(@rem(ms, 1000) * std.time.ns_per_ms),
+    };
+    _ = std.c.nanosleep(&ts, null);
+}
+
+var clock_origin: i128 = 0;
+
+fn nowNs() i128 {
+    var ts: std.c.timespec = undefined;
+    _ = std.c.clock_gettime(.MONOTONIC, &ts);
+    return @as(i128, ts.sec) * std.time.ns_per_s + ts.nsec;
+}
+
+/// ( -- )  now is time 0 for `sleep-until`
+fn clockStart(vm: *Vm) Error!void {
+    _ = vm;
+    startClock();
+}
+fn startClock() void {
+    clock_origin = nowNs();
+}
+
+/// ( ms -- )  wait until ms after `clock-start`; at once if that has passed. Waiting for a
+/// moment on the clock, not for a length of time, keeps a long run from drifting.
+fn sleepUntil(vm: *Vm) Error!void {
+    const ms = try vm.popInt();
+    try vm.out.flush();
+    waitUntil(ms);
+}
+/// wait until `ms` after the clock was started
+fn waitUntil(ms: i64) void {
+    const left = clock_origin + @as(i128, ms) * std.time.ns_per_ms - nowNs();
+    if (left <= 0) return;
+    var ts: std.c.timespec = .{
+        .sec = @intCast(@divTrunc(left, std.time.ns_per_s)),
+        .nsec = @intCast(@rem(left, std.time.ns_per_s)),
+    };
+    _ = std.c.nanosleep(&ts, null);
+}

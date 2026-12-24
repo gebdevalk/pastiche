@@ -1,0 +1,1027 @@
+//! Values, the compiler (tokens -> Code) and the inner interpreter.
+//!
+//! Memory: everything the language allocates (strings, closures, code) comes from one
+//! allocator handed to `Vm.init`, normally a `Heap` (heap.zig): what is freed is used
+//! again at once, and `gc` collects the rest when the user asks.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const lexer = @import("lexer.zig");
+const data_lists = @import("data.zig");
+const Lexer = lexer.Lexer;
+const Token = lexer.Token;
+pub const rational = @import("rational.zig");
+pub const coverage = @import("coverage.zig");
+pub const Heap = @import("heap.zig").Heap;
+const help = @import("help.zig");
+
+pub const Error = error{
+    StackUnderflow,
+    StackOverflow,
+    TypeMismatch,
+    OutOfRange,
+    UnknownWord,
+    UnknownVocab,
+    UndefinedWord,
+    DivideByZero,
+    CallDepth,
+    Syntax,
+    UnterminatedString,
+    FileFailed,
+    Quit,
+    Failed,
+} || Allocator.Error || Io.Writer.Error;
+
+/// Fixed capacity of the call-frame stack; deeper is `error.CallDepth`.
+const max_depth = 5000;
+
+/// Fixed capacities, allocated once in `Vm.init`; none of these ever grows
+/// (overflow is `error.StackOverflow`).
+const stack_size = 1024; // data stack, values
+const rstack_size = 256; // return stack (`>r`), values
+const marks_size = 64; // open `{` marks
+const locals_size = 16384; // locals frames, values (all live frames together)
+
+// ---------------------------------------------------------------- values --
+
+pub const Value = union(enum) {
+    int: i64,
+    /// An exact fraction in lowest terms; a whole one stays a fraction (see rational.zig).
+    rat: rational.Rat,
+    /// A decimal: `0.5`. Arithmetic with one gives one.
+    float: f64,
+    boolean: bool,
+    str: []const u8,
+    quot: *Closure,
+    arr: *Array,
+    box: *Value,
+    map: *Map,
+    /// An interned keyword (`:seq`): the same name is always the same pointer,
+    /// so equality and hashing are on the address.
+    kw: []const u8,
+    word: *Word,
+    nil,
+};
+
+pub const Array = std.ArrayList(Value);
+
+fn hashInt(i: i64) u32 {
+    return @truncate(std.hash.Wyhash.hash(1, std.mem.asBytes(&i)));
+}
+
+/// Hash-map keys are ints, bools or strings. Insertion order is kept.
+pub const KeyContext = struct {
+    pub fn hash(_: KeyContext, k: Value) u32 {
+        return switch (k) {
+            // equal numbers hash alike: a whole one as its int, any other as its decimal
+            .int => |i| hashInt(i),
+            .rat => |r| if (r.den == 1) hashInt(r.num) else hashFloat(number(k).?),
+            .float => |f| if (@floor(f) == f and @abs(f) < 0x1p62) hashInt(@intFromFloat(f)) else hashFloat(f),
+            .boolean => |b| if (b) 0x9e3779b1 else 0x85ebca6b,
+            .str => |s| @truncate(std.hash.Wyhash.hash(2, s)),
+            .kw => |s| @truncate(std.hash.Wyhash.hash(3, std.mem.asBytes(&s.ptr))),
+            else => 0,
+        };
+    }
+    pub fn eql(_: KeyContext, a: Value, b: Value, _: usize) bool {
+        return valuesEqual(a, b);
+    }
+};
+pub const Map = std.ArrayHashMapUnmanaged(Value, Value, KeyContext, true);
+
+pub fn isKey(v: Value) bool {
+    return switch (v) {
+        .int, .rat, .float, .boolean, .str, .kw => true,
+        else => false,
+    };
+}
+
+fn hashFloat(f: f64) u32 {
+    return @truncate(std.hash.Wyhash.hash(4, std.mem.asBytes(&f)));
+}
+
+/// any number as a float; null for what is none
+pub fn number(v: Value) ?f64 {
+    return switch (v) {
+        .int => |i| @floatFromInt(i),
+        .rat => |r| @as(f64, @floatFromInt(r.num)) / @as(f64, @floatFromInt(r.den)),
+        .float => |f| f,
+        else => null,
+    };
+}
+
+pub fn valuesEqual(a: Value, b: Value) bool {
+    if (a == .float or b == .float) {
+        const x = number(a) orelse return false;
+        const y = number(b) orelse return false;
+        return x == y;
+    }
+    return switch (a) {
+        .int => |x| switch (b) {
+            .int => |y| x == y,
+            .rat => |r| r.den == 1 and r.num == x,
+            else => false,
+        },
+        .rat => |x| switch (b) {
+            .rat => |r| r.num == x.num and r.den == x.den,
+            .int => |y| x.den == 1 and x.num == y,
+            else => false,
+        },
+        .float => unreachable, // compared above
+        .boolean => |x| b == .boolean and b.boolean == x,
+        .str => |x| b == .str and std.mem.eql(u8, x, b.str),
+        .kw => |x| b == .kw and b.kw.ptr == x.ptr,
+        .word => |x| b == .word and b.word == x,
+        .quot => |x| b == .quot and b.quot == x,
+        .box => |x| b == .box and b.box == x,
+        .map => |x| blk: {
+            if (b != .map) break :blk false;
+            if (x == b.map) break :blk true;
+            if (x.count() != b.map.count()) break :blk false;
+            var it = x.iterator();
+            while (it.next()) |e| {
+                const other = b.map.get(e.key_ptr.*) orelse break :blk false;
+                if (!valuesEqual(e.value_ptr.*, other)) break :blk false;
+            }
+            break :blk true;
+        },
+        .arr => |x| blk: {
+            if (b != .arr) break :blk false;
+            if (x == b.arr) break :blk true;
+            if (x.items.len != b.arr.items.len) break :blk false;
+            for (x.items, b.arr.items) |p, q| if (!valuesEqual(p, q)) break :blk false;
+            break :blk true;
+        },
+        .nil => b == .nil,
+    };
+}
+
+/// A quotation at runtime: compiled code + values pushed before the body runs
+/// (`curried`). A quotation sees only the stack and its own locals.
+pub const Closure = struct {
+    code: *const Code,
+    curried: []const Value,
+};
+
+pub const Code = struct {
+    ops: []const Op,
+    nslots: u32,
+};
+
+pub const Op = union(enum) {
+    push: Value,
+    call: *Word,
+    local_get: u32,
+    local_set: u32,
+};
+
+/// One activation on the call-frame stack. `code` frames run ops; the other
+/// kinds are the loop words `times` and `while`, kept as state so that they
+/// need no native recursion either.
+const Frame = struct {
+    kind: enum(u8) { code, times, while_cond, while_test, counted } = .code,
+    /// Set when entering reserved `ls` slots, so popping releases them.
+    locals: bool = false,
+    /// code: the next op; counted: a pass has run.
+    ip: u32 = 0,
+    base: u32 = 0,
+    saved_fp: u32 = 0,
+    /// code: the body being run; loops: the condition / body closure.
+    a: extern union { code: *const Code, q: *Closure } = undefined,
+    /// times: remaining count; while: the body closure; counted: the index.
+    b: extern union { n: i64, body: *Closure } = undefined,
+};
+
+/// A named set of words. The search order is `current`, then the vocabularies
+/// put there with `use:` (front first), then `kernel`, which is always last.
+pub const Vocab = struct {
+    name: []const u8,
+    words: std.StringHashMapUnmanaged(*Word) = .empty,
+};
+
+/// What `saveVocabs` captures, so a file's `use:` and `in:` can be undone.
+pub const VocabState = struct { current: *Vocab, order: []*Vocab };
+
+pub const Prim = *const fn (vm: *Vm) Error!void;
+
+pub const Word = struct {
+    name: []const u8,
+    /// Set by `immediate`: a word defined in the language that runs while compiling.
+    imm: bool = false,
+    /// Visible to its own vocabulary only: `use:` does not export it.
+    private: bool = false,
+    /// What `help` shows: the definition's comments and first line, or a
+    /// primitive's description (help.zig).
+    doc: []const u8 = "",
+    /// How often it ran, when built for coverage.
+    hits: coverage.Hits = undefined,
+    impl: union(enum) {
+        undefined,
+        prim: Prim,
+        /// Runs at compile time (syntax), never compiled as a call.
+        immediate: Prim,
+        code: *const Code,
+        closure: *Closure,
+    } = .undefined,
+};
+
+// -------------------------------------------------------------- compiler --
+
+/// Compile-time local names: one per word body and per quotation. Slots are
+/// indices into the runtime frame. Scopes do not nest: a body cannot see the
+/// locals of the body it is written in.
+const Scope = struct {
+    names: std.ArrayList([]const u8) = .empty,
+
+    fn find(self: *const Scope, name: []const u8) ?u32 {
+        var i = self.names.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (std.mem.eql(u8, self.names.items[i], name)) return @intCast(i);
+        }
+        return null;
+    }
+
+    fn declare(self: *Scope, a: Allocator, name: []const u8) !u32 {
+        if (self.find(name)) |i| return i;
+        try self.names.append(a, name);
+        return @intCast(self.names.items.len - 1);
+    }
+};
+
+const Builder = struct {
+    kind: enum { def, quote },
+    ops: std.ArrayList(Op) = .empty,
+    scope: *Scope,
+};
+
+// -------------------------------------------------------------------- vm --
+
+pub const Vm = struct {
+    a: Allocator,
+    out: *Io.Writer,
+    /// set by the program that gave `a` out of a `Heap`: `gc` and `mem` work then
+    heap: ?*Heap = null,
+    /// set by the program that has one: files can be read when it is
+    io: ?Io = null,
+
+    vocabs: std.StringHashMapUnmanaged(*Vocab) = .empty,
+    /// Always the last vocabulary searched; every primitive and the prelude live here.
+    kernel: *Vocab = undefined,
+    /// Where `:` and `define` put new words (`in:` changes it).
+    current: *Vocab = undefined,
+    /// `refer` aliases: `alias/name` is `name` of the vocabulary.
+    aliases: std.StringHashMapUnmanaged(*Vocab) = .empty,
+    /// `use:` vocabularies, front first.
+    order: std.ArrayList(*Vocab) = .empty,
+    stack: std.ArrayList(Value) = .empty,
+    rstack: std.ArrayList(Value) = .empty,
+    /// Stack depths recorded by `{`, consumed by `}`.
+    marks: std.ArrayList(usize) = .empty,
+    /// Locals frames. The top-level frame (REPL `:>` locals) sits at index 0.
+    ls: std.ArrayList(Value) = .empty,
+    fp: usize = 0,
+    frames: std.ArrayList(Frame) = .empty,
+
+    // compiler state
+    /// the `'[ ]` being read, if any
+    data: data_lists.State = .{},
+    lex: ?*Lexer = null,
+    builders: std.ArrayList(Builder) = .empty,
+    top: *Scope,
+    def_word: ?*Word = null,
+    /// The word most recently finished by `;`, for `immediate`.
+    last_def: ?*Word = null,
+    /// Between `<private` and `private>`: new words are private.
+    private_mode: bool = false,
+    keywords: std.StringHashMapUnmanaged(void) = .empty,
+    /// Token that caused the last error, for messages.
+    err_token: []const u8 = "",
+    /// the text `eval` was reading when it failed, and where the failing token began
+    err_src: []const u8 = "",
+    err_offset: usize = 0,
+
+    pub fn init(a: Allocator, out: *Io.Writer) !Vm {
+        const top = try a.create(Scope);
+        top.* = .{};
+        var vm: Vm = .{ .a = a, .out = out, .top = top };
+        const kernel = try a.create(Vocab);
+        kernel.* = .{ .name = "kernel" };
+        try vm.vocabs.put(a, kernel.name, kernel);
+        vm.kernel = kernel;
+        vm.current = kernel;
+        try vm.stack.ensureTotalCapacityPrecise(a, stack_size);
+        try vm.rstack.ensureTotalCapacityPrecise(a, rstack_size);
+        try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
+        try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
+        try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
+        try @import("prims.zig").register(&vm);
+        return vm;
+    }
+
+    // ---- memory ----
+
+    /// Free what nothing can reach any more. The unused ends of the stacks are cleared
+    /// first, so what was popped is not kept by them.
+    pub fn collect(self: *Vm) Error!void {
+        const heap = self.heap orelse return error.Failed;
+        inline for (.{ &self.stack, &self.rstack, &self.marks, &self.ls, &self.frames }) |s| {
+            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
+        }
+        try heap.collect(&.{std.mem.asBytes(self)});
+    }
+
+    // ---- stack helpers ----
+
+    pub fn push(self: *Vm, v: Value) Error!void {
+        if (self.stack.items.len == self.stack.capacity) return error.StackOverflow;
+        self.stack.appendAssumeCapacity(v);
+    }
+    pub fn pushR(self: *Vm, v: Value) Error!void {
+        if (self.rstack.items.len == self.rstack.capacity) return error.StackOverflow;
+        self.rstack.appendAssumeCapacity(v);
+    }
+    pub fn pop(self: *Vm) Error!Value {
+        return self.stack.pop() orelse error.StackUnderflow;
+    }
+    pub fn peek(self: *const Vm) Error!Value {
+        const n = self.stack.items.len;
+        if (n == 0) return error.StackUnderflow;
+        return self.stack.items[n - 1];
+    }
+    pub fn popInt(self: *Vm) Error!i64 {
+        return switch (try self.pop()) {
+            .int => |i| i,
+            else => error.TypeMismatch,
+        };
+    }
+    pub fn popBool(self: *Vm) Error!bool {
+        return switch (try self.pop()) {
+            .boolean => |b| b,
+            else => error.TypeMismatch,
+        };
+    }
+    pub fn popStr(self: *Vm) Error![]const u8 {
+        return switch (try self.pop()) {
+            .str => |s| s,
+            else => error.TypeMismatch,
+        };
+    }
+    pub fn popQuot(self: *Vm) Error!*Closure {
+        return switch (try self.pop()) {
+            .quot => |q| q,
+            else => error.TypeMismatch,
+        };
+    }
+
+    // ---- dictionary ----
+
+    /// The word `name` in `vocab`, created (undefined) if it is not there yet.
+    fn wordIn(self: *Vm, vocab: *Vocab, name: []const u8) !*Word {
+        if (vocab.words.get(name)) |w| return w;
+        const w = try self.a.create(Word);
+        w.* = .{ .name = try self.a.dupe(u8, name) };
+        if (coverage.enabled) w.hits = try coverage.counter(vocab.name, name);
+        try vocab.words.put(self.a, w.name, w);
+        return w;
+    }
+
+    /// For defining: the word in the current vocabulary. A word of the same
+    /// name further down the search order is shadowed, not redefined.
+    pub fn getOrCreateWord(self: *Vm, name: []const u8) !*Word {
+        const w = try self.wordIn(self.current, name);
+        w.private = self.private_mode;
+        return w;
+    }
+
+    pub fn defImmediate(self: *Vm, name: []const u8, p: Prim) !void {
+        const w = try self.wordIn(self.kernel, name);
+        w.impl = .{ .immediate = p };
+    }
+
+    pub fn defPrim(self: *Vm, name: []const u8, p: Prim) !void {
+        const w = try self.wordIn(self.kernel, name);
+        w.impl = .{ .prim = p };
+    }
+
+    /// a primitive of the current vocabulary, not the kernel
+    pub fn defIn(self: *Vm, name: []const u8, p: Prim) !void {
+        const w = try self.wordIn(self.current, name);
+        w.impl = .{ .prim = p };
+    }
+
+    // ---- vocabularies ----
+
+    /// Resolve a name: `vocab/word` goes straight to that vocabulary, as does
+    /// `alias/word` for an alias made with `refer`; anything else searches the current vocabulary, the `use:` order, then the kernel.
+    pub fn lookup(self: *const Vm, name: []const u8) ?*Word {
+        if (std.mem.indexOfScalar(u8, name, '/')) |i| {
+            if (i > 0 and i + 1 < name.len) {
+                if (self.aliases.get(name[0..i]) orelse self.vocabs.get(name[0..i])) |v| return v.words.get(name[i + 1 ..]);
+            }
+        }
+        // A vocabulary sees all its own words; `use:` exports only the public ones.
+        if (self.current != self.kernel) if (self.current.words.get(name)) |w| return w;
+        for (self.order.items) |v| if (v.words.get(name)) |w| if (!w.private) return w;
+        const w = self.kernel.words.get(name) orelse return null;
+        return if (!w.private or self.current == self.kernel) w else null;
+    }
+
+    fn findVocab(self: *Vm, name: []const u8) Error!*Vocab {
+        return self.vocabs.get(name) orelse {
+            self.err_token = name;
+            return error.UnknownVocab;
+        };
+    }
+
+    /// `refer name as alias`: make `alias/word` mean `name:word`. It adds
+    /// nothing to the search order.
+    pub fn referVocab(self: *Vm, name: []const u8, alias: []const u8) Error!void {
+        const v = try self.findVocab(name);
+        // `1/2` must stay a number
+        if (std.mem.indexOfScalar(u8, alias, '/') != null or std.fmt.parseInt(i64, alias, 10) != error.InvalidCharacter) {
+            self.err_token = alias;
+            return error.Syntax;
+        }
+        try self.aliases.put(self.a, try self.a.dupe(u8, alias), v);
+    }
+
+    fn dropFromOrder(self: *Vm, v: *Vocab) void {
+        for (self.order.items, 0..) |x, i| if (x == v) {
+            _ = self.order.orderedRemove(i);
+            return;
+        };
+    }
+
+    /// `use: name`: search `name` first (after the current vocabulary).
+    pub fn useVocab(self: *Vm, name: []const u8) Error!void {
+        const v = try self.findVocab(name);
+        if (v == self.kernel) return; // always searched, always last
+        self.dropFromOrder(v);
+        try self.order.insert(self.a, 0, v);
+    }
+
+    /// `unuse: name`: stop searching it. If it is where definitions go, they
+    /// go back to the kernel. The kernel itself can't be dropped.
+    pub fn unuseVocab(self: *Vm, name: []const u8) Error!void {
+        const v = try self.findVocab(name);
+        if (v == self.kernel) return error.Syntax;
+        self.dropFromOrder(v);
+        if (self.current == v) self.current = self.kernel;
+    }
+
+    /// `in: name`: define into `name` (created if new).
+    pub fn inVocab(self: *Vm, name: []const u8) Error!void {
+        if (self.builders.items.len != 0) return error.Syntax;
+        if (self.vocabs.get(name)) |v| {
+            self.current = v;
+            return;
+        }
+        const v = try self.a.create(Vocab);
+        v.* = .{ .name = try self.a.dupe(u8, name) };
+        try self.vocabs.put(self.a, v.name, v);
+        self.current = v;
+    }
+
+    pub fn saveVocabs(self: *Vm) !VocabState {
+        return .{ .current = self.current, .order = try self.a.dupe(*Vocab, self.order.items) };
+    }
+
+    pub fn restoreVocabs(self: *Vm, st: VocabState) void {
+        self.current = st.current;
+        self.order.clearRetainingCapacity();
+        self.order.appendSliceAssumeCapacity(st.order);
+    }
+
+    // ---- execution ----
+
+    /// Run `ops` to completion at the current frame. Re-entrant: it only
+    /// drives the frames it pushed.
+    fn run(self: *Vm, ops: []const Op) Error!void {
+        const floor = self.frames.items.len;
+        try self.pushFrame(.{ .a = .{ .code = &.{ .ops = ops, .nslots = 0 } } });
+        try self.execute(floor);
+    }
+
+    /// The inner loop. All call state lives in `self.frames`, so nothing here
+    /// recurses: calling a word pushes a frame, finishing one pops it.
+    fn execute(self: *Vm, floor: usize) Error!void {
+        const frames = &self.frames;
+        outer: while (frames.items.len > floor) {
+            const f = &frames.items[frames.items.len - 1];
+            switch (f.kind) {
+                .code => {
+                    // Run this frame's ops from locals; `f.ip` is written back
+                    // only when a call may push another frame.
+                    const ops = f.a.code.ops;
+                    const depth = frames.items.len;
+                    var ip = f.ip;
+                    while (ip < ops.len) {
+                        const op = ops[ip];
+                        ip += 1;
+                        switch (op) {
+                            .push => |v| try self.push(v),
+                            .call => |w| {
+                                if (coverage.enabled) w.hits.* += 1;
+                                f.ip = ip;
+                                switch (w.impl) {
+                                    .prim => |p| {
+                                        try p(self);
+                                        // call/if/times/while push a frame
+                                        if (frames.items.len != depth) continue :outer;
+                                    },
+                                    // defined words and closures always push one
+                                    else => {
+                                        try self.callWord(w);
+                                        continue :outer;
+                                    },
+                                }
+                            },
+                            .local_get => |i| try self.push(self.ls.items[self.fp + i]),
+                            .local_set => |i| {
+                                const v = try self.pop();
+                                self.ls.items[self.fp + i] = v;
+                            },
+                        }
+                    }
+                    self.popFrame();
+                },
+                // `times`: run the body n more times
+                .times => {
+                    if (f.b.n <= 0) {
+                        self.popFrame();
+                        continue;
+                    }
+                    f.b.n -= 1;
+                    try self.callClosure(f.a.q);
+                },
+                // `loop`: the next index, until it reaches the limit (kept with the step
+                // in two local slots)
+                .counted => {
+                    const limit = self.ls.items[f.base].int;
+                    const step = self.ls.items[f.base + 1].int;
+                    if (f.ip != 0) f.b.n = std.math.add(i64, f.b.n, step) catch {
+                        self.popFrame();
+                        continue;
+                    };
+                    f.ip = 1;
+                    if (if (step > 0) f.b.n >= limit else f.b.n <= limit) {
+                        self.popFrame();
+                    } else try self.callClosure(f.a.q);
+                },
+                // `while`, part 1: run the condition
+                .while_cond => {
+                    f.kind = .while_test;
+                    try self.callClosure(f.a.q);
+                },
+                // `while`, part 2: the condition left a bool
+                .while_test => {
+                    if (try self.popBool()) {
+                        f.kind = .while_cond;
+                        try self.callClosure(f.b.body);
+                    } else self.popFrame();
+                },
+            }
+        }
+    }
+
+    inline fn pushFrame(self: *Vm, f: Frame) Error!void {
+        if (self.frames.items.len == self.frames.capacity) return error.CallDepth;
+        self.frames.appendAssumeCapacity(f);
+    }
+
+    inline fn popFrame(self: *Vm) void {
+        const f = &self.frames.items[self.frames.items.len - 1];
+        if (f.locals) {
+            self.ls.shrinkRetainingCapacity(f.base);
+            self.fp = f.saved_fp;
+        }
+        self.frames.items.len -= 1;
+    }
+
+    fn callWord(self: *Vm, w: *Word) Error!void {
+        if (coverage.enabled) w.hits.* += 1;
+        switch (w.impl) {
+            .undefined => {
+                self.err_token = w.name;
+                return error.UndefinedWord;
+            },
+            .prim => |p| try p(self),
+            .immediate => {
+                self.err_token = w.name;
+                return error.Syntax;
+            },
+            .code => |c| try self.enter(c),
+            .closure => |c| try self.callClosure(c),
+        }
+    }
+
+    /// Schedule a closure: its frame runs next, before the caller resumes.
+    pub fn callClosure(self: *Vm, cl: *Closure) Error!void {
+        for (cl.curried) |v| try self.push(v);
+        try self.enter(cl.code);
+    }
+
+    pub fn callValue(self: *Vm, v: Value) Error!void {
+        switch (v) {
+            .quot => |q| try self.callClosure(q),
+            else => return error.TypeMismatch,
+        }
+    }
+
+    /// Run `w` now, to its end: for a primitive that needs what it gives.
+    pub fn call(self: *Vm, w: *Word) Error!void {
+        const floor = self.frames.items.len;
+        try self.callWord(w);
+        try self.execute(floor);
+    }
+
+    /// Run `cl` now, to its end: for a primitive that needs its result.
+    pub fn apply(self: *Vm, cl: *Closure) Error!void {
+        const floor = self.frames.items.len;
+        try self.callClosure(cl);
+        try self.execute(floor);
+    }
+
+    /// Schedule `q` to run `n` times.
+    pub fn repeat(self: *Vm, n: i64, q: *Closure) Error!void {
+        try self.pushFrame(.{ .kind = .times, .a = .{ .q = q }, .b = .{ .n = n } });
+    }
+
+    /// Schedule `q` to run for each number from `start` by `step` up to, not including, `limit`.
+    pub fn counted(self: *Vm, limit: i64, start: i64, step: i64, q: *Closure) Error!void {
+        const base = self.ls.items.len;
+        if (self.ls.capacity - base < 2) return error.StackOverflow;
+        try self.pushFrame(.{ .kind = .counted, .a = .{ .q = q }, .b = .{ .n = start }, .locals = true, .base = @intCast(base), .saved_fp = @intCast(self.fp) });
+        self.ls.appendAssumeCapacity(.{ .int = limit });
+        self.ls.appendAssumeCapacity(.{ .int = step });
+    }
+
+    /// The index of the `loop` running `out` levels outside the innermost; null when there
+    /// is none.
+    pub fn loopIndex(self: *const Vm, out: usize) ?i64 {
+        var left = out;
+        var n = self.frames.items.len;
+        while (n > 0) {
+            n -= 1;
+            const f = &self.frames.items[n];
+            if (f.kind != .counted) continue;
+            if (left == 0) return f.b.n;
+            left -= 1;
+        }
+        return null;
+    }
+
+    /// Schedule `while cond body`.
+    pub fn loopWhile(self: *Vm, cond: *Closure, body: *Closure) Error!void {
+        try self.pushFrame(.{ .kind = .while_cond, .a = .{ .q = cond }, .b = .{ .body = body } });
+    }
+
+    /// Push a frame for `code`, reserving its locals.
+    fn enter(self: *Vm, code: *const Code) Error!void {
+        if (code.nslots == 0) return self.pushFrame(.{ .a = .{ .code = code } });
+        const base = self.ls.items.len;
+        if (self.ls.capacity - base < code.nslots) return error.StackOverflow;
+        try self.pushFrame(.{
+            .a = .{ .code = code },
+            .locals = true,
+            .base = @intCast(base),
+            .saved_fp = @intCast(self.fp),
+        });
+        self.ls.appendNTimesAssumeCapacity(.nil, code.nslots);
+        self.fp = base;
+    }
+
+    // ---- compiler ----
+
+    /// Evaluate source text. State (open definitions) survives between calls,
+    /// so the REPL can take a definition over several lines.
+    pub fn eval(self: *Vm, src: []const u8) Error!void {
+        return self.evalWith(.{ .src = src });
+    }
+
+    /// `eval` for a source that stays in memory: `help` points into it.
+    pub fn evalStatic(self: *Vm, src: []const u8) Error!void {
+        return self.evalWith(.{ .src = src, .static = true });
+    }
+
+    fn evalWith(self: *Vm, start: Lexer) Error!void {
+        var lx = start;
+        const src = lx.src;
+        const prev = self.lex;
+        self.lex = &lx;
+        defer self.lex = prev;
+        errdefer {
+            self.err_src = src;
+            self.err_offset = lx.tok_start;
+        }
+        while (try lx.next(self.a)) |tok| try self.feed(tok);
+    }
+
+    /// True while a `:` or `'(` is still open.
+    pub fn incomplete(self: *const Vm) bool {
+        return self.builders.items.len != 0 or self.data.open.items.len != 0;
+    }
+
+    /// Drop half-compiled state and the stacks after an error.
+    pub fn reset(self: *Vm) void {
+        self.builders.clearRetainingCapacity();
+        self.data.open.clearRetainingCapacity();
+        self.def_word = null;
+        self.private_mode = false;
+        self.stack.clearRetainingCapacity();
+        self.rstack.clearRetainingCapacity();
+        self.marks.clearRetainingCapacity();
+        self.ls.shrinkRetainingCapacity(@min(self.ls.items.len, self.top.names.items.len));
+        self.fp = 0;
+        self.frames.clearRetainingCapacity();
+        self.order.clearRetainingCapacity();
+        self.current = self.kernel;
+    }
+
+    fn currentScope(self: *Vm) *Scope {
+        if (self.builders.items.len == 0) return self.top;
+        return self.builders.items[self.builders.items.len - 1].scope;
+    }
+
+    /// Append to the open body, or (at top level) run immediately.
+    pub fn emit(self: *Vm, op: Op) Error!void {
+        if (self.builders.items.len == 0) return self.run(&.{op});
+        const b = &self.builders.items[self.builders.items.len - 1];
+        if (op == .call and b.ops.items.len != 0) if (@import("prims.zig").fused(self, b.ops.items[b.ops.items.len - 1], op.call)) |w| {
+            b.ops.items[b.ops.items.len - 1] = .{ .call = w };
+            return;
+        };
+        try b.ops.append(self.a, op);
+    }
+
+    fn feed(self: *Vm, tok: Token) Error!void {
+        if (self.data.open.items.len != 0) return data_lists.feed(self, tok);
+        switch (tok) {
+            .string => |s| try self.emit(.{ .push = .{ .str = s } }),
+            .word => |w| try self.feedWord(w),
+        }
+    }
+
+    pub fn nextWordToken(self: *Vm) Error![]const u8 {
+        const lx = self.lex.?;
+        const t = (try lx.next(self.a)) orelse return error.Syntax;
+        return switch (t) {
+            .word => |w| w,
+            else => error.Syntax,
+        };
+    }
+
+    /// Syntax is words too: an immediate word found in the search order runs
+    /// now, while compiling, instead of being compiled as a call. Then come
+    /// locals, ordinary words, numbers, and `name!`.
+    fn feedWord(self: *Vm, w: []const u8) Error!void {
+        self.err_token = w;
+        const found = self.lookup(w);
+        if (found) |word| {
+            if (word.impl == .immediate) {
+                if (coverage.enabled) word.hits.* += 1;
+                return word.impl.immediate(self);
+            }
+            if (word.imm) return self.run(&.{.{ .call = word }});
+        }
+
+        // ---- locals ----
+        const scope = self.currentScope();
+        if (scope.find(w)) |idx| return self.emit(.{ .local_get = idx });
+        if (found) |word| return self.emit(.{ .call = word });
+        if (std.fmt.parseInt(i64, w, 10)) |n| return self.emit(.{ .push = .{ .int = n } }) else |_| {}
+        if (rational.decimal(w)) |x| return self.emit(.{ .push = .{ .float = x } });
+        if (rational.parse(w)) |f| {
+            return self.emit(.{ .push = .{ .rat = try rational.make(f.n, f.d) } });
+        }
+        if (w.len > 1 and w[w.len - 1] == '!') {
+            if (scope.find(w[0 .. w.len - 1])) |idx|
+                return self.emit(.{ .local_set = idx });
+        }
+        if (w.len > 1 and w[0] == ':') return self.emit(.{ .push = .{ .kw = try self.intern(w[1..]) } });
+        // An unknown token that starts or ends with a one-character immediate
+        // word of a vocabulary  is
+        // that word next to the rest, as if written with a space.
+        if (w.len > 1) {
+            if (self.lookup(w[0..1])) |p| if (p.imm) {
+                const at = if (self.lex) |lx| lx.pos else 0;
+                try self.feedWord(w[0..1]);
+                // the word has taken the text, the rest with it
+                if (self.lex) |lx| if (lx.pos != at) return;
+                return self.feedWord(w[1..]);
+            };
+            if (self.lookup(w[w.len - 1 ..])) |p| if (p.imm) {
+                try self.feedWord(w[0 .. w.len - 1]);
+                return self.feedWord(w[w.len - 1 ..]);
+            };
+        }
+        self.err_token = w;
+        return error.UnknownWord;
+    }
+
+    /// The one pointer for keyword `name`.
+    pub fn intern(self: *Vm, name: []const u8) Allocator.Error![]const u8 {
+        if (self.keywords.getKey(name)) |k| return k;
+        const k = try self.a.dupe(u8, name);
+        try self.keywords.put(self.a, k, {});
+        return k;
+    }
+
+    fn beginBody(self: *Vm, kind: @FieldType(Builder, "kind")) Error!void {
+        const scope = try self.a.create(Scope);
+        scope.* = .{};
+        try self.builders.append(self.a, .{ .kind = kind, .scope = scope });
+    }
+
+    fn finishBody(self: *Vm) Error!*const Code {
+        var b = self.builders.pop().?;
+        const code = try self.a.create(Code);
+        code.* = .{
+            .ops = try b.ops.toOwnedSlice(self.a),
+            .nslots = @intCast(b.scope.names.items.len),
+        };
+        return code;
+    }
+
+    /// `'( a b | ... )` is `'( :> b :> a ... )`: the names before `|` take the
+    /// inputs, last name from the top of the stack. Without a `|` before the
+    /// first non-word token the tokens are left alone.
+    pub fn openQuote(self: *Vm) Error!void {
+        try self.beginBody(.quote);
+        try self.quoteHeader();
+    }
+
+    /// `:> name`: declare a local and set it from the stack.
+    pub fn declareLocal(self: *Vm) Error!void {
+        const name = try self.nextWordToken();
+        const scope = self.currentScope();
+        const idx = try scope.declare(self.a, name);
+        if (self.builders.items.len == 0) {
+            // top-level frame grows as locals are declared
+            while (self.ls.items.len < self.top.names.items.len) {
+                if (self.ls.items.len == self.ls.capacity) return error.StackOverflow;
+                self.ls.appendAssumeCapacity(.nil);
+            }
+        }
+        return self.emit(.{ .local_set = idx });
+    }
+
+    /// Words that end the search for a `|`: the quotation ends or nests, or a
+    /// comment starts.
+    fn isHeaderStop(w: []const u8) bool {
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        return false;
+    }
+
+    fn quoteHeader(self: *Vm) Error!void {
+        const lx = self.lex.?;
+        const start = lx.pos;
+        var names: std.ArrayList([]const u8) = .empty;
+        const found = while (try lx.next(self.a)) |t| {
+            switch (t) {
+                .word => |w| {
+                    if (std.mem.eql(u8, w, "|")) break true;
+                    if (isHeaderStop(w)) break false;
+                    try names.append(self.a, w);
+                },
+                else => break false,
+            }
+        } else false;
+        if (!found) {
+            lx.pos = start;
+            return;
+        }
+        const scope = self.currentScope();
+        var slots: std.ArrayList(u32) = .empty;
+        for (names.items) |n| try slots.append(self.a, try scope.declare(self.a, n));
+        var i = slots.items.len;
+        while (i > 0) {
+            i -= 1;
+            try self.emit(.{ .local_set = slots.items[i] });
+        }
+    }
+
+    pub fn endQuote(self: *Vm) Error!void {
+        const n = self.builders.items.len;
+        if (n == 0 or self.builders.items[n - 1].kind != .quote) return error.Syntax;
+        const code = try self.finishBody();
+        // A quotation sees nothing outside itself, so its closure is a
+        // constant: build it once.
+        const cl = try self.a.create(Closure);
+        cl.* = .{ .code = code, .curried = &.{} };
+        return self.emit(.{ .push = .{ .quot = cl } });
+    }
+
+    /// `: name ... ;`   or   `:: name ( a b -- c ) ... ;`
+    pub fn startDef(self: *Vm, with_locals: bool) Error!void {
+        if (self.builders.items.len != 0) return error.Syntax;
+        const at = self.lex.?.tok_start;
+        const name = try self.nextWordToken();
+        const word = try self.getOrCreateWord(name);
+        const doc = help.region(self.lex.?.src, at);
+        word.doc = if (self.lex.?.static) doc else try self.a.dupe(u8, doc);
+        try self.beginBody(.def);
+        word.imm = false;
+        self.def_word = word;
+        if (!with_locals) return;
+
+        // ( a b -- c ): inputs become locals, popped top-first.
+        const open = try self.nextWordToken();
+        if (!std.mem.eql(u8, open, "(")) return error.Syntax;
+        const scope = self.currentScope();
+        var slots: std.ArrayList(u32) = .empty;
+        while (true) {
+            const n = try self.nextWordToken();
+            if (std.mem.eql(u8, n, ")")) break;
+            if (std.mem.eql(u8, n, "--")) {
+                self.lex.?.skipPast(')');
+                break;
+            }
+            try slots.append(self.a, try scope.declare(self.a, n));
+        }
+        var i = slots.items.len;
+        while (i > 0) {
+            i -= 1;
+            try self.emit(.{ .local_set = slots.items[i] });
+        }
+    }
+
+    pub fn endDef(self: *Vm) Error!void {
+        if (self.builders.items.len != 1 or self.builders.items[0].kind != .def)
+            return error.Syntax;
+        const code = try self.finishBody();
+        self.def_word.?.impl = .{ .code = code };
+        self.last_def = self.def_word;
+        self.def_word = null;
+    }
+};
+
+// ---------------------------------------------------------------- output --
+
+pub fn writeValue(w: *Io.Writer, v: Value, repr: bool) Io.Writer.Error!void {
+    return writeValueDepth(w, v, repr, 0);
+}
+
+fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Error!void {
+    if (depth > 6) return w.writeAll("...");
+    switch (v) {
+        .int => |i| try w.print("{d}", .{i}),
+        .rat => |r| try w.print("{d}/{d}", .{ r.num, r.den }),
+        .float => |f| {
+            try w.print("{d}", .{f});
+            // a decimal stays one, also when it is whole
+            if (std.math.isFinite(f) and @floor(f) == f) try w.writeAll(".0");
+        },
+        .boolean => |b| try w.writeAll(if (b) "true" else "false"),
+        .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
+        .quot => try w.writeAll("'( ... )"),
+        .arr => |a| {
+            try w.writeAll("'[");
+            for (a.items, 0..) |x, i| {
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, x, true, depth + 1);
+            }
+            try w.writeByte(']');
+        },
+        .box => |b| {
+            try w.writeAll("<box ");
+            try writeValueDepth(w, b.*, true, depth + 1);
+            try w.writeByte('>');
+        },
+        .map => |m| {
+            try w.writeAll("<map ");
+            for (m.keys(), m.values()) |k, x| {
+                try writeValueDepth(w, k, true, depth + 1);
+                try w.writeAll("=>");
+                try writeValueDepth(w, x, true, depth + 1);
+                try w.writeByte(' ');
+            }
+            try w.writeByte('>');
+        },
+        .kw => |k| try w.print(":{s}", .{k}),
+        .word => |x| try w.print("<word {s}>", .{x.name}),
+        .nil => try w.writeAll("nil"),
+    }
+}
+
+pub fn errorMessage(e: Error) []const u8 {
+    return switch (e) {
+        error.StackUnderflow => "stack underflow",
+        error.StackOverflow => "stack overflow",
+        error.TypeMismatch => "type mismatch",
+        error.OutOfRange => "index out of range",
+        error.UnknownWord => "unknown word",
+        error.UnknownVocab => "unknown vocabulary",
+        error.UndefinedWord => "word declared but not defined",
+        error.DivideByZero => "divide by zero",
+        error.CallDepth => "call depth exceeded",
+        error.Syntax => "syntax error",
+        error.UnterminatedString => "unterminated string",
+        error.FileFailed => "could not read the file",
+        error.Quit => "quit",
+        error.Failed => "failed",
+        error.OutOfMemory => "out of memory",
+        error.WriteFailed => "write failed",
+    };
+}

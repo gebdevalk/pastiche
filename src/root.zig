@@ -1,0 +1,56 @@
+//! Stolz: a small Factor-flavoured Forth.
+const std = @import("std");
+pub const vm = @import("vm.zig");
+pub const Vm = vm.Vm;
+pub const Value = vm.Value;
+pub const Error = vm.Error;
+pub const line = @import("line.zig");
+pub const Heap = vm.Heap;
+pub const coverage = vm.coverage;
+
+const prelude_src = @embedFile("prelude.fth");
+
+pub fn loadPrelude(v: *Vm) !void {
+    v.evalStatic(prelude_src) catch |e| {
+        std.debug.print("prelude failed: {s} near \'{s}\' (line {d})\n", .{ vm.errorMessage(e), v.err_token, lineOf(v.err_src, v.err_offset) });
+        return e;
+    };
+}
+
+fn lineOf(src: []const u8, off: usize) usize {
+    return std.mem.count(u8, src[0..@min(off, src.len)], "\n") + 1;
+}
+
+/// Evaluate `src`, printing any error to the VM's output. Returns false on error
+/// (after resetting the VM so it can keep going).
+pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
+    v.eval(src) catch |e| {
+        if (e == error.Quit) std.process.exit(0);
+        // a file says where: name:line:column
+        var where: [32]u8 = undefined;
+        const at: []const u8 = if (std.mem.eql(u8, name, "error")) "" else blk: {
+            const off = @min(v.err_offset, src.len);
+            const ln = std.mem.count(u8, src[0..off], "\n") + 1;
+            const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
+            break :blk std.fmt.bufPrint(&where, ":{d}:{d}", .{ ln, col }) catch "";
+        };
+        switch (e) {
+            error.UnknownWord, error.UndefinedWord => v.out.print(
+                "{s}{s}: {s}: '{s}'\n",
+                .{ name, at, vm.errorMessage(e), v.err_token },
+            ) catch {},
+            else => v.out.print(
+                "{s}{s}: {s} (near '{s}')\n",
+                .{ name, at, vm.errorMessage(e), v.err_token },
+            ) catch {},
+        }
+        v.reset();
+        return false;
+    };
+    return true;
+}
+
+test {
+    _ = @import("rational.zig");
+}
+pub const help = @import("help.zig");
