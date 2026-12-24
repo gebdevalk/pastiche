@@ -182,6 +182,24 @@ in an order that loads. It does not keep the values variables have now, nor code
 a definition, nor comments typed on their own line at the prompt. It writes over only a file
 that `save` wrote.
 
+## Debugging and timing
+
+An error inside a definition says where it was, innermost first, and what was left on the
+stack:
+
+    pstc<0> : inner 0 / ;  : outer inner 1 + ;
+    pstc<0> 1 2 5 outer
+    error: divide by zero (near 'outer')
+      in / ← inner ← outer
+      stack: 1 2
+
+`'( ) in q` is a quotation written in `q`. A word that ends by calling another is gone from
+the chain, as its frame is dropped before the call. The stack is still emptied after the
+report.
+
+`'( ... ) time` runs a quotation and prints how long it took. `.s` shows the stack, `see`
+the source of a word.
+
 ## Memory
 
 Memory is collected by itself as it grows. `gc` collects at once and `mem` gives the bytes in

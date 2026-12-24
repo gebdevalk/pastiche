@@ -168,6 +168,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `substr` | `( s start len -- sub )` | part of a string |
 | `sum` | `( arr -- n )` | the items added up |
 | `swap` | `( a b -- b a )` | exchange the top two |
+| `time` | `( quot -- )` | run it, then print how long it took |
 | `times` | `( n quot -- )` | run quot n times |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `tri` | `( x p q r -- ... )` | apply p, q and r to the same x |

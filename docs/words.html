@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/words.html" aria-current="page">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Words &middot; rendered 2026-12-24 16:32</p>
+<p class="stamp">Words &middot; rendered 2026-12-24 17:39</p>
 <h1 id="words">Words</h1>
 <p>Written by <code>docs/gen-words.py</code> from what <code>help</code>
 says.</p>
@@ -874,129 +874,134 @@ order</td>
 <td>exchange the top two</td>
 </tr>
 <tr class="odd">
+<td><code>time</code></td>
+<td><code>( quot -- )</code></td>
+<td>run it, then print how long it took</td>
+</tr>
+<tr class="even">
 <td><code>times</code></td>
 <td><code>( n quot -- )</code></td>
 <td>run quot n times</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>to</code></td>
 <td><code>( x -- )</code></td>
 <td><code>x to name</code> sets a local, making it the first time</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>tri</code></td>
 <td><code>( x p q r -- ... )</code></td>
 <td>apply p, q and r to the same x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>trim</code></td>
 <td><code>( str -- str )</code></td>
 <td>without blanks at either end</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>true</code></td>
 <td><code>( -- ? )</code></td>
 <td>truth</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>try</code></td>
 <td><code>( x -- x )</code></td>
 <td>in a definition: if x is an error, leave the word with it</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>tuck</code></td>
 <td></td>
 <td>copy the top item below the second</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>type</code></td>
 <td><code>( -- )</code></td>
 <td><code>type name</code> shows the inferred types of what a word takes
 and leaves</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>type-of</code></td>
 <td><code>( x -- kw )</code></td>
 <td>:Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or
 a struct's name</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>unbox</code></td>
 <td><code>( box -- x )</code></td>
 <td>what it holds</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>union:</code></td>
 <td><code>( -- )</code></td>
 <td><code>union: :Name variant :Kind bare ... ;</code> declares a tagged
 union and <code>Name.variant</code> words</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>unless</code></td>
 <td><code>( cond quot -- )</code></td>
 <td>run quot when cond is false</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>unuse:</code></td>
 <td><code>( -- )</code></td>
 <td><code>unuse: name</code> stops searching it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>use:</code></td>
 <td><code>( -- )</code></td>
 <td><code>use: name</code> searches a vocabulary's words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>values</code></td>
 <td><code>( map -- vec )</code></td>
 <td>the values, in the order of <code>keys</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>variable</code></td>
 <td><code>( "name" -- )</code></td>
 <td><code>variable name</code>: a box called name, holding 0</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>variant</code></td>
 <td><code>( x of -- union )</code></td>
 <td>what a <code>Name.variant</code> word runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>vocabs</code></td>
 <td><code>( -- )</code></td>
 <td>print the search order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>when</code></td>
 <td><code>( cond quot -- )</code></td>
 <td>Conditionals are quotation based</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>while</code></td>
 <td><code>( cond-quot body-quot -- )</code></td>
 <td>run the body for as long as the condition leaves true</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>words</code></td>
 <td><code>( -- )</code></td>
 <td>list the words in reach</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>write-file</code></td>
 <td><code>( text path -- ok|error )</code></td>
 <td>write a file</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>yield</code></td>
 <td><code>( -- )</code></td>
 <td>in a task: let the others that are due run first</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>{</code></td>
 <td><code>( -- )</code></td>
 <td>start a map, keys and values in turn: { :a 1 }</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>}</code></td>
 <td><code>( -- )</code></td>
 <td>end a map, or a struct</td>
