@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Pastiche language reference</title>
+  <style>
+    html {
+      color: #1a1a1a;
+      background-color: #fdfdfd;
+    }
+    body {
+      margin: 0 auto;
+      max-width: 36em;
+      padding-left: 50px;
+      padding-right: 50px;
+      padding-top: 50px;
+      padding-bottom: 50px;
+      hyphens: auto;
+      overflow-wrap: break-word;
+      text-rendering: optimizeLegibility;
+      font-kerning: normal;
+    }
+    @media (max-width: 600px) {
+      body {
+        font-size: 0.9em;
+        padding: 12px;
+      }
+      h1 {
+        font-size: 1.8em;
+      }
+    }
+    @media print {
+      html {
+        background-color: white;
+      }
+      body {
+        background-color: transparent;
+        color: black;
+        font-size: 12pt;
+      }
+      p, h2, h3 {
+        orphans: 3;
+        widows: 3;
+      }
+      h2, h3, h4 {
+        page-break-after: avoid;
+      }
+    }
+    p {
+      margin: 1em 0;
+    }
+    a {
+      color: #1a1a1a;
+    }
+    a:visited {
+      color: #1a1a1a;
+    }
+    img {
+      max-width: 100%;
+    }
+    svg {
+      height: auto;
+      max-width: 100%;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      margin-top: 1.4em;
+    }
+    h5, h6 {
+      font-size: 1em;
+      font-style: italic;
+    }
+    h6 {
+      font-weight: normal;
+    }
+    ol, ul {
+      padding-left: 1.7em;
+      margin-top: 1em;
+    }
+    li > ol, li > ul {
+      margin-top: 0;
+    }
+    blockquote {
+      margin: 1em 0 1em 1.7em;
+      padding-left: 1em;
+      border-left: 2px solid #e6e6e6;
+      color: #606060;
+    }
+    code {
+      font-family: Menlo, Monaco, Consolas, 'Lucida Console', monospace;
+      font-size: 85%;
+      margin: 0;
+      hyphens: manual;
+    }
+    pre {
+      margin: 1em 0;
+      overflow: auto;
+    }
+    pre code {
+      padding: 0;
+      overflow: visible;
+      overflow-wrap: normal;
+    }
+    .sourceCode {
+     background-color: transparent;
+     overflow: visible;
+    }
+    hr {
+      background-color: #1a1a1a;
+      border: none;
+      height: 1px;
+      margin: 1em 0;
+    }
+    table {
+      margin: 1em 0;
+      border-collapse: collapse;
+      width: 100%;
+      overflow-x: auto;
+      display: block;
+      font-variant-numeric: lining-nums tabular-nums;
+    }
+    table caption {
+      margin-bottom: 0.75em;
+    }
+    tbody {
+      margin-top: 0.5em;
+      border-top: 1px solid #1a1a1a;
+      border-bottom: 1px solid #1a1a1a;
+    }
+    th {
+      border-top: 1px solid #1a1a1a;
+      padding: 0.25em 0.5em 0.25em 0.5em;
+    }
+    td {
+      padding: 0.125em 0.5em 0.25em 0.5em;
+    }
+    header {
+      margin-bottom: 4em;
+      text-align: center;
+    }
+    #TOC li {
+      list-style: none;
+    }
+    #TOC ul {
+      padding-left: 1.3em;
+    }
+    #TOC > ul {
+      padding-left: 0;
+    }
+    #TOC a:not(:hover) {
+      text-decoration: none;
+    }
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <style>
+    :root { color-scheme: light dark; --ink: #1f2328; --paper: #ffffff; --soft: #f4f5f7; --line: #d8dce1; --link: #0b5cad; }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e4e6ea; --paper: #16181c; --soft: #21252b; --line: #363b43; --link: #79b8ff; }
+    }
+    html { background: var(--paper); color: var(--ink); }
+    body { font: 17px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    h1, h2, h3 { line-height: 1.25; }
+    h2 { margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+    a { color: var(--link); }
+    code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .9em; }
+    :not(pre) > code { background: var(--soft); padding: .1em .3em; border-radius: 3px; }
+    pre { background: var(--soft); padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+    div.sourceCode, pre.sourceCode { background: var(--soft); color: inherit; }
+    pre.sourceCode { padding: .8em 1em; }
+    pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
+    table { border-collapse: collapse; display: block; overflow-x: auto; }
+    th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+    nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
+  </style>
+</head>
+<body>
+<nav id="TOC" role="doc-toc">
+<ul>
+<li><a href="#pastiche-language-reference"
+id="toc-pastiche-language-reference">Pastiche language reference</a>
+<ul>
+<li><a href="#running" id="toc-running">Running</a></li>
+<li><a href="#values" id="toc-values">Values</a></li>
+<li><a href="#words-and-locals" id="toc-words-and-locals">Words and
+locals</a></li>
+<li><a href="#quotations-and-control"
+id="toc-quotations-and-control">Quotations and control</a></li>
+<li><a href="#types" id="toc-types">Types</a></li>
+<li><a href="#pure-words" id="toc-pure-words">Pure words</a></li>
+<li><a href="#errors" id="toc-errors">Errors</a></li>
+<li><a href="#text-and-input" id="toc-text-and-input">Text and
+input</a></li>
+<li><a href="#tasks" id="toc-tasks">Tasks</a></li>
+<li><a href="#vocabularies" id="toc-vocabularies">Vocabularies</a></li>
+<li><a href="#memory" id="toc-memory">Memory</a></li>
+</ul></li>
+</ul>
+</nav>
+<h1 id="pastiche-language-reference">Pastiche language reference</h1>
+<p>Pastiche is a stack language: words take their inputs from a stack
+and leave their results there. <code>3 4 + .</code> prints
+<code>7</code>. Every word is listed in <a
+href="words.html">words.md</a>; at the prompt <code>help name</code> and
+<code>apropos text</code> do the same.</p>
+<h2 id="running">Running</h2>
+<pre><code>pastiche                      a prompt
+pastiche a.pstc b.pstc          run files, in order
+pastiche -i a.pstc             run, then go on at the prompt
+pastiche a.pstc -- x y         `args` gives [ &quot;x&quot; &quot;y&quot; ]</code></pre>
+<p>A file that starts with <code>#!</code> is a script: all that follows
+its name is its arguments. <code>exit</code> ends the program with a
+status. An error in a file says <code>file:line:column</code> and ends
+with status 1.</p>
+<p><code>"path" load</code> runs another source file. A relative path is
+looked for beside the file that says <code>load</code>. Its
+<code>use:</code> and <code>in:</code> end with it.</p>
+<h2 id="values">Values</h2>
+<table>
+<thead>
+<tr class="header">
+<th>Write</th>
+<th>Type</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>42</code> <code>-7</code></td>
+<td><code>:Int</code></td>
+<td>whole number</td>
+</tr>
+<tr class="even">
+<td><code>1/4</code></td>
+<td><code>:Rat</code></td>
+<td>exact fraction</td>
+</tr>
+<tr class="odd">
+<td><code>0.5</code></td>
+<td><code>:Float</code></td>
+<td>decimal; arithmetic with one gives one, <code>exact</code> makes a
+fraction</td>
+</tr>
+<tr class="even">
+<td><code>true</code> <code>false</code></td>
+<td><code>:Bool</code></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>"text"</code></td>
+<td><code>:Str</code></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>:name</code></td>
+<td><code>:Kw</code></td>
+<td>keyword</td>
+</tr>
+<tr class="odd">
+<td><code>[ 1 2 3 ]</code></td>
+<td><code>:Vec</code></td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>{ :pitch 60 }</code></td>
+<td><code>:Map</code></td>
+<td>keys and values in turn</td>
+</tr>
+<tr class="odd">
+<td><code>'( dup * )</code></td>
+<td><code>:Quot</code></td>
+<td>quotation</td>
+</tr>
+<tr class="even">
+<td><code>error.name</code></td>
+<td><code>:Error</code></td>
+<td>an error</td>
+</tr>
+<tr class="odd">
+<td><code>ok</code></td>
+<td><code>:Ok</code></td>
+<td>done, with nothing to give</td>
+</tr>
+<tr class="even">
+<td><code>nil</code></td>
+<td><code>:Nil</code></td>
+<td>no value</td>
+</tr>
+</tbody>
+</table>
+<p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
+<code>[ 1 2 + ]</code> is <code>[3]</code>. <code>'[ 1 :a "x" ]</code>
+is data, read and not run. Comments are <code>\</code> to the end of the
+line, and <code>( a b -- c )</code>.</p>
+<p>Values never change. <code>conj</code>, <code>assoc</code>,
+<code>dissoc</code> and <code>pop-last</code> give a new vector or map
+that shares most of the old one. The exception is a box:
+<code>&lt;box&gt;</code> makes one, <code>@</code> reads it,
+<code>!</code> writes it and <code>+!</code> adds to it.
+<code>variable name</code> makes a named box and <code>constant</code> a
+named value. In collection words the collection lies deepest:
+<code>( vec i x -- vec' )</code>.</p>
+<h2 id="words-and-locals">Words and locals</h2>
+<pre><code>: square ( x -- y )  dup * ;
+:: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
+: twice  dup + to d  d ;
+: count  ( -- n )  0 to n  n 1 + to n  n ;</code></pre>
+<p><code>:: name ( a b -- c )</code> names the inputs, and
+<code>x to name</code> sets a local inside a word, making it the first
+time. A quotation reads the locals around it but cannot set them; share
+a box for that.</p>
+<h2 id="quotations-and-control">Quotations and control</h2>
+<p><code>'( ... )</code> holds code back; <code>call</code> runs it. A
+quotation reads the locals around it, with the value they had when it
+was made, and cannot set them. It names what it takes from the stack
+with a header, and <code>curry</code> puts a value in front of what it
+takes:</p>
+<pre><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
+[ 1 2 3 ] &#39;( x | x x * ) map .
+
+5 0 &gt; &#39;( &quot;yes&quot; ) &#39;( &quot;no&quot; ) if print
+3 0 &#39;( i . ) loop                      \ 0 1 2, `j` and `k` are the loops around
+3 &#39;( &quot;la &quot; print ) times
+[ 1 2 3 ] &#39;( 2 * ) map .              \ also filter, fold, each</code></pre>
+<p><code>when</code>, <code>unless</code>, <code>while</code>,
+<code>dip</code>, <code>keep</code>, <code>bi</code> and
+<code>tri</code> are in <a href="words.html">words.md</a>.</p>
+<h2 id="types">Types</h2>
+<p>A type is written <code>:Name</code>. <code>type-of</code> gives a
+value's type as a keyword.</p>
+<h3 id="structs">Structs</h3>
+<pre><code>struct: :Note  pitch :Num  dur :Num ;
+#Note{ 60 1/4 } .pitch .               \ 60
+#Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}</code></pre>
+<p>A field's kind is one of
+<code>:Num :Bool :Str :Kw :Vec :Map :Error :Any</code>.</p>
+<h3 id="tagged-unions">Tagged unions</h3>
+<pre><code>union: :Shape  circle :Num  square :Num  none ;</code></pre>
+<p>A variant has a value of a kind, or none. <code>Name.variant</code>
+makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
+<code>match</code> takes a map from variants to quotations and runs the
+one for the value, which gets what the variant carries:</p>
+<pre><code>: area ( shape -- n )
+    { :circle &#39;( dup * 3 * )  :square &#39;( dup * )  :none &#39;( 0 ) } match ;
+2 Shape.circle area .                  \ 12</code></pre>
+<p>Every variant needs an arm, unless <code>:else</code> takes the rest;
+its quotation gets the whole union. A missing arm, or one that names no
+variant, stops the program, whichever variant was matched.</p>
+<h3 id="what-is-checked">What is checked</h3>
+<p>A definition's types are inferred as it is made;
+<code>type name</code> shows them:</p>
+<pre><code>: square dup * ;  type square          \ square ( :Num -- :Num )</code></pre>
+<p>A definition that can never work is refused:
+<code>: bad "a" 1 + ;</code>. That covers struct fields, variants, the
+items of a vector when they are all of one kind, and quotations handed
+to <code>spawn</code> and <code>catch</code>. It is gradual: what cannot
+be followed is left unchecked, and <code>type</code> says why. Not
+checked: what boxes and maps hold, <code>match</code>, code at the
+prompt, and the <code>( a -- b )</code> you write.</p>
+<h2 id="pure-words">Pure words</h2>
+<pre><code>: cube  dup dup * * ; pure</code></pre>
+<p><code>pure</code> refuses the word just defined if anything it runs
+has an effect: output, input, files, time, tasks, chance or boxes. A
+quotation written in the word is checked too. One the word is handed is
+not: a pure word is as pure as the quotations it is given. The check is
+made once; redefining a word it calls does not repeat it.</p>
+<h2 id="errors">Errors</h2>
+<p>As in Zig, an error is a value with a name,
+<code>error.no-note</code>, and there are no exceptions. A word that can
+fail leaves its result or an error; with nothing to give it leaves
+<code>ok</code>.</p>
+<pre><code>:: announce ( path -- ok )  path read-file try  print  ok ;
+&quot;no-such-file&quot; announce  &#39;( drop &quot;nothing to read\n&quot; print ) catch</code></pre>
+<p><code>try</code> leaves the word at once when the top is an error,
+keeping the stack as it is, and drops an <code>ok</code>. It stands
+directly in a definition, not in <code>'( )</code> or <code>[ ]</code>.
+<code>catch</code> replaces an error by what its quotation gives, drops
+an <code>ok</code>, and leaves other values alone.</p>
+<p><code>read-file</code>, <code>write-file</code>,
+<code>append-file</code>, <code>read-line</code> and
+<code>str&gt;int</code> leave errors. A mistake in the program (a wrong
+type, an empty stack, an index out of range, <code>fail</code>) stops
+it.</p>
+<h2 id="text-and-input">Text and input</h2>
+<p><code>concat</code>, <code>substr</code>, <code>split</code>,
+<code>join</code>, <code>trim</code>, <code>lines</code>,
+<code>starts-with?</code>, <code>&gt;str</code> and
+<code>str&gt;int</code> work on strings. <code>length</code> and
+<code>substr</code> count bytes. <code>read-line</code> gives a line of
+input, or <code>error.end-of-input</code>:</p>
+<pre><code>: echo ( -- )  read-line dup error? &#39;( drop ) &#39;( print cr echo ) if ;</code></pre>
+<h2 id="tasks">Tasks</h2>
+<p><code>spawn</code> makes a task of a quotation and
+<code>run-tasks</code> runs the tasks until each has ended:</p>
+<pre><code>&#39;( 4 &#39;( &quot;kick &quot; print 500 sleep ) times ) spawn
+&#39;( 8 &#39;( &quot;hat &quot; print 250 sleep ) times ) spawn
+run-tasks</code></pre>
+<p>A task starts with an empty stack (<code>curry</code> hands it
+values); tasks share through boxes. They take turns at
+<code>yield</code>, <code>sleep</code> and <code>sleep-until</code>, and
+one that runs for more than a millisecond is interrupted between loop
+passes or at a word's last call. In a task <code>sleep</code> counts
+from when the task last meant to wake, so voices do not drift. An error
+ends the task it happens in; the others go on.</p>
+<p>A word whose last act is to call a word takes no extra depth, so it
+may call itself for ever.</p>
+<h2 id="vocabularies">Vocabularies</h2>
+<p><code>in: name</code> puts new words in a vocabulary,
+<code>use: name</code> searches one, <code>unuse:</code> stops.
+<code>vocab/word</code> names a word of any vocabulary, and after
+<code>refer vocab as k</code> so does <code>k/word</code>.
+<code>private</code>, and <code>&lt;private ... private&gt;</code>, keep
+words from being exported. <code>use: math</code> brings in the
+mathematical words.</p>
+<h2 id="memory">Memory</h2>
+<p>Memory is collected by itself as it grows. <code>gc</code> collects
+at once and <code>mem</code> gives the bytes in use.</p>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<style>
+  :root { color-scheme: light dark; --ink: #1f2328; --paper: #ffffff; --soft: #f4f5f7; --line: #d8dce1; --link: #0b5cad; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e4e6ea; --paper: #16181c; --soft: #21252b; --line: #363b43; --link: #79b8ff; }
+  }
+  html { background: var(--paper); color: var(--ink); }
+  body { font: 17px/1.55 system-ui, sans-serif; max-width: 50rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1, h2, h3 { line-height: 1.25; }
+  h2 { margin-top: 2.2em; border-bottom: 1px solid var(--line); padding-bottom: .25em; }
+  a { color: var(--link); }
+  code, pre { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .9em; }
+  :not(pre) > code { background: var(--soft); padding: .1em .3em; border-radius: 3px; }
+  pre { background: var(--soft); padding: .8em 1em; border-radius: 6px; overflow-x: auto; }
+  div.sourceCode, pre.sourceCode { background: var(--soft); color: inherit; }
+  pre.sourceCode { padding: .8em 1em; }
+  pre.text { background: none; border-left: 3px solid var(--line); border-radius: 0; margin-top: -.4em; }
+  table { border-collapse: collapse; display: block; overflow-x: auto; }
+  th, td { border: 1px solid var(--line); padding: .3em .6em; text-align: left; vertical-align: top; }
+  nav#TOC { background: var(--soft); border-radius: 6px; padding: .2em 1em; }
+</style>

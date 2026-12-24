@@ -14,7 +14,7 @@ Source files end in `.pstc`. `pastiche file.pstc` runs a file (an error says `fi
 `pastiche -i file.pstc` runs the file and goes on at the prompt. Needs Zig 0.16 and, unless built
 with `-Dreadline=false`, GNU readline (which is GPL).
 
-The [language reference](docs/reference.md) says how it works, and [docs/words.md](docs/words.md)
+Start with the [tutorial](docs/tutorial.md). The [language reference](docs/reference.md) says how it works, and [docs/words.md](docs/words.md)
 lists every word.
 
 ## The language
