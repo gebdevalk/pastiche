@@ -896,3 +896,10 @@ test "pure refuses a word that has an effect" {
     try expectErr(error.Failed, "variable n : f n @ ; pure");
     try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
 }
+
+test "words written in the language, and the names types may not take" {
+    try expectOut("true false false true ", "\"abc\" \"ab\" starts-with? . \"abc\" \"b\" starts-with? . \"a\" \"ab\" starts-with? . \"a\" \"\" starts-with? .");
+    try expectOut("[1 2] true {} ", "{ :a 1 :b 2 } values sort . error.x error? . <map> .");
+    try expectErr(error.Syntax, "struct: :Num a :Num ;");
+    try expectErr(error.Syntax, "union: :Error a ;");
+}

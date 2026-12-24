@@ -21,9 +21,9 @@ const clean: std.StaticStringMap(void) = .initComptime(blk: {
         "while",  "loop",         "+loop",     "i",             "j",           "k",       "curry",
         "length", "concat",       "substr",    ">str",          "str>int",     "mark",    "mark>vec",
         "mark>map", "mark>struct", "field",    "variant",       "match",       "nth",     "conj",
-        "pop-last", "assoc",      ">kw",       "kw>str",        "str-loose",   "starts-with?",
-        "type-of", "<map>",       ">map",      "at",            "dissoc",      "keys",    "values",
-        "fail",   "catch",        "error?",    "ok",            "split",       "join",    "trim",
+        "pop-last", "assoc",      ">kw",       "kw>str",        "str-loose",   
+        "type-of", ">map",      "at",            "dissoc",      "keys",    
+        "fail",   "catch",        "ok",            "split",       "join",    "trim",
     };
     var out: [names.len]struct { []const u8 } = undefined;
     for (&out, names) |*o, n| o.* = .{n};

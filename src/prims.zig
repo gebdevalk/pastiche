@@ -93,15 +93,12 @@ const table = [_]Entry{
     .{ ">kw", toKw },
     .{ "kw>str", kwToStr },
     .{ "str-loose", strLoose },
-    .{ "starts-with?", startsWith },
     .{ "type-of", typeOf },
     // maps: they never change
-    .{ "<map>", newMap },
     .{ ">map", toMap },
     .{ "at", at },
     .{ "dissoc", dissoc },
     .{ "keys", keys },
-    .{ "values", values },
     // defining words
     .{ "define", define },
     .{ "immediate", immediateP },
@@ -130,7 +127,6 @@ const table = [_]Entry{
     .{ "run-tasks", runTasks },
     // errors are values
     .{ "catch", catchP },
-    .{ "error?", errorQ },
     .{ "ok", okP },
     // text, input, the program
     .{ "split", splitP },
@@ -186,6 +182,13 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
     if (written.len < 2 or written[0] != ':' or !std.ascii.isUpper(written[1])) {
         vm.err_token = "a type is written :Name, as in struct: :Note";
         return error.Syntax;
+    }
+    // the built-in kinds' names are taken: `type-of` gives them
+    for (std.enums.values(vm_mod.records.FieldKind)) |k| {
+        if (std.mem.eql(u8, vm_mod.records.typeName(k), written[1..])) return error.Syntax;
+    }
+    for ([_][]const u8{ "Box", "Record", "Word", "Quot", "Nil", "Int", "Rat", "Float", "Ok", "None" }) |taken| {
+        if (std.mem.eql(u8, taken, written[1..])) return error.Syntax;
     }
     return vm.a.dupe(u8, written[1..]);
 }
@@ -1019,10 +1022,6 @@ fn mapOf(vm: *Vm, items: []const Value) Error!Value {
     }
     return mapValue(vm, m);
 }
-/// ( -- map )
-fn newMap(vm: *Vm) Error!void {
-    try vm.push(try mapValue(vm, .empty));
-}
 /// ( { k1 v1 k2 v2 ... } -- map )
 fn toMap(vm: *Vm) Error!void {
     try vm.push(try mapOf(vm, try itemsOf(vm, try popVec(vm))));
@@ -1100,10 +1099,6 @@ fn side(vm: *Vm, comptime field: enum { key, value }) Error!void {
 /// ( map -- vec )
 fn keys(vm: *Vm) Error!void {
     try side(vm, .key);
-}
-/// ( map -- vec )
-fn values(vm: *Vm) Error!void {
-    try side(vm, .value);
 }
 // -------------------------------------------------------- defining words --
 
@@ -1249,12 +1244,6 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( s prefix -- ? )
-fn startsWith(vm: *Vm) Error!void {
-    const p = try vm.popStr();
-    const s = try vm.popStr();
-    try vm.push(.{ .boolean = std.mem.startsWith(u8, s, p) });
-}
 /// ( x -- kw )  :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
@@ -1298,10 +1287,6 @@ fn catchP(vm: *Vm) Error!void {
         .ok => _ = try vm.pop(),
         else => {},
     }
-}
-/// ( x -- ? )
-fn errorQ(vm: *Vm) Error!void {
-    try vm.push(.{ .boolean = try vm.pop() == .@"error" });
 }
 
 /// ( text path -- )  write a file
