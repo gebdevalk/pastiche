@@ -49,7 +49,7 @@ again) and inner lists, as `'[ ]` or `( )`.
 Names are case sensitive. A type is written with a capital (`Num`, `Note`), so it is never
 mistaken for a word, a field or a type still unknown (`a`, `b`).
 
-**Structs** have named fields of a declared kind (`Num Bool Str Kw Vec Map Any`). `.pitch` reads a
+**Structs** have named fields of a declared kind (`Num Bool Str Kw Vec Map Error Any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
@@ -70,6 +70,21 @@ never cut in two. An error ends the task it happens in, and the others go on.
 
 A word whose last act is to call a word takes no extra depth, so a voice may be written as a
 word that calls itself.
+
+### Errors
+
+As in Zig, an error is a value with a name and nothing more, `error.no-note`, and there are no
+exceptions: a word that can fail returns either its result or an error. `try` passes an error
+on by leaving the word, and `catch` puts a value in its place:
+
+    :: load ( path -- text ) path read-file try  "loaded\n" print ;
+    "song.txt" load  '( drop "" ) catch
+
+`try` goes directly in a definition, not inside `'( )` or `[ ]`, and leaves the stack as it is,
+so keep what you still need in locals. `error?` asks whether a value is an error.
+
+`read-file` returns errors. A mistake in the program (a wrong type, an empty stack, an index
+out of range, `fail`) still stops it, as a panic does in Zig; in a task it ends that task.
 
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
 acos atan atan2 sinh cosh tanh hypot gamma ceiling trunc pi tau e`. From exact numbers a result is
@@ -93,7 +108,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `Num Bool Str Kw Vec Box Map Record Word Quot`. What vectors, boxes and maps hold is not
+- The kinds are `Num Bool Str Kw Vec Box Map Record Word Quot Error`. What vectors, boxes and maps hold is not
   tracked; there are no `union`s yet.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.

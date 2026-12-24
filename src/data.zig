@@ -62,6 +62,7 @@ pub fn feed(vm: *Vm, tok: Token) Error!void {
     if (std.mem.eql(u8, w, "false")) return emitValue(vm, .{ .boolean = false });
     if (std.mem.eql(u8, w, "./.")) return emitValue(vm, vm.data.last orelse return error.Syntax);
     if (w.len > 1 and w[0] == ':') return emitValue(vm, .{ .kw = try vm.intern(w[1..]) });
+    if (w.len > 6 and std.mem.startsWith(u8, w, "error.")) return emitValue(vm, .{ .@"error" = try vm.intern(w[6..]) });
     if (std.fmt.parseInt(i64, w, 10)) |n| return emitValue(vm, .{ .int = n }) else |_| {}
     if (rational.decimal(w)) |x| return emitValue(vm, .{ .float = x });
     if (rational.parse(w)) |f| return emitValue(vm, .{ .rat = try rational.make(f.n, f.d) });

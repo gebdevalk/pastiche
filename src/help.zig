@@ -130,7 +130,10 @@ const kernel = [_]Entry{
     .{ "spawn", "( quot -- )  a new task that will run quot, with stacks of its own" },
     .{ "yield", "( -- )  in a task: let the others that are due run first" },
     .{ "run-tasks", "( -- )  run the spawned tasks until each has come to its end" },
-    .{ "read-file", "( path -- text )  a whole file" },
+    .{ "try", "( x -- x )  in a definition: if x is an error, leave the word with it" },
+    .{ "catch", "( x quot -- x' )  if x is an error, quot ( err -- value ) gives a value for it" },
+    .{ "error?", "( x -- ? )  is it an error, `error.name`" },
+    .{ "read-file", "( path -- text )  a whole file, or an error such as error.file-not-found" },
     .{ "write-file", "( text path -- )  write a file" },
     .{ "append-file", "( text path -- )  add to the end of a file" },
 };

@@ -64,6 +64,9 @@ pub const Value = union(enum) {
     /// An interned keyword (`:seq`): the same name is always the same pointer,
     /// so equality and hashing are on the address.
     kw: []const u8,
+    /// An error, as in Zig: a name and nothing more (`error.file-not-found`). Words
+    /// return it like any value; names are interned as keywords are.
+    @"error": []const u8,
     word: *Word,
     nil,
 };
@@ -137,6 +140,7 @@ pub fn valuesEqual(a: Value, b: Value) bool {
         .boolean => |x| b == .boolean and b.boolean == x,
         .str => |x| b == .str and std.mem.eql(u8, x, b.str),
         .kw => |x| b == .kw and b.kw.ptr == x.ptr,
+        .@"error" => |x| b == .@"error" and b.@"error".ptr == x.ptr,
         .word => |x| b == .word and b.word == x,
         .quot => |x| b == .quot and b.quot == x,
         .box => |x| b == .box and b.box == x,
@@ -176,6 +180,8 @@ pub const Code = struct {
 
 pub const Op = union(enum) {
     push: Value,
+    /// `try`: leave the definition if an error is on top
+    @"try",
     call: *Word,
     local_get: u32,
     local_set: u32,
@@ -550,6 +556,9 @@ pub const Vm = struct {
                         ip += 1;
                         switch (op) {
                             .push => |v| try self.push(v),
+                            .@"try" => if (try self.peek() == .@"error") {
+                                ip = @intCast(ops.len);
+                            },
                             .call => |w| {
                                 if (coverage.enabled) w.hits.* += 1;
                                 f.ip = ip;
@@ -856,6 +865,7 @@ pub const Vm = struct {
                 return self.emit(.{ .local_set = idx });
         }
         if (w.len > 1 and w[0] == ':') return self.emit(.{ .push = .{ .kw = try self.intern(w[1..]) } });
+        if (w.len > 6 and std.mem.startsWith(u8, w, "error.")) return self.emit(.{ .push = .{ .@"error" = try self.intern(w[6..]) } });
         // An unknown token that starts or ends with a one-character immediate
         // word of a vocabulary  is
         // that word next to the rest, as if written with a space.
@@ -879,6 +889,16 @@ pub const Vm = struct {
     pub fn openBrace(self: *Vm, b: Brace) Error!void {
         try self.braces.append(self.a, b);
         try self.emit(.{ .call = self.kernel.words.get("mark").? });
+    }
+
+    /// `try` stands in a definition's own body, so that leaving it leaves the word.
+    pub fn compileTry(self: *Vm) Error!void {
+        const body = self.builders.getLastOrNull();
+        if (body == null or body.?.kind != .def or self.braces.items.len != body.?.braces) {
+            self.err_token = "try goes directly in a definition, not in '( ) or [ ]";
+            return error.Syntax;
+        }
+        try self.emit(.@"try");
     }
 
     /// `]` closes a vector; `}` a map or a struct
@@ -1120,6 +1140,7 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeByte('}');
         },
         .kw => |k| try w.print(":{s}", .{k}),
+        .@"error" => |n| try w.print("error.{s}", .{n}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
         .nil => try w.writeAll("nil"),
     }
