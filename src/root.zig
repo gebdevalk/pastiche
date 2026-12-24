@@ -34,7 +34,10 @@ pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
             const col = off - (if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0) + 1;
             break :blk std.fmt.bufPrint(&where, ":{d}:{d}", .{ ln, col }) catch "";
         };
-        switch (e) {
+        if (v.type_note.len > 0) {
+            v.out.print("{s}{s}: type mismatch in '{s}': {s}\n", .{ name, at, v.err_token, v.type_note }) catch {};
+            v.type_note = "";
+        } else switch (e) {
             error.UnknownWord, error.UndefinedWord => v.out.print(
                 "{s}{s}: {s}: '{s}'\n",
                 .{ name, at, vm.errorMessage(e), v.err_token },
@@ -52,5 +55,7 @@ pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
 
 test {
     _ = @import("rational.zig");
+    _ = @import("pvec.zig");
+    _ = @import("pmap.zig");
 }
 pub const help = @import("help.zig");

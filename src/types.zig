@@ -1,0 +1,686 @@
+//! Type inference, first stage. A definition is run over types instead of values:
+//! the words it calls are followed into their bodies, so a combinator is checked with
+//! the quotations it is actually given.
+//!
+//! It is gradual. A definition is refused only for a mistake it is certain of; where the
+//! types cannot be followed (`define`, `pick` with a computed number, branches that leave
+//! different stacks, recursion with no way out) the word is left unchecked and runs as
+//! it always did. What a vector, box or map holds is not tracked.
+const std = @import("std");
+const vm_mod = @import("vm.zig");
+const Vm = vm_mod.Vm;
+const Value = vm_mod.Value;
+const Word = vm_mod.Word;
+const Code = vm_mod.Code;
+const records = vm_mod.records;
+
+pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot };
+
+/// What stopped an inference.
+const Stop = error{
+    /// two types that can never be the same
+    Clash,
+    /// more than can be followed: not an error
+    Unknown,
+    /// this path never comes back (`fail`, or the word calling itself)
+    Diverge,
+    OutOfMemory,
+};
+
+/// bounds on following words into words
+const max_depth = 64;
+const max_steps = 20_000;
+
+const Quot = struct { code: *const Code, curried: []const Item };
+
+/// a value on the abstract stack
+const Item = struct {
+    ty: u32,
+    quot: ?Quot = null,
+    /// a number written in the source, for `pick`
+    lit: ?i64 = null,
+    /// a keyword written in the source, for a field name
+    name: ?[]const u8 = null,
+    /// which struct it is, when that is known
+    of: ?*const records.Type = null,
+};
+
+/// a type variable: bound to another one, or possibly to a kind
+const Var = struct { parent: u32, kind: ?Kind };
+
+const State = struct {
+    stack: std.ArrayList(Item) = .empty,
+    rstack: std.ArrayList(Item) = .empty,
+    /// stack heights at each open `{`
+    marks: std.ArrayList(usize) = .empty,
+    /// how many of the inputs this path has taken
+    used: usize = 0,
+};
+
+pub const Effect = struct {
+    in: []const ?Kind,
+    out: []const ?Kind,
+    /// the variable of each, so the same unknown type gets the same letter
+    in_vars: []const u32,
+    out_vars: []const u32,
+
+    pub fn write(e: Effect, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        var names: [26]u32 = undefined;
+        var n: usize = 0;
+        try w.writeByte('(');
+        for (e.in, e.in_vars) |k, v| try writeType(w, k, v, &names, &n);
+        try w.writeAll(" --");
+        for (e.out, e.out_vars) |k, v| try writeType(w, k, v, &names, &n);
+        try w.writeAll(" )");
+    }
+
+    fn writeType(w: *std.Io.Writer, k: ?Kind, v: u32, names: *[26]u32, n: *usize) std.Io.Writer.Error!void {
+        try w.writeByte(' ');
+        if (k) |kind| return w.writeAll(@tagName(kind));
+        const i = std.mem.indexOfScalar(u32, names[0..n.*], v) orelse blk: {
+            if (n.* == names.len) return w.writeByte('_');
+            names[n.*] = v;
+            n.* += 1;
+            break :blk n.* - 1;
+        };
+        try w.writeByte('a' + @as(u8, @intCast(i)));
+    }
+};
+
+pub const Result = union(enum) {
+    effect: Effect,
+    /// why it could not be inferred
+    unknown: []const u8,
+    /// why it cannot work
+    clash: []const u8,
+};
+
+const Checker = struct {
+    vm: *Vm,
+    a: std.mem.Allocator,
+    vars: std.ArrayList(Var) = .empty,
+    inputs: std.ArrayList(Item) = .empty,
+    state: State = .{},
+    active: std.ArrayList(*const Word) = .empty,
+    depth: usize = 0,
+    steps: usize = 0,
+    why: []const u8 = "",
+    /// a loop or a branch ran between brackets, so how much lies there is not known
+    loose: bool = false,
+
+    // ---- types ----
+
+    fn fresh(c: *Checker, kind: ?Kind) Stop!u32 {
+        const i: u32 = @intCast(c.vars.items.len);
+        try c.vars.append(c.a, .{ .parent = i, .kind = kind });
+        return i;
+    }
+
+    fn item(c: *Checker, kind: ?Kind) Stop!Item {
+        return .{ .ty = try c.fresh(kind) };
+    }
+
+    fn find(c: *Checker, v: u32) u32 {
+        var i = v;
+        while (c.vars.items[i].parent != i) i = c.vars.items[i].parent;
+        return i;
+    }
+
+    fn kindOf(c: *Checker, v: u32) ?Kind {
+        return c.vars.items[c.find(v)].kind;
+    }
+
+    fn clash(c: *Checker, want: Kind, got: Kind) Stop {
+        c.why = try std.fmt.allocPrint(c.a, "expected {s}, found {s}", .{ @tagName(want), @tagName(got) });
+        return error.Clash;
+    }
+
+    fn need(c: *Checker, v: u32, kind: Kind) Stop!void {
+        const r = c.find(v);
+        if (c.vars.items[r].kind) |k| {
+            if (k != kind) return c.clash(kind, k);
+        } else c.vars.items[r].kind = kind;
+    }
+
+    /// Either of two kinds will do; which one is left open if it is not known.
+    fn oneOf(c: *Checker, v: u32, x: Kind, y: Kind) Stop!void {
+        const k = c.kindOf(v) orelse return;
+        if (k == x or k == y) return;
+        c.why = try std.fmt.allocPrint(c.a, "expected {s} or {s}, found {s}", .{ @tagName(x), @tagName(y), @tagName(k) });
+        return error.Clash;
+    }
+
+    fn noField(c: *Checker, t: *const records.Type, name: []const u8) Stop {
+        c.why = try std.fmt.allocPrint(c.a, "{s} has no field {s}", .{ t.name, name });
+        return error.Clash;
+    }
+
+    fn unify(c: *Checker, x: u32, y: u32) Stop!void {
+        const a = c.find(x);
+        const b = c.find(y);
+        if (a == b) return;
+        if (c.vars.items[b].kind) |k| try c.need(a, k);
+        c.vars.items[b].parent = a;
+    }
+
+    fn giveUp(c: *Checker, why: []const u8) Stop {
+        c.why = why;
+        return error.Unknown;
+    }
+
+    // ---- the abstract stack ----
+
+    fn push(c: *Checker, x: Item) Stop!void {
+        try c.state.stack.append(c.a, x);
+    }
+
+    /// Below what the word has pushed lie its inputs, found as they are taken.
+    fn pop(c: *Checker) Stop!Item {
+        if (c.state.stack.pop()) |x| return x;
+        if (c.state.marks.items.len != 0) return c.giveUp("an array takes from below its `{`");
+        if (c.state.used == c.inputs.items.len) {
+            if (c.inputs.items.len == 64) return c.giveUp("too many inputs");
+            try c.inputs.append(c.a, try c.item(null));
+        }
+        defer c.state.used += 1;
+        return c.inputs.items[c.state.used];
+    }
+
+    fn popKind(c: *Checker, kind: Kind) Stop!Item {
+        const x = try c.pop();
+        try c.need(x.ty, kind);
+        return x;
+    }
+
+    /// `n n -- n` and the like: letters name kinds, `.` is anything
+    fn signature(c: *Checker, sig: []const u8) Stop!void {
+        const mid = std.mem.indexOf(u8, sig, "--").?;
+        var i = mid;
+        while (i > 0) {
+            i -= 1;
+            if (sig[i] == ' ') continue;
+            const x = try c.pop();
+            if (kindLetter(sig[i])) |k| try c.need(x.ty, k);
+        }
+        for (sig[mid + 2 ..]) |ch| if (ch != ' ') try c.push(try c.item(kindLetter(ch)));
+    }
+
+    // ---- running code ----
+
+    fn literal(c: *Checker, v: Value) Stop!Item {
+        return switch (v) {
+            .int => |n| .{ .ty = try c.fresh(.num), .lit = n },
+            .rat, .float => c.item(.num),
+            .boolean => c.item(.bool),
+            .str => c.item(.str),
+            .kw => |k| .{ .ty = try c.fresh(.kw), .name = k },
+            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type },
+            .vec => c.item(.vec),
+            .box => c.item(.box),
+            .map => c.item(.map),
+            .word => c.item(.word),
+            // nil stands for "none" of anything
+            .nil => c.item(null),
+            .quot => |q| blk: {
+                const curried = try c.a.alloc(Item, q.curried.len);
+                for (curried, q.curried) |*x, y| x.* = try c.literal(y);
+                break :blk .{ .ty = try c.fresh(.quot), .quot = .{ .code = q.code, .curried = curried } };
+            },
+        };
+    }
+
+    fn runCode(c: *Checker, code: *const Code) Stop!void {
+        if (c.depth == max_depth) return c.giveUp("nested too deeply to follow");
+        c.depth += 1;
+        defer c.depth -= 1;
+        const locals = try c.a.alloc(?Item, code.nslots);
+        @memset(locals, null);
+        for (code.ops) |op| {
+            c.steps += 1;
+            if (c.steps > max_steps) return c.giveUp("too much to follow");
+            switch (op) {
+                .push => |v| try c.push(try c.literal(v)),
+                .local_get => |i| {
+                    if (i >= locals.len) return c.giveUp("a local from outside");
+                    try c.push(locals[i] orelse try c.item(null));
+                },
+                .local_set => |i| {
+                    if (i >= locals.len) return c.giveUp("a local from outside");
+                    locals[i] = try c.pop();
+                },
+                .call => |w| try c.callWord(w),
+            }
+        }
+    }
+
+    fn apply(c: *Checker, q: Item) Stop!void {
+        try c.need(q.ty, .quot);
+        const known = q.quot orelse return c.giveUp("it runs a quotation that is not known here");
+        for (known.curried) |x| try c.push(x);
+        try c.runCode(known.code);
+    }
+
+    fn callWord(c: *Checker, w: *Word) Stop!void {
+        for (c.active.items) |x| if (x == w) return error.Diverge;
+        switch (w.impl) {
+            .prim => return c.primitive(w),
+            .code => |code| {
+                try c.active.append(c.a, w);
+                defer _ = c.active.pop();
+                try c.runCode(code);
+            },
+            .closure => |cl| {
+                try c.active.append(c.a, w);
+                defer _ = c.active.pop();
+                for (cl.curried) |v| try c.push(try c.literal(v));
+                try c.runCode(cl.code);
+            },
+            .undefined, .immediate => return c.giveUp("it calls a word that is not defined yet"),
+        }
+    }
+
+    // ---- branches and loops ----
+
+    fn save(c: *Checker) Stop!struct { State, []Var } {
+        return .{ .{
+            .stack = try c.state.stack.clone(c.a),
+            .rstack = try c.state.rstack.clone(c.a),
+            .marks = try c.state.marks.clone(c.a),
+            .used = c.state.used,
+        }, try c.a.dupe(Var, c.vars.items) };
+    }
+
+    /// Back to the bindings of `vars`; variables made since stay.
+    fn unbind(c: *Checker, vars: []const Var) void {
+        @memcpy(c.vars.items[0..vars.len], vars);
+        // an input first met on one path is as free on the next
+        for (c.inputs.items) |x| if (x.ty >= vars.len) {
+            c.vars.items[x.ty] = .{ .parent = x.ty, .kind = null };
+        };
+    }
+
+    fn isInput(c: *const Checker, v: u32) bool {
+        for (c.inputs.items) |x| if (x.ty == v) return true;
+        return false;
+    }
+
+    /// Give a path that took fewer inputs the ones another path took.
+    fn level(c: *Checker, s: *State, used: usize) Stop!void {
+        while (s.used < used) : (s.used += 1) try s.stack.insert(c.a, 0, c.inputs.items[s.used]);
+    }
+
+    /// Either branch may run: only what both agree on holds afterwards. A branch that
+    /// cannot work is taken to be one that is never taken; if neither can, it is an error.
+    fn branch(c: *Checker, then: Item, other: Item) Stop!void {
+        const before, const vars = try c.save();
+        var ends: [2]?State = .{ null, null };
+        var bound: [2][]Var = undefined;
+        var failed: ?Stop = null;
+        var why: []const u8 = "";
+        for ([_]Item{ then, other }, 0..) |q, i| {
+            c.unbind(vars);
+            c.state = .{
+                .stack = try before.stack.clone(c.a),
+                .rstack = try before.rstack.clone(c.a),
+                .marks = try before.marks.clone(c.a),
+                .used = before.used,
+            };
+            if (c.apply(q)) {
+                ends[i] = c.state;
+                bound[i] = try c.a.dupe(Var, c.vars.items);
+            } else |e| switch (e) {
+                error.Clash => {
+                    failed = e;
+                    why = c.why;
+                },
+                error.Diverge => if (failed == null) {
+                    failed = e;
+                },
+                else => return e,
+            }
+        }
+        c.unbind(vars);
+        if (ends[0] == null and ends[1] == null) {
+            c.why = why;
+            return failed.?;
+        }
+        // one way only
+        for (0..2) |i| if (ends[i] == null) {
+            const o = 1 - i;
+            @memcpy(c.vars.items[0..bound[o].len], bound[o]);
+            c.state = ends[o].?;
+            return;
+        };
+        var x = ends[0].?;
+        var y = ends[1].?;
+        const used = @max(x.used, y.used);
+        try c.level(&x, used);
+        try c.level(&y, used);
+        if (x.stack.items.len != y.stack.items.len) return c.giveUp("its branches leave different numbers of values");
+        if (x.rstack.items.len != y.rstack.items.len or x.marks.items.len != y.marks.items.len)
+            return c.giveUp("its branches leave `>r` or `{` differently");
+        // what both branches bound a variable to
+        for (c.vars.items, 0..) |*v, i| {
+            if ((i >= vars.len and !c.isInput(@intCast(i))) or v.parent != i or v.kind != null) continue;
+            const k = kindIn(bound[0], @intCast(i)) orelse continue;
+            if (kindIn(bound[1], @intCast(i)) == k) v.kind = k;
+        }
+        for (x.stack.items, y.stack.items) |*p, q| {
+            const same = c.find(p.ty) == c.find(q.ty);
+            if (same and sameQuot(p.*, q)) continue;
+            const kp = kindIn(bound[0], p.ty);
+            const kq = kindIn(bound[1], q.ty);
+            p.* = .{
+                .ty = if (same) p.ty else try c.fresh(if (kp == kq) kp else null),
+                .quot = if (sameQuot(p.*, q)) p.quot else null,
+            };
+        }
+        c.state = x;
+    }
+
+    /// One pass of a loop body, which must leave the stack as high as it found it. It
+    /// may run no times at all, so what it binds is forgotten.
+    fn pass(c: *Checker, q: Item, gives: usize) Stop!void {
+        const height = c.state.stack.items.len;
+        const used = c.state.used;
+        try c.apply(q);
+        const taken = c.state.used - used;
+        // between brackets the count does not matter: they collect what there is
+        if (c.state.marks.items.len != 0 and c.state.stack.items.len > height + taken + gives) {
+            c.state.stack.shrinkRetainingCapacity(height + taken + gives);
+            c.loose = true;
+        }
+        if (c.state.stack.items.len != height + taken + gives)
+            return c.giveUp("a loop body changes how many values there are");
+    }
+
+    fn loop(c: *Checker, body: Item) Stop!void {
+        try c.need(body.ty, .quot);
+        const before, const vars = try c.save();
+        try c.pass(body, 0);
+        const used = c.state.used;
+        c.unbind(vars);
+        c.state = before;
+        try c.level(&c.state, used);
+    }
+
+    // ---- primitives ----
+
+    fn primitive(c: *Checker, w: *Word) Stop!void {
+        const name = w.name;
+        if (c.vm.kernel.words.get(name) != w) {
+            if (c.vm.vocabs.get("math")) |m| if (m.words.get(name) == w)
+                return c.signature(math_sigs.get(name) orelse "n -- n");
+            return c.giveUp("it calls a primitive with no known type");
+        }
+        if (sigs.get(name)) |s| return c.signature(s);
+        const op = ops.get(name) orelse return c.giveUp(try std.fmt.allocPrint(c.a, "`{s}` cannot be typed", .{name}));
+        switch (op) {
+            .dup => {
+                const x = try c.pop();
+                try c.push(x);
+                try c.push(x);
+            },
+            .drop => _ = try c.pop(),
+            .swap => {
+                const b = try c.pop();
+                const a = try c.pop();
+                try c.push(b);
+                try c.push(a);
+            },
+            .over => {
+                const b = try c.pop();
+                const a = try c.pop();
+                try c.push(a);
+                try c.push(b);
+                try c.push(a);
+            },
+            .pick => {
+                const n = (try c.popKind(.num)).lit orelse return c.giveUp("`pick` with a computed number");
+                if (n < 0 or n > 32) return c.giveUp("`pick` too far down");
+                var held: [33]Item = undefined;
+                const count: usize = @intCast(n + 1);
+                for (held[0..count]) |*x| x.* = try c.pop();
+                var i = count;
+                while (i > 0) {
+                    i -= 1;
+                    try c.push(held[i]);
+                }
+                try c.push(held[count - 1]);
+            },
+            .to_r => try c.state.rstack.append(c.a, try c.pop()),
+            .from_r => try c.push(c.state.rstack.pop() orelse return c.giveUp("`r>` without `>r`")),
+            .fetch_r => try c.push(c.state.rstack.getLastOrNull() orelse return c.giveUp("`r@` without `>r`")),
+            // both sides alike
+            .compare => {
+                const b = try c.pop();
+                const a = try c.pop();
+                try c.unify(a.ty, b.ty);
+                try c.push(try c.item(.bool));
+            },
+            .logic => {
+                const b = try c.pop();
+                const a = try c.pop();
+                try c.unify(a.ty, b.ty);
+                try c.push(.{ .ty = a.ty });
+            },
+            .same_type => {
+                const x = try c.pop();
+                try c.push(.{ .ty = x.ty });
+            },
+            .call => try c.apply(try c.pop()),
+            .@"if" => {
+                const other = try c.pop();
+                const then = try c.pop();
+                _ = try c.popKind(.bool);
+                try c.need(then.ty, .quot);
+                try c.need(other.ty, .quot);
+                try c.branch(then, other);
+            },
+            .times => {
+                const body = try c.pop();
+                _ = try c.popKind(.num);
+                try c.loop(body);
+            },
+            .count => {
+                const body = try c.pop();
+                _ = try c.popKind(.num);
+                _ = try c.popKind(.num);
+                try c.loop(body);
+            },
+            .count_by => {
+                const body = try c.pop();
+                _ = try c.popKind(.num);
+                _ = try c.popKind(.num);
+                _ = try c.popKind(.num);
+                try c.loop(body);
+            },
+            .@"while" => {
+                const body = try c.pop();
+                const cond = try c.pop();
+                try c.need(body.ty, .quot);
+                try c.pass(cond, 1);
+                _ = try c.popKind(.bool);
+                try c.loop(body);
+            },
+            .curry => {
+                const q = try c.popKind(.quot);
+                const x = try c.pop();
+                var out = try c.item(.quot);
+                if (q.quot) |known| {
+                    const curried = try c.a.alloc(Item, known.curried.len + 1);
+                    curried[0] = x;
+                    @memcpy(curried[1..], known.curried);
+                    out.quot = .{ .code = known.code, .curried = curried };
+                }
+                try c.push(out);
+            },
+            .open => try c.state.marks.append(c.a, c.state.stack.items.len),
+            .close, .close_map => {
+                const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
+                if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `{`");
+                c.state.stack.shrinkRetainingCapacity(mark);
+                try c.push(try c.item(if (op == .close) .vec else .map));
+            },
+            .assoc => {
+                _ = try c.pop();
+                const key = try c.pop();
+                const coll = try c.pop();
+                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
+                    c.why = try std.fmt.allocPrint(c.a, "expected vec, map or struct, found {s}", .{@tagName(k)});
+                    return error.Clash;
+                };
+                if (coll.of) |t| if (key.name) |n| {
+                    if (t.find(n) == null) return c.noField(t, n);
+                };
+                if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
+                // the same kind as the one it was made from
+                try c.push(.{ .ty = coll.ty, .of = coll.of });
+            },
+            .make => {
+                const tag = (try c.pop()).name orelse return c.giveUp("a struct not named in the source");
+                const t = c.vm.structs.get(tag) orelse return c.giveUp("an unknown struct");
+                const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
+                if (mark > c.state.stack.items.len) return c.giveUp("a struct takes from below its `{`");
+                const given = c.state.stack.items[mark..];
+                if (given.len != t.fields.len) {
+                    if (c.loose) return c.giveUp("how many fields are given is not known");
+                    c.why = try std.fmt.allocPrint(c.a, "{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
+                    return error.Clash;
+                }
+                for (given, t.kinds) |x, k| if (fieldKind(k)) |kind| try c.need(x.ty, kind);
+                c.state.stack.shrinkRetainingCapacity(mark);
+                var out = try c.item(.record);
+                out.of = t;
+                try c.push(out);
+            },
+            .field => {
+                const field = (try c.pop()).name orelse return c.giveUp("a field not named in the source");
+                const r = try c.popKind(.record);
+                var kind: ?Kind = null;
+                if (r.of) |t| {
+                    const i = t.find(field) orelse return c.noField(t, field);
+                    kind = fieldKind(t.kinds[i]);
+                }
+                try c.push(try c.item(kind));
+            },
+            .fail => {
+                _ = try c.popKind(.str);
+                return error.Diverge;
+            },
+        }
+    }
+};
+
+fn fieldKind(k: records.FieldKind) ?Kind {
+    return switch (k) {
+        .num => .num,
+        .bool => .bool,
+        .str => .str,
+        .kw => .kw,
+        .vec => .vec,
+        .map => .map,
+        .any => null,
+    };
+}
+
+fn kindIn(vars: []const Var, v: u32) ?Kind {
+    // a variable made after the copy has no binding in it
+    if (v >= vars.len) return null;
+    var i = v;
+    while (vars[i].parent != i) i = vars[i].parent;
+    return vars[i].kind;
+}
+
+fn sameQuot(a: Item, b: Item) bool {
+    const x = a.quot orelse return false;
+    const y = b.quot orelse return false;
+    return x.code == y.code and x.curried.ptr == y.curried.ptr;
+}
+
+fn kindLetter(ch: u8) ?Kind {
+    return switch (ch) {
+        'n' => .num,
+        'b' => .bool,
+        's' => .str,
+        'k' => .kw,
+        'v' => .vec,
+        'x' => .box,
+        'm' => .map,
+        else => null,
+    };
+}
+
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail };
+
+const ops: std.StaticStringMap(Op) = .initComptime(.{
+    .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
+    .{ "over", .over },        .{ "pick", .pick },           .{ ">r", .to_r },
+    .{ "r>", .from_r },        .{ "r@", .fetch_r },          .{ "<", .compare },
+    .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
+    .{ "call", .call },
+    .{ "if", .@"if" },         .{ "times", .times },         .{ "loop", .count },
+    .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
+    .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
+    .{ "mark>struct", .make }, .{ "field", .field },
+    .{ "fail", .fail },          .{ "assoc", .assoc },
+});
+
+const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+    .{ "depth", "-- n" },          .{ "+", "n n -- n" },       .{ "-", "n n -- n" },
+    .{ "*", "n n -- n" },          .{ "/", "n n -- n" },       .{ "mod", "n n -- n" },
+    .{ "gcd", "n n -- n" },        .{ "lcm", "n n -- n" },     .{ "ratio", "n n -- n" },
+    .{ "exact", "n -- n" },        .{ "floor", "n -- n" },     .{ "numerator", "n -- n" },
+    .{ "denominator", "n -- n" },  .{ "sort", "v -- v" },      .{ "sort-by", "v v -- v" },
+    .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
+    .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "i", "-- n" },
+    .{ "j", "-- n" },              .{ "k", "-- n" },           .{ "length", ". -- n" },
+    .{ "concat", "s s -- s" },     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
+    .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
+    .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
+    .{ "nth", "v n -- ." },        .{ "conj", "v . -- v" },    .{ "pop-last", "v -- v ." },
+    .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
+    .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
+    .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" }, .{ "starts-with?", "s s -- b" },
+    .{ "type-of", ". -- k" },      .{ "<map>", "-- m" },       .{ ">map", "v -- m" },
+    .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
+    .{ "values", "m -- v" },       .{ "words", "--" },         .{ "vocabs", "--" },
+    .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- s" },
+    .{ "write-file", "s s --" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
+    .{ "sleep-until", "n --" },
+});
+
+/// those of `math` that are not `n -- n`
+const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+    .{ "pow", "n n -- n" },      .{ "atan2", "n n -- n" }, .{ "hypot", "n n -- n" },
+    .{ "log-base", "n n -- n" }, .{ "pi", "-- n" },        .{ "tau", "-- n" },
+    .{ "e", "-- n" },
+});
+
+/// Infer what `word` does to the stack. What the result points to lives in `arena`.
+pub fn infer(vm: *Vm, arena: std.mem.Allocator, word: *Word) error{OutOfMemory}!Result {
+    var c: Checker = .{ .vm = vm, .a = arena };
+    c.callWord(word) catch |e| return switch (e) {
+        error.OutOfMemory => error.OutOfMemory,
+        error.Clash => .{ .clash = c.why },
+        error.Unknown => .{ .unknown = c.why },
+        error.Diverge => .{ .unknown = "it never comes back" },
+    };
+    const n = c.state.used;
+    const out = c.state.stack.items;
+    const in_kinds = try arena.alloc(?Kind, n);
+    const in_vars = try arena.alloc(u32, n);
+    // inputs were found top first
+    for (0..n) |i| {
+        const v = c.inputs.items[n - 1 - i].ty;
+        in_vars[i] = c.find(v);
+        in_kinds[i] = c.kindOf(v);
+    }
+    const out_kinds = try arena.alloc(?Kind, out.len);
+    const out_vars = try arena.alloc(u32, out.len);
+    for (out, out_kinds, out_vars) |x, *k, *v| {
+        v.* = c.find(x.ty);
+        k.* = c.kindOf(x.ty);
+    }
+    return .{ .effect = .{ .in = in_kinds, .out = out_kinds, .in_vars = in_vars, .out_vars = out_vars } };
+}

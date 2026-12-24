@@ -11,7 +11,7 @@ pub const Token = union(enum) {
 
 pub const LexError = error{ OutOfMemory, UnterminatedString };
 
-/// These are words of their own even without surrounding spaces, so `{1 2 3}`
+/// These are words of their own even without surrounding spaces, so `[1 2 3]`
 /// and `'(1 2 +)` read as they look. What they mean is up to the vocabularies.
 fn isDelimiter(c: u8) bool {
     return switch (c) {
@@ -46,6 +46,16 @@ pub const Lexer = struct {
         if (c == '\'' and self.pos + 1 < self.src.len and (self.src[self.pos + 1] == '(' or self.src[self.pos + 1] == '[')) {
             self.pos += 2;
             return .{ .word = self.src[self.pos - 2 .. self.pos] };
+        }
+        // `#name{` opens a struct
+        if (c == '#') {
+            var end = self.pos + 1;
+            while (end < self.src.len and !isSpace(self.src[end]) and !isDelimiter(self.src[end])) end += 1;
+            if (end < self.src.len and self.src[end] == '{') {
+                const start = self.pos;
+                self.pos = end + 1;
+                return .{ .word = self.src[start..self.pos] };
+            }
         }
         if (c == '"') return .{ .string = try self.readString(a) };
 

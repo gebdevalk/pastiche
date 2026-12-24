@@ -15,7 +15,7 @@ A Factor-flavoured Forth in Zig 0.16.
 
 Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`:>`), quotations
 `'( x | ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
-`exact` makes a fraction of it), keywords (`:name`), maps, arrays, boxes, vocabularies (`in:`,
+`exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
 `refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation sees
 only the stack and its own locals; data comes in with `curry`. `words` lists what is visible.
@@ -24,9 +24,31 @@ only the stack and its own locals; data comes in with `curry`. `words` lists wha
 to, not including, `limit`, with `i` the number, `j` that of the loop around it and `k` of the one
 around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the body.
 
-`{ }` makes an array of computed values. A data list `'[ ... ]` is read, not run: numbers,
-ratios, keywords, strings, `nil`, `true`, `false`, `./.` (the value before again) and inner
-lists, as `'[ ]` or `( )`.
+### Literals
+
+| Write | Means |
+|---|---|
+| `[ 1 2 3 ]` | vector |
+| `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
+| `#note{ 60 1/4 }` | struct, after `struct: note pitch num dur num ;` |
+| `'( dup * )` | quotation: code held back |
+| `'[ 1 :a x ]` | data held back: read, not run |
+| `"text"` | string |
+| `:name` | keyword |
+| `( a -- b )` | stack effect comment (`\` comments to the end of the line) |
+
+What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`.
+
+**Values never change.** `conj`, `assoc`, `dissoc` and `pop-last` give a new vector or map that
+shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`). The one thing that does
+change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( vec i x -- vec' )`,
+`( map key -- val ? )`. A map's entries are in no particular order; `<map>` is the empty one and
+`>map` makes one from a vector. `'[ ]` also takes `nil`, `true`, `false`, `./.` (the value before
+again) and inner lists, as `'[ ]` or `( )`.
+
+**Structs** have named fields of a declared kind (`num bool str kw vec map any`). `.pitch` reads a
+field and `note :pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
+error, in a definition already when it is made.
 
 `use: math` (or `math/sqrt`) brings in `sqrt cbrt pow exp ln log10 log2 log-base sin cos tan asin
 acos atan atan2 sinh cosh tanh hypot gamma ceiling trunc pi tau e`. From exact numbers a result is
@@ -39,11 +61,31 @@ comment on its first line and the `( a -- b )` there. Primitives are described i
 `gc` frees what nothing can reach any more and `mem` gives the bytes in use. Nothing is collected
 behind your back.
 
+## Types
+
+A definition's types are inferred as it is made, and `type name` shows them:
+
+    : square dup * ;  type square      square ( num -- num )
+
+A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
+gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
+
+- A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
+  checked wherever it is used with a known quotation.
+- The kinds are `num bool str kw vec box map record word quot`. What vectors, boxes and maps hold is not
+  tracked; there are no `union`s yet.
+- A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
+- The `( a -- b )` you write is not compared with what is inferred.
+- Code at the prompt is not checked, only definitions; redefining a word does not recheck its callers.
+
 ## Layout
 
     src/vm.zig, lexer.zig, rational.zig   the interpreter
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
+    src/record.zig                        structs
+    src/types.zig                         type inference
+    src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions
     src/math.zig                          the `math` vocabulary
     src/line.zig                          readline

@@ -80,21 +80,23 @@
     0 <box> :> i
     arr length
     arr quot i '( arr quot i |
-        i unbox arr nth  quot call  i unbox 1 + i set-box ) curry curry curry
+        arr i unbox nth  quot call  i unbox 1 + i set-box ) curry curry curry
     times ;
 
-\ a new array of quot applied to each item
-:: map  ( arr quot -- arr' )
-    { } :> out
-    arr  quot out '( quot out |  quot call out push ) curry curry  each
-    out ;
+\ Vectors never change, so what builds one keeps the latest in a box.
+
+\ a new vector of quot applied to each item
+:: map  ( vec quot -- vec' )
+    [ ] <box> :> out
+    vec  quot out '( quot out |  quot call  out unbox swap conj  out set-box ) curry curry  each
+    out unbox ;
 
 \ the items for which quot leaves true
-:: filter  ( arr quot -- arr' )
-    { } :> out
-    arr  quot out '( x quot out |
-        x quot call  x out '( push ) curry curry  when ) curry curry  each
-    out ;
+:: filter  ( vec quot -- vec' )
+    [ ] <box> :> out
+    vec  quot out '( x quot out |
+        x quot call  out x '( o y | o unbox y conj o set-box ) curry curry  when ) curry curry  each
+    out unbox ;
 
 \ combine the items, starting from init
 :: fold  ( arr init quot -- acc )
@@ -102,33 +104,28 @@
     arr  acc quot '( x acc quot |  acc unbox x quot call  acc set-box ) curry curry  each
     acc unbox ;
 
-\ a new array: a, then b
-:: append  ( a b -- c )
-    { } :> out
-    a out '( push ) curry each
-    b out '( push ) curry each
-    out ;
+\ a, then the items of b
+: append  ( a b -- c )    swap '( conj ) fold ;
 
 \ run quot ( value key -- ) for every entry of a map
 :: each-pair  ( m quot -- )
-    m keys  m quot '( k m quot |  k  k m at drop  quot call ) curry curry  each ;
+    m keys  m quot '( k m quot |  k  m k at drop  quot call ) curry curry  each ;
 
 \ Collections
-: key?    ( key map -- ? )         at nip ;
+: key?    ( map key -- ? )         at nip ;
 \ the value under key, or default
-: at-or   ( key map default -- v ) >r at r> swap '( drop ) '( nip ) if ;
+: at-or   ( map key default -- v ) >r at r> swap '( drop ) '( nip ) if ;
 \ the first item
-: first   ( arr -- x )             0 swap nth ;
+: first   ( arr -- x )             0 nth ;
 \ the last item
-: last    ( arr -- x )             dup length 1 - swap nth ;
+: last    ( arr -- x )             dup length 1 - nth ;
 \ the items added up
 : sum     ( arr -- n )             0 '( + ) fold ;
 \ the numbers 0 to n-1
-:: iota   ( n -- arr )
-    n <array> :> a
-    0 <box> :> i
-    n  a i '( a i |  i unbox  i unbox  a set-nth  i unbox 1 + i set-box ) curry curry  times
-    a ;
+:: iota   ( n -- vec )
+    [ ] <box> :> out
+    n 0  out '( out |  out unbox i conj  out set-box ) curry  loop
+    out unbox ;
 
 \ rounding: `floor` towards minus infinity, `nearest` to the closest whole number
 : floor-mod ( a b -- r )  dup >r mod r@ + r> mod ;
