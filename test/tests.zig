@@ -117,7 +117,7 @@ test "vectors never change" {
     try expectOut("[1 2] [1 2 3] ", "[ 1 2 ] dup 3 conj swap . .");
     try expectOut("[1 2] [9 2] ", "[ 1 2 ] dup 0 9 assoc swap . .");
     try expectOut("[1] 2 [1 2] ", "[ 1 2 ] dup pop-last swap . . .");
-    try expectOut("2 2 :vec ", "[ 1 2 ] dup length . dup 1 nth . type-of .");
+    try expectOut("2 2 :Vec ", "[ 1 2 ] dup length . dup 1 nth . type-of .");
     try expectOut("true false ", "[ 1 2 ] [ 1 2 ] = . [ ] [ 1 ] = .");
     try expectOut("[2 4 6] ", "[ 1 2 3 ] '( 2 * ) map .");
     try expectOut("[2 3] 6 ", "[ 1 2 3 ] '( 1 > ) filter . [ 1 2 3 ] sum .");
@@ -143,7 +143,7 @@ test "maps never change" {
     try expectOut("true false ", "{ :a 1 } dup :a dissoc :a at swap drop swap :a at swap drop . .");
     try expectOut("{:a 1} {} ", "{ :a 1 } dup :a dissoc swap . .");
     try expectOut("false nil ", "<map> \"z\" at . .");
-    try expectOut("2 :map 9 ", "{ :a 1 :b 2 } dup length . dup type-of . :z 9 at-or .");
+    try expectOut("2 :Map 9 ", "{ :a 1 :b 2 } dup length . dup type-of . :z 9 at-or .");
     try expectOut("true false ", "{ 1 5 } dup 1 key? . 2 key? .");
     try expectOut("true false ", "{ :a 1 :b 2 } { :b 2 :a 1 } = . { :a 1 } { :a 2 } = .");
     try expectOut("3 3 ", "{ :a 1 :b 2 } dup keys length 1 + . values sum .");
@@ -264,7 +264,7 @@ test "keywords" {
     // interned: the same name is the same keyword, and a usable map key
     try expectOut("true false ", ":a :a = . :a :b = .");
     try expectOut("1 ", "{ :a 1 } :a at drop .");
-    try expectOut(":seq :int :kw ", ":seq . 5 type-of . :x type-of .");
+    try expectOut(":seq :Int :Kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
     // `:` `::` `:>` are still the syntax
@@ -283,12 +283,12 @@ test "words defined in the language can run while compiling" {
 test "rationals" {
     // literals reduce, and a whole result is an int
     try expectOut("1/2 3/4 2/1 -1/2 ", "2/4 . 3/4 . 4/2 . 1/-2 .");
-    try expectOut(":rat :rat :int ", "1/2 type-of . 4/2 type-of . 4 type-of .");
+    try expectOut(":Rat :Rat :Int ", "1/2 type-of . 4/2 type-of . 4 type-of .");
     // exact arithmetic, mixed with ints
     try expectOut("3/4 ", "1/4 1/2 + .");
     // a whole fraction stays a fraction, and equals the int of the same value
     try expectOut("1/1 true true ", "1/4 3/4 + . 4/2 2 = . 2 4/2 = .");
-    try expectOut(":rat :int ", "1/2 1/2 + type-of . 1 1 + type-of .");
+    try expectOut(":Rat :Int ", "1/2 1/2 + type-of . 1 1 + type-of .");
     try expectOut("1/4 ", "3/4 1/2 - .");
     try expectOut("3/8 ", "3/4 1/2 * .");
     try expectOut("3/2 ", "3/4 1/2 / .");
@@ -506,7 +506,7 @@ test "gc frees what nothing reaches, and mem says what is in use" {
 test "a decimal is a decimal" {
     try expectOut("0.5 -0.7 1.0 0.25 1.5 ", "0.5 . -0.7 . 1.0 . .25 . 0.5 3 * .");
     // arithmetic with one gives one; a ratio alone stays exact
-    try expectOut("0.75 0.1 3/4 :float ", "1 4 ratio 0.5 + . 1.0 10 / . 1 4 ratio 2 * 1 4 ratio + . 0.5 type-of .");
+    try expectOut("0.75 0.1 3/4 :Float ", "1 4 ratio 0.5 + . 1.0 10 / . 1 4 ratio 2 * 1 4 ratio + . 0.5 type-of .");
     try expectOut("true true true false ", "0.5 1 2 ratio = . 2.0 2 = . 0.4 1 2 ratio < . 0.1 0.2 + 0.3 = .");
     try expectOut("3 -4 2 9/10 3 ", "3.7 floor . -3.7 floor . 2.0 exact . 0.9 exact . 2.6 nearest .");
     try expectOut("[0.5 -0.7] ", "'[0.5 -0.7] .");
@@ -614,16 +614,16 @@ test "zz coverage report" {
 }
 
 test "types are inferred" {
-    try expectOut("sq ( num -- num )\n", ": sq dup * ; type sq");
-    try expectOut("g ( str -- str )\n", ": g \"hi \" swap concat ; type g");
+    try expectOut("sq ( Num -- Num )\n", ": sq dup * ; type sq");
+    try expectOut("g ( Str -- Str )\n", ": g \"hi \" swap concat ; type g");
     try expectOut("max ( a a -- a )\n", "type max");
     try expectOut("rot ( a b c -- b c a )\n", "type rot");
     // a recursive word takes its type from the way out
-    try expectOut("f ( num -- num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
+    try expectOut("f ( Num -- Num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
     // a combinator is followed with the quotation it is given
     try expectOut("h ( -- a )\n", ": h [ 1 2 ] '( 1 + ) map ; type h");
     // what one branch needs does not bind the other
-    try expectOut("e ( a bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
+    try expectOut("e ( a Bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
 }
 
 test "a definition that can never work is refused" {
@@ -640,9 +640,9 @@ test "what cannot be inferred still runs" {
 
 
 test "types: collections are deepest" {
-    try expectOut("f ( vec -- vec )\n", ": f 1 conj ; type f");
+    try expectOut("f ( Vec -- Vec )\n", ": f 1 conj ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
-    try expectOut("h ( map -- a bool )\n", ": h :k at ; type h");
+    try expectOut("h ( Map -- a Bool )\n", ": h :k at ; type h");
     try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
     try expectErr(error.TypeMismatch, ": bad <map> 2 conj ;");
 }
@@ -662,20 +662,20 @@ test "literals: vectors run their contents, maps are written as maps" {
 }
 
 test "structs" {
-    const note = "struct: note pitch num dur num ; ";
-    try expectOut("#note{60 1/4} 60 ", note ++ "#note{ 60 1/4 } dup . .pitch .");
-    try expectOut("#note{60 1} #note{62 1} :note ", note ++ "#note{ 60 1 } dup :pitch 62 assoc swap . dup . type-of .");
-    try expectOut("true false ", note ++ "#note{ 1 2 } #note{ 1 2 } = . #note{ 1 2 } #note{ 1 3 } = .");
-    try expectOut("low ( -- num )\n", note ++ ": low #note{ 60 1/4 } .dur ; type low");
-    try expectErr(error.TypeMismatch, note ++ "#note{ \"x\" 1 }");
-    try expectErr(error.TypeMismatch, note ++ ": a #note{ \"x\" 1 } ;");
-    try expectErr(error.TypeMismatch, note ++ ": b #note{ 60 } ;");
-    try expectErr(error.TypeMismatch, note ++ "struct: rest dur num ; : c #note{ 60 1 } .dur drop #note{ 60 1 } :vel 1 assoc ;");
-    try expectErr(error.UnknownWord, "#nope{ 1 }");
+    const note = "struct: Note pitch Num dur Num ; ";
+    try expectOut("#Note{60 1/4} 60 ", note ++ "#Note{ 60 1/4 } dup . .pitch .");
+    try expectOut("#Note{60 1} #Note{62 1} :Note ", note ++ "#Note{ 60 1 } dup :pitch 62 assoc swap . dup . type-of .");
+    try expectOut("true false ", note ++ "#Note{ 1 2 } #Note{ 1 2 } = . #Note{ 1 2 } #Note{ 1 3 } = .");
+    try expectOut("low ( -- Num )\n", note ++ ": low #Note{ 60 1/4 } .dur ; type low");
+    try expectErr(error.TypeMismatch, note ++ "#Note{ \"x\" 1 }");
+    try expectErr(error.TypeMismatch, note ++ ": a #Note{ \"x\" 1 } ;");
+    try expectErr(error.TypeMismatch, note ++ ": b #Note{ 60 } ;");
+    try expectErr(error.TypeMismatch, note ++ "struct: Rest dur Num ; : c #Note{ 60 1 } .dur drop #Note{ 60 1 } :vel 1 assoc ;");
+    try expectErr(error.UnknownWord, "#Nope{ 1 }");
     // declaring a name again leaves what is compiled as it was
-    try expectOut("#p{1} #p{2 3} ", "struct: p x num ; : mk #p{ 1 } ; struct: p x num y num ; mk . #p{ 2 3 } .");
-    try expectErr(error.TypeMismatch, note ++ ": d #note{ 60 1 } :pitch \"x\" assoc ;");
-    try expectOut("#note{62 1} ", note ++ ": e #note{ 60 1 } :pitch 62 assoc ; e .");
+    try expectOut("#P{1} #P{2 3} ", "struct: P x Num ; : mk #P{ 1 } ; struct: P x Num y Num ; mk . #P{ 2 3 } .");
+    try expectErr(error.TypeMismatch, note ++ ": d #Note{ 60 1 } :pitch \"x\" assoc ;");
+    try expectOut("#Note{62 1} ", note ++ ": e #Note{ 60 1 } :pitch 62 assoc ; e .");
 }
 
 test "a refused redefinition leaves the old word as it was" {
@@ -713,7 +713,7 @@ test "a refused struct leaves no field words" {
     defer aw.deinit();
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
-    try testing.expectError(error.Syntax, vm.eval("struct: p x num s num ;"));
+    try testing.expectError(error.Syntax, vm.eval("struct: P x Num s Num ;"));
     try testing.expect(vm.lookup(".x") == null);
 }
 
@@ -721,4 +721,11 @@ test "data lists hold vectors written as [ ]" {
     try expectOut("[[1 2] :a] ", "'[ [ 1 2 ] :a ] .");
     try expectOut("[[[3]]] ", "'[[[3]]] .");
     try expectErr(error.Syntax, "'[ [ 1 ) ]");
+}
+
+test "types have capitals, and case tells names apart" {
+    try expectOut("2 1 ", ": Sq 1 ; : sq 2 ; Sq sq . .");
+    try expectOut(":Bool :Nil ", "true type-of . nil type-of .");
+    try expectErr(error.Syntax, "struct: note pitch Num ;");
+    try expectErr(error.UnknownWord, "struct: Note pitch num ;");
 }
