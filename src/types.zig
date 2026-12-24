@@ -398,10 +398,33 @@ const Checker = struct {
         try c.need(body.ty, .quot);
         const before, const vars = try c.save();
         try c.pass(body, 0);
-        const used = c.state.used;
+        const after = c.state;
+        const stack_kinds = try c.kinds(after.stack.items);
+        const rstack_kinds = try c.kinds(after.rstack.items);
         c.unbind(vars);
         c.state = before;
-        try c.level(&c.state, used);
+        try c.level(&c.state, after.used);
+        try c.forget(c.state.stack.items, after.stack.items, stack_kinds);
+        try c.forget(c.state.rstack.items, after.rstack.items, rstack_kinds);
+    }
+
+    fn kinds(c: *Checker, items: []const Item) Stop![]?Kind {
+        const out = try c.a.alloc(?Kind, items.len);
+        for (out, items) |*k, x| k.* = c.kindOf(x.ty);
+        return out;
+    }
+
+    /// A slot the loop body put something else in is only known by a kind both share.
+    fn forget(c: *Checker, before: []Item, after: []const Item, after_kinds: []const ?Kind) Stop!void {
+        const n = @min(before.len, after.len);
+        for (before[0..n], after[0..n], after_kinds[0..n]) |*p, q, k| {
+            if (p.ty == q.ty) continue;
+            const same = k != null and c.kindOf(p.ty) == k;
+            p.* = .{
+                .ty = if (same) p.ty else try c.fresh(null),
+                .of = if (p.of == q.of) p.of else null,
+            };
+        }
     }
 
     // ---- primitives ----
@@ -523,7 +546,7 @@ const Checker = struct {
                 try c.push(try c.item(if (op == .close) .vec else .map));
             },
             .assoc => {
-                _ = try c.pop();
+                const value = try c.pop();
                 const key = try c.pop();
                 const coll = try c.pop();
                 if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
@@ -531,15 +554,15 @@ const Checker = struct {
                     return error.Clash;
                 };
                 if (coll.of) |t| if (key.name) |n| {
-                    if (t.find(n) == null) return c.noField(t, n);
+                    const i = t.find(n) orelse return c.noField(t, n);
+                    if (fieldKind(t.kinds[i])) |kind| try c.need(value.ty, kind);
                 };
                 if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
                 // the same kind as the one it was made from
                 try c.push(.{ .ty = coll.ty, .of = coll.of });
             },
             .make => {
-                const tag = (try c.pop()).name orelse return c.giveUp("a struct not named in the source");
-                const t = c.vm.structs.get(tag) orelse return c.giveUp("an unknown struct");
+                const t = (try c.pop()).of orelse return c.giveUp("a struct not named in the source");
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("a struct takes from below its `{`");
                 const given = c.state.stack.items[mark..];
