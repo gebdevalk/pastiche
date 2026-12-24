@@ -76,7 +76,7 @@ pub const Effect = struct {
 
     fn writeType(w: *std.Io.Writer, k: ?Kind, v: u32, names: *[26]u32, n: *usize) std.Io.Writer.Error!void {
         try w.writeByte(' ');
-        if (k) |kind| return w.writeAll(records.typeName(kind));
+        if (k) |kind| return w.print(":{s}", .{records.typeName(kind)});
         const i = std.mem.indexOfScalar(u32, names[0..n.*], v) orelse blk: {
             if (n.* == names.len) return w.writeByte('_');
             names[n.*] = v;
@@ -131,7 +131,7 @@ const Checker = struct {
     }
 
     fn clash(c: *Checker, want: Kind, got: Kind) Stop {
-        c.why = try std.fmt.allocPrint(c.a, "expected {s}, found {s}", .{ records.typeName(want), records.typeName(got) });
+        c.why = try std.fmt.allocPrint(c.a, "expected :{s}, found :{s}", .{ records.typeName(want), records.typeName(got) });
         return error.Clash;
     }
 
@@ -146,12 +146,12 @@ const Checker = struct {
     fn oneOf(c: *Checker, v: u32, x: Kind, y: Kind) Stop!void {
         const k = c.kindOf(v) orelse return;
         if (k == x or k == y) return;
-        c.why = try std.fmt.allocPrint(c.a, "expected {s} or {s}, found {s}", .{ records.typeName(x), records.typeName(y), records.typeName(k) });
+        c.why = try std.fmt.allocPrint(c.a, "expected :{s} or :{s}, found :{s}", .{ records.typeName(x), records.typeName(y), records.typeName(k) });
         return error.Clash;
     }
 
     fn noField(c: *Checker, t: *const records.Type, name: []const u8) Stop {
-        c.why = try std.fmt.allocPrint(c.a, "{s} has no field {s}", .{ t.name, name });
+        c.why = try std.fmt.allocPrint(c.a, ":{s} has no field {s}", .{ t.name, name });
         return error.Clash;
     }
 
@@ -557,7 +557,7 @@ const Checker = struct {
                 const key = try c.pop();
                 const coll = try c.pop();
                 if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
-                    c.why = try std.fmt.allocPrint(c.a, "expected Vec, Map or a struct, found {s}", .{records.typeName(k)});
+                    c.why = try std.fmt.allocPrint(c.a, "expected :Vec, :Map or a struct, found :{s}", .{records.typeName(k)});
                     return error.Clash;
                 };
                 if (coll.of) |t| if (key.name) |n| {
@@ -575,7 +575,7 @@ const Checker = struct {
                 const given = c.state.stack.items[mark..];
                 if (given.len != t.fields.len) {
                     if (c.loose) return c.giveUp("how many fields are given is not known");
-                    c.why = try std.fmt.allocPrint(c.a, "{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
+                    c.why = try std.fmt.allocPrint(c.a, ":{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
                     return error.Clash;
                 }
                 for (given, t.kinds) |x, k| if (fieldKind(k)) |kind| try c.need(x.ty, kind);
