@@ -152,10 +152,12 @@ Written by `docs/gen-words.py` from what `help` says.
 | `over` | `( a b -- a b a )` | copy the second item to the top |
 | `pad-left` | `( s width -- s' )` | spaces before, up to width characters |
 | `pad-right` | `( s width -- s' )` | spaces after, up to width characters |
+| `parent` | `( -- id )` | the thread that started this one |
 | `parse-name` | `( -- name )` | read the next token from the input |
 | `peek-name` | `( -- name )` | the next token, left in the input |
 | `pick` | `( n -- x )` | copy the item n below the top: 0 pick is dup |
 | `pick-one` | `( ? a b -- a\|b )` | a when the flag is true, else b |
+| `poll` | `( -- x ? )` | a message if there is one |
 | `pop-last` | `( vec -- vec' x )` | a new vector without the last item, and that item |
 | `postpone` | `( -- )` | `postpone name`: when this word runs, it compiles name |
 | `print` | `( x -- )` | print |
@@ -168,6 +170,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `ratio` | `( n d -- n/d )` | the exact fraction |
 | `read-file` | `( path -- text )` | a whole file, or an error such as error.file-not-found |
 | `read-line` | `( -- line )` | a line of input, or error.end-of-input |
+| `receive` | `( -- x )` | the next message, waiting for it |
 | `refer` | `( -- )` | `refer name as k` allows k/word |
 | `replace` | `( s old new -- s' )` | every old part replaced by new |
 | `require` | `( path -- )` | `load` a file the first time only |
@@ -178,6 +181,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `save` | `( -- )` | `save "file"` writes what has been defined to a file |
 | `see` | `( -- )` | `see name` shows the source of a word, `see :Name` of a type |
 | `seed` | `( n -- )` | the same n gives the same random numbers |
+| `self` | `( -- id )` | this thread; the first is 0 |
+| `send` | `( id x -- )` | put a copy of x in that thread's mailbox |
 | `set-box` | `( x box -- )` | change what it holds |
 | `skip` | `( vec n -- vec' )` | all but the first n items, without copying |
 | `sleep` | `( ms -- )` | wait; in a task only the task waits |
@@ -196,6 +201,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `swap` | `( a b -- b a )` | exchange the top two |
 | `tail` | `( vec -- vec' )` | all but the first item; empty stays empty |
 | `take` | `( vec n -- vec' )` | the first n items, or all there are |
+| `thread` | `( quot -- id )` | run quot in a thread with a copy of what it needs |
 | `time` | `( quot -- )` | run it, then print how long it took |
 | `times` | `( n quot -- )` | run quot n times |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
@@ -217,6 +223,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `variable` | `( "name" -- )` | `variable name`: a box called name, holding 0 |
 | `variant` | `( x of -- union )` | what a `Name.variant` word runs |
 | `vocabs` | `( -- )` | print the search order |
+| `wait` | `( id -- )` | wait until a thread has ended |
 | `when` | `( cond quot -- )` | Conditionals are quotation based |
 | `while` | `( cond-quot body-quot -- )` | run the body for as long as the condition leaves true |
 | `words` | `( -- )` | list the words in reach |

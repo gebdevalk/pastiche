@@ -55,7 +55,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
 
     var out_buf: [4096]u8 = undefined;
-    var out_file: Io.File.Writer = .init(.stdout(), io, &out_buf);
+    var out_file: Io.File.Writer = .initStreaming(.stdout(), io, &out_buf);
     const out = &out_file.interface;
     defer out.flush() catch {};
 

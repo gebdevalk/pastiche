@@ -6,6 +6,7 @@ const types = @import("types.zig");
 const vm_mod = @import("vm.zig");
 const edit = @import("edit.zig");
 const basics = @import("basics.zig");
+const threads = @import("threads.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -400,6 +401,7 @@ pub fn register(vm: *Vm) !void {
     for (immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (table) |e| try vm.defPrim(e[0], e[1]);
     for (basics.entries) |e| try vm.defPrim(e[0], e[1]);
+    for (threads.entries) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -965,7 +967,7 @@ fn assoc(vm: *Vm) Error!void {
     }
 }
 
-var prng: std.Random.DefaultPrng = .init(0x6d75);
+threadlocal var prng: std.Random.DefaultPrng = .init(0x6d75);
 /// the next random number, in millionths: 0 to 999999
 fn randomMillionths() i64 {
     return prng.random().intRangeLessThan(i64, 0, 1_000_000);
@@ -1346,7 +1348,14 @@ fn sleep(vm: *Vm) Error!void {
     _ = std.c.nanosleep(&ts, null);
 }
 
-var clock_origin: i128 = 0;
+threadlocal var clock_origin: i128 = 0;
+/// a new thread counts from where its parent does
+pub fn clock() i128 {
+    return clock_origin;
+}
+pub fn setClock(origin: i128) void {
+    clock_origin = origin;
+}
 
 pub fn nowNs() i128 {
     var ts: std.c.timespec = undefined;

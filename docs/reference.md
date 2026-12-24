@@ -198,6 +198,29 @@ it happens in; the others go on.
 
 A word whose last act is to call a word takes no extra depth, so it may call itself for ever.
 
+## Threads
+
+`'( ... ) thread` runs a quotation at the same time, on another core, and leaves the
+thread's number. Each thread has its own memory and shares nothing: it starts with copies of
+the words, types, variables and values it uses, and changing them there changes nothing here.
+They talk by sending copies:
+
+    '( parent receive dup * send ) thread      \\ a worker: number -> its square
+    dup 7 send  receive .                       \\ 49
+    wait
+
+`send ( id x )` puts x in a thread's mailbox, `receive` takes the oldest message and waits
+for one, `poll ( -- x ? )` does not wait, `self` and `parent` give numbers (the first thread
+is 0) and `wait ( id )` waits for a thread to end. Anything can be sent but quotations,
+words and boxes.
+
+A program ends when the first thread does, so `wait` for threads whose work you need. An
+error ends only its own thread and is printed. Two threads that each wait for the other hang.
+A thread takes a few milliseconds to start. Its printing can appear after the prompt.
+
+Tasks and threads differ: tasks take turns on one core and share everything; threads run at
+once and share nothing.
+
 ## Vocabularies
 
 `in: name` puts new words in a vocabulary, `use: name` searches one, `unuse:` stops.

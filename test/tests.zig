@@ -1085,3 +1085,22 @@ test "tail and skip give the rest of a vector, which can still be changed" {
     try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 conj . dup 2 skip . dup tail 9 conj . .");
     try expectOut("4999950000 ", ":: total ( v -- n ) 0 <box> to s v <box> to left '( left @ length 0 > ) '( left @ first s +! left @ tail left ! ) while s @ ; 100000 iota total .");
 }
+
+test "threads work on copies and answer by message" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    // its own box and map, the words and types it uses, and values both ways
+    try vm.eval("variable v 5 v ! : sq dup * ; 10 constant ten struct: :P x :Num ;");
+    try vm.eval("'( 9 v !  parent v @ sq #P{ ten } .x + send  parent { :a [ 1 1/3 \"s\" ] } send ) thread wait");
+    try vm.eval("receive . v @ . receive .");
+    try vm.eval("'( parent receive sq send ) thread dup 7 send wait receive .");
+    try vm.eval(":: work ( -- n ) 0 20 '( 1000 iota sum + ) times ; 8 iota '( drop '( parent work send ) thread ) map '( wait ) each");
+    try vm.eval("0 8 iota '( drop receive + ) each . poll . .");
+    try testing.expectEqualStrings("91 5 {:a [1 1/3 \"s\"]} 49 79920000 false nil ", aw.written());
+    // code and boxes are not for sending
+    try testing.expectError(error.TypeMismatch, vm.eval("0 '( 1 ) send"));
+}
