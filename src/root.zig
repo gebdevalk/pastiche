@@ -4,7 +4,9 @@ pub const vm = @import("vm.zig");
 pub const Vm = vm.Vm;
 pub const Value = vm.Value;
 pub const Error = vm.Error;
-pub const line = @import("line.zig");
+const build_options = @import("build_options");
+pub const line = if (build_options.readline) @import("line.zig") else @import("no_line.zig");
+pub const version = build_options.version;
 pub const Heap = vm.Heap;
 pub const coverage = vm.coverage;
 

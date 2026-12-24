@@ -34,6 +34,18 @@ fn asStrings(a: std.mem.Allocator, args: []const [:0]const u8) ![]const []const 
     return out;
 }
 
+const usage =
+    \\usage: pastiche [-i] [file ...] [-- argument ...]
+    \\
+    \\With no file, a prompt. Files are run in order; -i goes on at the prompt afterwards.
+    \\What follows -- is what `args` gives. A file starting with #! takes all that follows
+    \\it as its arguments.
+    \\
+    \\  --version   print the version
+    \\  --help      print this
+    \\
+;
+
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const io = init.io;
@@ -51,6 +63,12 @@ pub fn main(init: std.process.Init) !void {
     try pastiche.loadPrelude(&vm);
 
     const args = try init.minimal.args.toSlice(arena);
+    if (args.len > 1 and std.mem.eql(u8, args[1], "--version")) {
+        return out.print("pastiche {s}\n", .{pastiche.version});
+    }
+    if (args.len > 1 and (std.mem.eql(u8, args[1], "--help") or std.mem.eql(u8, args[1], "-h"))) {
+        return out.writeAll(usage);
+    }
     // `-i`: run the files, then go on at the prompt
     const interactive = args.len > 1 and std.mem.eql(u8, args[1], "-i");
     var files = args[if (interactive) 2 else @min(args.len, 1)..];
