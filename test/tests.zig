@@ -801,3 +801,9 @@ test "read-file returns an error" {
     try expectFileOut("error.file-not-found ", "\"no/such/file\" read-file .");
     try expectFileOut("none ", ":: load ( path -- text ) path read-file try \"loaded \" print ; \"no/such/file\" load '( drop \"none \" ) catch print");
 }
+
+test "memory is collected without being asked" {
+    // millions of vectors, one in ten thousand kept
+    try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i conj kept ! ) '( [ i i i ] drop ) if ) loop " ++
+        "mem 100000000 < . kept @ length . kept @ last 2990000 = .");
+}

@@ -43,6 +43,8 @@ const max_depth = 5000;
 const stack_size = 1024; // data stack, values
 const rstack_size = 256; // return stack (`>r`), values
 const marks_size = 64; // open `{` marks
+/// the heap may grow to this before the first collection, and never collects below it
+const gc_floor = 32 << 20;
 const locals_size = 16384; // locals frames, values (all live frames together)
 
 // ---------------------------------------------------------------- values --
@@ -304,6 +306,9 @@ pub const Vm = struct {
     running: ?*tasks_mod.Task = null,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
+    /// bytes in use at which to collect
+    gc_limit: usize = gc_floor,
+
     /// when the running task is to be interrupted
     slice_end: i128 = 0,
 
@@ -364,6 +369,15 @@ pub const Vm = struct {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         };
         try heap.collect(&.{std.mem.asBytes(self)});
+    }
+
+    /// Collect once the heap has doubled since the last time. Called only between two
+    /// operations, where every live value is on a stack or in a frame.
+    inline fn maybeCollect(self: *Vm) Error!void {
+        if (self.heap) |heap| if (heap.used >= self.gc_limit) {
+            try self.collect();
+            self.gc_limit = @max(gc_floor, heap.used *| 2);
+        };
     }
 
     // ---- stack helpers ----
@@ -575,6 +589,7 @@ pub const Vm = struct {
                                     // defined words and closures always push one
                                     else => {
                                         try self.callWord(w);
+                                        try self.maybeCollect();
                                         if (tail and self.running != null) _ = try tasks_mod.interrupt(self);
                                         continue :outer;
                                     },
@@ -596,6 +611,7 @@ pub const Vm = struct {
                 },
                 // `times`: run the body n more times
                 .times => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     if (f.b.n <= 0) {
                         self.popFrame();
@@ -607,6 +623,7 @@ pub const Vm = struct {
                 // `loop`: the next index, until it reaches the limit (kept with the step
                 // in two local slots)
                 .counted => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     const limit = self.ls.items[f.base].int;
                     const step = self.ls.items[f.base + 1].int;
@@ -621,6 +638,7 @@ pub const Vm = struct {
                 },
                 // `while`, part 1: run the condition
                 .while_cond => {
+                    try self.maybeCollect();
                     if (self.running != null and try tasks_mod.interrupt(self)) continue;
                     f.kind = .while_test;
                     try self.callClosure(f.a.q);
