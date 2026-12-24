@@ -91,3 +91,8 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/line.zig                          readline
     forth/prelude.fth                     words written in the language
     editor/vscode-fth                     VS Code: highlighting, outline, go to definition
+
+## License
+
+pastiche is free software under the GNU General Public License, version 3 or (at your option)
+any later version. It comes without any warranty. See `LICENSE`.
