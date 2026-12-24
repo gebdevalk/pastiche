@@ -56,5 +56,6 @@ pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
 test {
     _ = @import("rational.zig");
     _ = @import("pvec.zig");
+    _ = @import("pmap.zig");
 }
 pub const help = @import("help.zig");

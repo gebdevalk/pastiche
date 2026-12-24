@@ -19,6 +19,10 @@ pub fn PVec(comptime T: type) type {
         /// all but the tail, in full leaves; null while everything is in the tail
         root: ?*const Branch = null,
         tail: []const T = &.{},
+        /// How much of the tail's block is written. The block has room for a whole
+        /// leaf; a version whose tail ends where the writing does may add to it, as
+        /// no other version sees past its own length.
+        used: ?*usize = null,
 
         const Self = @This();
         const Leaf = [width]T;
@@ -55,16 +59,19 @@ pub fn PVec(comptime T: type) type {
         /// A version with `x` added at the end.
         pub fn push(v: Self, a: Allocator, x: T) Allocator.Error!Self {
             var out = v;
-            if (v.tail.len == width) {
-                try out.sinkTail(a);
-                const tail = try a.alloc(T, 1);
-                tail[0] = x;
-                out.tail = tail;
+            if (v.tail.len == width) try out.sinkTail(a);
+            const n = out.tail.len;
+            if (out.used != null and out.used.?.* == n and n > 0) {
+                const block: *Leaf = @ptrCast(@constCast(out.tail.ptr));
+                block[n] = x;
+                out.used.?.* = n + 1;
+                out.tail = block[0 .. n + 1];
             } else {
-                const tail = try a.alloc(T, v.tail.len + 1);
-                @memcpy(tail[0..v.tail.len], v.tail);
-                tail[v.tail.len] = x;
-                out.tail = tail;
+                try out.newTail(a, out.tail);
+                const block: *Leaf = @ptrCast(@constCast(out.tail.ptr));
+                block[n] = x;
+                out.used.?.* = n + 1;
+                out.tail = block[0 .. n + 1];
             }
             out.len += 1;
             return out;
@@ -90,6 +97,17 @@ pub fn PVec(comptime T: type) type {
                 v.root = root;
             }
             v.tail = &.{};
+            v.used = null;
+        }
+
+        /// a block of its own for the tail, holding `items`
+        fn newTail(v: *Self, a: Allocator, items: []const T) Allocator.Error!void {
+            const block = try a.create(Leaf);
+            @memcpy(block[0..items.len], items);
+            const used = try a.create(usize);
+            used.* = items.len;
+            v.tail = block[0..items.len];
+            v.used = used;
         }
 
         fn emptyBranch(a: Allocator) Allocator.Error!*Branch {
@@ -129,9 +147,8 @@ pub fn PVec(comptime T: type) type {
             var out = v;
             const start = v.tailStart();
             if (i >= start) {
-                const tail = try a.dupe(T, v.tail);
-                tail[i - start] = x;
-                out.tail = tail;
+                try out.newTail(a, v.tail);
+                @constCast(out.tail)[i - start] = x;
             } else out.root = branch(try setIn(a, v.shift, v.root.?, i, x));
             return out;
         }
@@ -161,7 +178,9 @@ pub fn PVec(comptime T: type) type {
             }
             // the tree's last leaf becomes the tail
             const at = v.tailStart() - width;
+            // a full leaf of the tree: never added to in place
             out.tail = v.leafFor(at);
+            out.used = null;
             out.root = try unhang(a, v.shift, v.root.?, at);
             if (out.root) |root| {
                 if (out.shift > bits and root[1] == null) {
@@ -189,7 +208,7 @@ pub fn PVec(comptime T: type) type {
             while (i < items.len) {
                 if (v.tail.len == width) try v.sinkTail(a);
                 const n = @min(width, items.len - i);
-                v.tail = try a.dupe(T, items[i..][0..n]);
+                try v.newTail(a, items[i..][0..n]);
                 v.len += n;
                 i += n;
             }
@@ -273,4 +292,18 @@ test "earlier versions do not change" {
     }
     try expectItems(v, model.items);
     for (kept.items) |k| try expectItems(k[0], k[1]);
+}
+
+test "two versions that add to the same one stay apart" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const base = try Ints.fromSlice(a, &.{ 1, 2 });
+    const x = try base.push(a, 3);
+    const y = try base.push(a, 4);
+    const z = try (try x.pop(a)).push(a, 5);
+    try expectItems(base, &.{ 1, 2 });
+    try expectItems(x, &.{ 1, 2, 3 });
+    try expectItems(y, &.{ 1, 2, 4 });
+    try expectItems(z, &.{ 1, 2, 5 });
 }

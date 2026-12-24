@@ -69,26 +69,16 @@ const table = [_]Entry{
     .{ "cr", cr },
     .{ "emit", emit },
     .{ ".s", dotS },
-    // arrays
+    // vectors: they never change
     .{ "{", openBrace },
     .{ "}", closeBrace },
-    .{ "<array>", newArray },
     .{ "nth", nth },
-    .{ "set-nth", setNth },
-    .{ "push", pushP },
-    .{ "pop", popP },
-    .{ "clone", clone },
-    .{ "deep-clone", deepCloneP },
+    .{ "conj", conj },
+    .{ "pop-last", popLast },
+    // vectors and maps
+    .{ "assoc", assoc },
     .{ "random", randomP },
     .{ "seed", seedP },
-    .{ "same?", same },
-    // vectors: immutable
-    .{ "<vec>", newVec },
-    .{ ">vec", toVec },
-    .{ "vec>arr", vecToArr },
-    .{ "conj", conj },
-    .{ "assoc", assoc },
-    .{ "pop-last", popLast },
     // boxes
     .{ "<box>", newBox },
     .{ "unbox", unbox },
@@ -99,12 +89,11 @@ const table = [_]Entry{
     .{ "str-loose", strLoose },
     .{ "starts-with?", startsWith },
     .{ "type-of", typeOf },
-    // hash maps
+    // maps: they never change
     .{ "<map>", newMap },
     .{ ">map", toMap },
     .{ "at", at },
-    .{ "set-at", setAt },
-    .{ "delete-at", deleteAt },
+    .{ "dissoc", dissoc },
     .{ "keys", keys },
     .{ "values", values },
     // defining words
@@ -392,13 +381,12 @@ fn eq(vm: *Vm) Error!void {
 /// alphabetically (two of the same kind only).
 fn lessThan(a: Value, b: Value) Error!bool {
     if (a == .int and b == .int) return a.int < b.int;
-    if (a == .arr and b == .arr) { // lexicographic, the shorter first when one starts the other
-        for (a.arr.items, 0..) |x, i| {
-            if (i >= b.arr.items.len) return false;
-            if (try lessThan(x, b.arr.items[i])) return true;
-            if (try lessThan(b.arr.items[i], x)) return false;
+    if (a == .vec and b == .vec) { // lexicographic, the shorter first when one starts the other
+        for (0..@min(a.vec.len, b.vec.len)) |i| {
+            if (try lessThan(a.vec.get(i), b.vec.get(i))) return true;
+            if (try lessThan(b.vec.get(i), a.vec.get(i))) return false;
         }
-        return a.arr.items.len < b.arr.items.len;
+        return a.vec.len < b.vec.len;
     }
     if (a == .str and b == .str) return std.mem.lessThan(u8, a.str, b.str);
     if (a == .kw and b == .kw) return std.mem.lessThan(u8, a.kw, b.kw);
@@ -413,12 +401,11 @@ fn lt(vm: *Vm) Error!void {
     if (a == .int and b == .int) return vm.push(.{ .boolean = a.int < b.int });
     try vm.push(.{ .boolean = try lessThan(a, b) });
 }
-/// ( arr -- sorted )  a new array in the order of `<`
+/// ( vec -- sorted )  in the order of `<`
 fn sortP(vm: *Vm) Error!void {
-    const arr = try popArr(vm);
-    const out = try makeArray(vm, arr.items);
+    const items = try itemsOf(vm, try popVec(vm));
     var failed = false;
-    std.mem.sort(Value, out.items, &failed, struct {
+    std.mem.sort(Value, items, &failed, struct {
         fn less(f: *bool, a: Value, b: Value) bool {
             return lessThan(a, b) catch {
                 f.* = true;
@@ -427,20 +414,20 @@ fn sortP(vm: *Vm) Error!void {
         }
     }.less);
     if (failed) return error.TypeMismatch;
-    try vm.push(.{ .arr = out });
+    try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, items)));
 }
 /// ( arr keys -- arr' )  the items in the order of their keys (arrays compare
 /// element by element); items with equal keys stay in their order
 fn sortBy(vm: *Vm) Error!void {
-    const keys_ = try popArr(vm);
-    const arr = try popArr(vm);
-    if (keys_.items.len != arr.items.len) return error.OutOfRange;
-    const idx = try vm.a.alloc(usize, arr.items.len);
+    const keys_ = try itemsOf(vm, try popVec(vm));
+    const items = try itemsOf(vm, try popVec(vm));
+    if (keys_.len != items.len) return error.OutOfRange;
+    const idx = try vm.a.alloc(usize, items.len);
     defer vm.a.free(idx);
     for (idx, 0..) |*x, i| x.* = i;
     var failed = false;
     const Ctx = struct { keys: []const Value, failed: *bool };
-    std.sort.block(usize, idx, Ctx{ .keys = keys_.items, .failed = &failed }, struct {
+    std.sort.block(usize, idx, Ctx{ .keys = keys_, .failed = &failed }, struct {
         fn less(c: Ctx, a: usize, b: usize) bool {
             return lessThan(c.keys[a], c.keys[b]) catch {
                 c.failed.* = true;
@@ -449,11 +436,9 @@ fn sortBy(vm: *Vm) Error!void {
         }
     }.less);
     if (failed) return error.TypeMismatch;
-    const out = try vm.a.create(Array);
-    out.* = .empty;
-    try out.ensureTotalCapacity(vm.a, idx.len);
-    for (idx) |i| out.appendAssumeCapacity(arr.items[i]);
-    try vm.push(.{ .arr = out });
+    const out = try vm.a.alloc(Value, idx.len);
+    for (out, idx) |*x, i| x.* = items[i];
+    try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, out)));
 }
 /// ( str -- ? )  a name: a letter, then letters, digits and _
 fn identP(vm: *Vm) Error!void {
@@ -565,9 +550,8 @@ fn curry(vm: *Vm) Error!void {
 fn length(vm: *Vm) Error!void {
     const n: usize = switch (try vm.pop()) {
         .str => |s| s.len,
-        .arr => |a| a.items.len,
-        .map => |m| m.count(),
         .vec => |v| v.len,
+        .map => |m| m.count,
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = @intCast(n) });
@@ -628,29 +612,33 @@ fn dotS(vm: *Vm) Error!void {
     try vm.out.writeByte('\n');
 }
 
-// ---------------------------------------------------------------- arrays --
+// --------------------------------------------------------------- vectors --
 
-const Array = vm_mod.Array;
+const Vec = vm_mod.Vec;
 
-fn popArr(vm: *Vm) Error!*Array {
+fn vecValue(vm: *Vm, v: Vec) Error!Value {
+    const p = try vm.a.create(Vec);
+    p.* = v;
+    return .{ .vec = p };
+}
+fn popVec(vm: *Vm) Error!*const Vec {
     return switch (try vm.pop()) {
-        .arr => |a| a,
+        .vec => |v| v,
         else => error.TypeMismatch,
     };
 }
-fn makeArray(vm: *Vm, items: []const Value) Error!*Array {
-    const arr = try vm.a.create(Array);
-    arr.* = .empty;
-    try arr.ensureTotalCapacityPrecise(vm.a, items.len);
-    arr.appendSliceAssumeCapacity(items);
-    return arr;
+/// the items in a slice of their own
+fn itemsOf(vm: *Vm, v: *const Vec) Error![]Value {
+    const out = try vm.a.alloc(Value, v.len);
+    v.copyTo(out);
+    return out;
 }
 fn index(i: i64, len_: usize) Error!usize {
     if (i < 0 or i >= len_) return error.OutOfRange;
     return @intCast(i);
 }
 
-/// `{` starts collecting values; `}` turns everything pushed since into an array.
+/// `{` starts collecting values; `}` turns everything pushed since into a vector.
 fn openBrace(vm: *Vm) Error!void {
     if (vm.marks.items.len == vm.marks.capacity) return error.StackOverflow;
     vm.marks.appendAssumeCapacity(vm.stack.items.len);
@@ -658,90 +646,47 @@ fn openBrace(vm: *Vm) Error!void {
 fn closeBrace(vm: *Vm) Error!void {
     const m = vm.marks.pop() orelse return error.Syntax;
     if (m > vm.stack.items.len) return error.StackUnderflow;
-    const arr = try makeArray(vm, vm.stack.items[m..]);
+    const v = try vecValue(vm, try Vec.fromSlice(vm.a, vm.stack.items[m..]));
     vm.stack.shrinkRetainingCapacity(m);
-    try vm.push(.{ .arr = arr });
+    try vm.push(v);
 }
-/// ( n -- arr )  n slots filled with 0
-fn newArray(vm: *Vm) Error!void {
-    const n = try vm.popInt();
-    if (n < 0) return error.OutOfRange;
-    const arr = try makeArray(vm, &.{});
-    try arr.appendNTimes(vm.a, .{ .int = 0 }, @intCast(n));
-    try vm.push(.{ .arr = arr });
-}
-/// ( arr|vec i -- x )
+/// ( vec i -- x )
 fn nth(vm: *Vm) Error!void {
     const i = try vm.popInt();
+    const v = try popVec(vm);
+    try vm.push(v.get(try index(i, v.len)));
+}
+/// ( vec x -- vec' )
+fn conj(vm: *Vm) Error!void {
+    const x = try vm.pop();
+    const v = try popVec(vm);
+    try vm.push(try vecValue(vm, try v.push(vm.a, x)));
+}
+/// ( vec -- vec' x )
+fn popLast(vm: *Vm) Error!void {
+    const v = try popVec(vm);
+    if (v.len == 0) return error.OutOfRange;
+    const x = v.get(v.len - 1);
+    try vm.push(try vecValue(vm, try v.pop(vm.a)));
+    try vm.push(x);
+}
+/// ( vec i x -- vec' ) or ( map key x -- map' )
+fn assoc(vm: *Vm) Error!void {
+    const x = try vm.pop();
+    const key = try vm.pop();
     switch (try vm.pop()) {
-        .arr => |arr| try vm.push(arr.items[try index(i, arr.items.len)]),
-        .vec => |v| try vm.push(v.get(try index(i, v.len))),
+        .vec => |v| {
+            if (key != .int) return error.TypeMismatch;
+            try vm.push(try vecValue(vm, try v.set(vm.a, try index(key.int, v.len), x)));
+        },
+        .map => |m| {
+            if (!vm_mod.isKey(key)) return error.TypeMismatch;
+            try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
+        },
         else => return error.TypeMismatch,
     }
 }
-/// ( arr i x -- )
-fn setNth(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    const n = try vm.popInt();
-    const arr = try popArr(vm);
-    arr.items[try index(n, arr.items.len)] = x;
-}
-/// ( arr x -- )
-fn pushP(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    const arr = try popArr(vm);
-    try arr.append(vm.a, x);
-}
-/// ( arr -- x )
-fn popP(vm: *Vm) Error!void {
-    const arr = try popArr(vm);
-    try vm.push(arr.pop() orelse return error.OutOfRange);
-}
-/// ( arr|map -- copy )  shallow
-fn clone(vm: *Vm) Error!void {
-    switch (try vm.pop()) {
-        .arr => |a| try vm.push(.{ .arr = try makeArray(vm, a.items) }),
-        .map => |m| {
-            const c = try vm.a.create(Map);
-            c.* = try m.clone(vm.a);
-            try vm.push(.{ .map = c });
-        },
-        // it cannot change, so it is its own copy
-        .vec => |v| try vm.push(.{ .vec = v }),
-        else => return error.TypeMismatch,
-    }
-}
-/// a copy of arrays and maps all the way down (everything else is shared)
-fn deepClone(vm: *Vm, v: Value) Error!Value {
-    switch (v) {
-        .arr => |a| {
-            const out = try vm.a.create(Array);
-            out.* = .empty;
-            try out.ensureTotalCapacity(vm.a, a.items.len);
-            for (a.items) |x| out.appendAssumeCapacity(try deepClone(vm, x));
-            return .{ .arr = out };
-        },
-        .map => |m| {
-            const c = try vm.a.create(Map);
-            c.* = .empty;
-            try c.ensureTotalCapacity(vm.a, m.count());
-            var it = m.iterator();
-            while (it.next()) |e| c.putAssumeCapacity(e.key_ptr.*, try deepClone(vm, e.value_ptr.*));
-            return .{ .map = c };
-        },
-        // what a vector holds may still be an array or a map
-        .vec => |x| {
-            var out = x.*;
-            for (0..x.len) |i| {
-                const old = x.get(i);
-                if (old != .arr and old != .map and old != .vec) continue;
-                out = try out.set(vm.a, i, try deepClone(vm, old));
-            }
-            return pushable(vm, out);
-        },
-        else => return v,
-    }
-}
+
 var prng: std.Random.DefaultPrng = .init(0x6d75);
 /// the next random number, in millionths: 0 to 999999
 fn randomMillionths() i64 {
@@ -755,75 +700,6 @@ fn randomP(vm: *Vm) Error!void {
 /// ( n -- )  start the random numbers from n: the same n gives the same numbers
 fn seedP(vm: *Vm) Error!void {
     prng = .init(@bitCast(try vm.popInt()));
-}
-/// ( x -- copy )
-fn deepCloneP(vm: *Vm) Error!void {
-    try vm.push(try deepClone(vm, try vm.pop()));
-}
-/// ( a b -- ? )  the very same array or map (`=` compares what they hold)
-fn same(vm: *Vm) Error!void {
-    const b = try vm.pop();
-    const a = try vm.pop();
-    const r = switch (a) {
-        .arr => |x| b == .arr and b.arr == x,
-        .map => |x| b == .map and b.map == x,
-        .vec => |x| b == .vec and b.vec == x,
-        else => vm_mod.valuesEqual(a, b),
-    };
-    try vm.push(.{ .boolean = r });
-}
-// --------------------------------------------------------------- vectors --
-
-const Vec = vm_mod.Vec;
-
-fn pushable(vm: *Vm, v: Vec) Error!Value {
-    const p = try vm.a.create(Vec);
-    p.* = v;
-    return .{ .vec = p };
-}
-fn popVec(vm: *Vm) Error!*const Vec {
-    return switch (try vm.pop()) {
-        .vec => |v| v,
-        else => error.TypeMismatch,
-    };
-}
-/// ( -- vec )
-fn newVec(vm: *Vm) Error!void {
-    try vm.push(try pushable(vm, .empty));
-}
-/// ( arr -- vec )
-fn toVec(vm: *Vm) Error!void {
-    const arr = try popArr(vm);
-    try vm.push(try pushable(vm, try Vec.fromSlice(vm.a, arr.items)));
-}
-/// ( vec -- arr )  a new array, free to change
-fn vecToArr(vm: *Vm) Error!void {
-    const v = try popVec(vm);
-    const arr = try makeArray(vm, &.{});
-    try arr.resize(vm.a, v.len);
-    v.copyTo(arr.items);
-    try vm.push(.{ .arr = arr });
-}
-/// ( vec x -- vec' )
-fn conj(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    const v = try popVec(vm);
-    try vm.push(try pushable(vm, try v.push(vm.a, x)));
-}
-/// ( vec i x -- vec' )
-fn assoc(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    const n = try vm.popInt();
-    const v = try popVec(vm);
-    try vm.push(try pushable(vm, try v.set(vm.a, try index(n, v.len), x)));
-}
-/// ( vec -- vec' x )
-fn popLast(vm: *Vm) Error!void {
-    const v = try popVec(vm);
-    if (v.len == 0) return error.OutOfRange;
-    const x = v.get(v.len - 1);
-    try vm.push(try pushable(vm, try v.pop(vm.a)));
-    try vm.push(x);
 }
 
 // ------------------------------------------------------------------ boxes --
@@ -851,47 +727,44 @@ fn setBox(vm: *Vm) Error!void {
     b.* = try vm.pop();
 }
 
-// ------------------------------------------------------------- hash maps --
+// ------------------------------------------------------------------- maps --
 
 const Map = vm_mod.Map;
 
-fn popMap(vm: *Vm) Error!*Map {
+fn mapValue(vm: *Vm, m: Map) Error!Value {
+    const p = try vm.a.create(Map);
+    p.* = m;
+    return .{ .map = p };
+}
+fn popMap(vm: *Vm) Error!*const Map {
     return switch (try vm.pop()) {
         .map => |m| m,
         else => error.TypeMismatch,
     };
-}
-fn makeMap(vm: *Vm) Error!*Map {
-    const m = try vm.a.create(Map);
-    m.* = .empty;
-    return m;
 }
 fn popKey(vm: *Vm) Error!Value {
     const k = try vm.pop();
     if (!vm_mod.isKey(k)) return error.TypeMismatch;
     return k;
 }
-/// ( -- map )
-fn newMap(vm: *Vm) Error!void {
-    try vm.push(.{ .map = try makeMap(vm) });
-}
-/// ( { k1 v1 k2 v2 ... } -- map )
-fn toMap(vm: *Vm) Error!void {
-    const arr = try popArr(vm);
-    try vm.push(.{ .map = try mapOf(vm, arr.items) });
-}
 /// keys and values in turn
-fn mapOf(vm: *Vm, items: []const Value) Error!*Map {
+fn mapOf(vm: *Vm, items: []const Value) Error!Value {
     if (items.len % 2 != 0) return error.OutOfRange;
-    const m = try makeMap(vm);
-    // room for just these; a small map is searched without an index
-    if (items.len <= 16) try m.entries.setCapacity(vm.a, items.len / 2) else try m.ensureTotalCapacity(vm.a, items.len / 2);
+    var m: Map = .empty;
     var i: usize = 0;
     while (i < items.len) : (i += 2) {
         if (!vm_mod.isKey(items[i])) return error.TypeMismatch;
-        try m.put(vm.a, items[i], items[i + 1]);
+        m = try m.put(vm.a, items[i], items[i + 1]);
     }
-    return m;
+    return mapValue(vm, m);
+}
+/// ( -- map )
+fn newMap(vm: *Vm) Error!void {
+    try vm.push(try mapValue(vm, .empty));
+}
+/// ( { k1 v1 k2 v2 ... } -- map )
+fn toMap(vm: *Vm) Error!void {
+    try vm.push(try mapOf(vm, try itemsOf(vm, try popVec(vm))));
 }
 /// `} >map` compiled as one: a map straight from the stack
 fn closeMap(vm: *Vm) Error!void {
@@ -899,7 +772,7 @@ fn closeMap(vm: *Vm) Error!void {
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const m = try mapOf(vm, vm.stack.items[mark..]);
     vm.stack.shrinkRetainingCapacity(mark);
-    try vm.push(.{ .map = m });
+    try vm.push(m);
 }
 /// the one word that does what `prev` and then `next` do, if there is one
 pub fn fused(vm: *const Vm, prev: vm_mod.Op, next: *vm_mod.Word) ?*vm_mod.Word {
@@ -922,37 +795,32 @@ fn memP(vm: *Vm) Error!void {
 /// ( map key -- val ? )  val is nil when the key is missing
 fn at(vm: *Vm) Error!void {
     const k = try popKey(vm);
-    const m = try popMap(vm);
-    if (m.get(k)) |v| {
-        try vm.push(v);
-        try vm.push(.{ .boolean = true });
-    } else {
-        try vm.push(.nil);
-        try vm.push(.{ .boolean = false });
-    }
+    const found = (try popMap(vm)).get(k);
+    try vm.push(found orelse .nil);
+    try vm.push(.{ .boolean = found != null });
 }
-/// ( map key val -- )
-fn setAt(vm: *Vm) Error!void {
-    const v = try vm.pop();
+/// ( map key -- map' )
+fn dissoc(vm: *Vm) Error!void {
     const k = try popKey(vm);
     const m = try popMap(vm);
-    try m.put(vm.a, k, v);
+    try vm.push(try mapValue(vm, try m.remove(vm.a, k)));
 }
-/// ( map key -- )
-fn deleteAt(vm: *Vm) Error!void {
-    const k = try popKey(vm);
+/// one side of every entry, as a vector
+fn side(vm: *Vm, comptime field: enum { key, value }) Error!void {
     const m = try popMap(vm);
-    _ = m.orderedRemove(k);
+    const entries = try vm.a.alloc(Map.Entry, m.count);
+    m.copyTo(entries);
+    const out = try vm.a.alloc(Value, m.count);
+    for (out, entries) |*x, e| x.* = if (field == .key) e.key else e.value;
+    try vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, out)));
 }
-/// ( map -- arr )
+/// ( map -- vec )
 fn keys(vm: *Vm) Error!void {
-    const m = try popMap(vm);
-    try vm.push(.{ .arr = try makeArray(vm, m.keys()) });
+    try side(vm, .key);
 }
-/// ( map -- arr )
+/// ( map -- vec )
 fn values(vm: *Vm) Error!void {
-    const m = try popMap(vm);
-    try vm.push(.{ .arr = try makeArray(vm, m.values()) });
+    try side(vm, .value);
 }
 // -------------------------------------------------------- defining words --
 
