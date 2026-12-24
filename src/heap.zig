@@ -1,7 +1,12 @@
 //! The VM's memory: blocks of a few fixed sizes, reused as soon as they are freed, and a
 //! collector that runs only when asked (`gc`).
 //!
-//! The collector is mark and sweep and moves nothing. It is conservative: any word that
+//! The collector is mark and sweep and moves nothing. Sweeping is lazy: a collection only
+//! finds what is live, and a chunk is swept when a block of its size is next wanted, so
+//! the pause does not grow with the garbage. A chunk with nothing live is kept spare, to
+//! be given any size again.
+//!
+//!  It is conservative: any word that
 //! looks like the address of a block keeps that block. So nothing has to say where its
 //! references are; what has to be true is that every reference to a block is a plain
 //! pointer in another block, on the machine stack, or in a range given to `collect`.
@@ -39,6 +44,11 @@ const Chunk = struct {
     begun: usize = 0,
     free: Bits,
     mark: Bits,
+    /// marked but not swept: of the first `sweep_to` slots, the unmarked ones are garbage
+    pending: bool = false,
+    sweep_to: usize = 0,
+    /// the next chunk waiting to be swept, or the next spare one
+    next: ?*Chunk = null,
 
     fn slot(c: *const Chunk) usize {
         return if (c.class == large) c.len else sizes[c.class];
@@ -60,6 +70,14 @@ pub const Heap = struct {
     chunks: std.ArrayList(*Chunk) = .empty,
     /// bytes of the blocks handed out and not given back
     used: usize = 0,
+    /// per size, the chunks still to be swept
+    unswept: [sizes.len]?*Chunk = @splat(null),
+    /// how many of those there are
+    pending: usize = 0,
+    /// chunks with nothing in them, for any size
+    spare: ?*Chunk = null,
+    /// how much to keep in them whatever is in use
+    keep: usize = 128 << 20,
 
     pub fn allocator(h: *Heap) Allocator {
         return .{ .ptr = h, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
@@ -111,16 +129,38 @@ pub const Heap = struct {
         return c;
     }
 
-    /// Put every slot of `c` that `pick` chose on its free list, lowest address first out.
-    fn thread(h: *Heap, c: *const Chunk) void {
-        var i = c.count();
+    /// Put what the last collection did not mark in `c` on its free list, lowest address
+    /// first out.
+    fn sweepChunk(h: *Heap, c: *Chunk) void {
+        var i = c.sweep_to;
         while (i > 0) {
             i -= 1;
-            if (!c.free.isSet(i)) continue;
+            if (c.mark.isSet(i)) continue;
             const p = c.base + i * c.slot();
             @as(*usize, @ptrFromInt(p)).* = h.heads[c.class];
             h.heads[c.class] = p;
         }
+        c.pending = false;
+        h.pending -= 1;
+    }
+
+    /// Sweep chunks of one size until there is a free block of it, or none is left.
+    fn sweepSome(h: *Heap, class: u8) void {
+        while (h.heads[class] == 0) {
+            const c = h.unswept[class] orelse return;
+            h.unswept[class] = c.next;
+            if (c.pending) h.sweepChunk(c);
+        }
+    }
+
+    /// A chunk for blocks of one size: a spare one, or a new one.
+    fn smallChunk(h: *Heap, class: u8) ?*Chunk {
+        const c = h.spare orelse return h.newChunk(chunk_len, class);
+        h.spare = c.next;
+        // untouched slots are zero
+        @memset(c.bytes()[0..c.len], 0);
+        c.* = .{ .base = c.base, .len = c.len, .class = class, .free = .initEmpty(), .mark = .initEmpty() };
+        return c;
     }
 
     fn alloc(ctx: *anyopaque, n: usize, a: Alignment, _: usize) ?[*]u8 {
@@ -133,6 +173,7 @@ pub const Heap = struct {
             return c.bytes();
         }
         h.used += sizes[class];
+        if (h.heads[class] == 0) h.sweepSome(class);
         const p = h.heads[class];
         if (p != 0) {
             h.heads[class] = @as(*const usize, @ptrFromInt(p)).*;
@@ -142,7 +183,7 @@ pub const Heap = struct {
             return block;
         }
         const c = if (h.open[class]) |c| c else blk: {
-            const c = h.newChunk(chunk_len, class) orelse {
+            const c = h.smallChunk(class) orelse {
                 h.used -= sizes[class];
                 return null;
             };
@@ -175,6 +216,11 @@ pub const Heap = struct {
             release(h.chunks.orderedRemove(i));
             return;
         }
+        // swept first, or the sweep would find the block and list it a second time
+        if (h.pending > 0) {
+            const c = h.chunks.items[h.find(@intFromPtr(m.ptr)).?];
+            if (c.pending) h.sweepChunk(c);
+        }
         @as(*usize, @ptrCast(@alignCast(m.ptr))).* = h.heads[class];
         h.heads[class] = @intFromPtr(m.ptr);
         h.used -= sizes[class];
@@ -190,6 +236,10 @@ pub const Heap = struct {
         // which slots are free already
         for (h.chunks.items) |c| {
             c.free = .initEmpty();
+            // what was never swept is as free as it was found to be
+            if (c.pending) for (0..c.sweep_to) |i| {
+                if (!c.mark.isSet(i)) c.free.set(i);
+            };
             c.mark = .initEmpty();
             if (c.class != large) for (c.begun..c.count()) |i| c.free.set(i);
         }
@@ -218,7 +268,7 @@ pub const Heap = struct {
         try h.scan(&todo, here, low + size - here);
 
         while (todo.pop()) |b| try h.scan(&todo, b.at, b.len);
-        h.sweep();
+        h.settle();
     }
 
     /// Mark the blocks the words of a range point into.
@@ -235,36 +285,98 @@ pub const Heap = struct {
         }
     }
 
-    fn sweep(h: *Heap) void {
+    /// After marking: count what is live, give back the large blocks that are not, and
+    /// line the rest up to be swept when wanted.
+    fn settle(h: *Heap) void {
         h.heads = @splat(0);
+        h.unswept = @splat(null);
+        h.pending = 0;
+        h.spare = null;
         h.used = 0;
         var kept: usize = 0;
+        var spares: usize = 0;
         for (h.chunks.items) |c| {
-            const begun = if (c.class == large) 1 else c.begun;
-            var live: usize = 0;
-            c.free = .initEmpty();
-            for (0..begun) |i| {
-                if (c.mark.isSet(i)) live += 1 else c.free.set(i);
+            const live = c.mark.count();
+            c.pending = false;
+            if (c.class == large) {
+                if (live == 0) {
+                    release(c);
+                    continue;
+                }
+                h.used += c.len;
+            } else if (live == 0) {
+                if (h.open[c.class] == c) h.open[c.class] = null;
+                c.begun = 0;
+                c.next = h.spare;
+                h.spare = c;
+                spares += 1;
+            } else {
+                h.used += live * c.slot();
+                if (live < c.begun) {
+                    c.pending = true;
+                    c.sweep_to = c.begun;
+                    h.pending += 1;
+                }
             }
-            if (live == 0) {
-                if (c.class != large and h.open[c.class] == c) h.open[c.class] = null;
-                release(c);
-                continue;
-            }
-            h.used += live * c.slot();
             h.chunks.items[kept] = c;
             kept += 1;
         }
         h.chunks.shrinkRetainingCapacity(kept);
-        // highest chunk first, so that low addresses are handed out first
+        // highest chunk first, so that low addresses are used first
         var i = kept;
         while (i > 0) {
             i -= 1;
             const c = h.chunks.items[i];
-            if (c.class != large) h.thread(c);
+            if (!c.pending) continue;
+            c.next = h.unswept[c.class];
+            h.unswept[c.class] = c;
+        }
+        // more spare chunks than are likely to be wanted go back to the system
+        const want = @max(h.used, h.keep) / chunk_len;
+        while (spares > want) : (spares -= 1) {
+            const c = h.spare.?;
+            h.spare = c.next;
+            release(h.chunks.orderedRemove(h.find(c.base).?));
         }
     }
 };
+
+test "live blocks keep what is in them through collections" {
+    var h: Heap = .{ .keep = 1 << 20 };
+    defer h.deinit();
+    const a = h.allocator();
+    var prng: std.Random.DefaultPrng = .init(3);
+    const r = prng.random();
+
+    var held: [3000]?[]usize = @splat(null);
+    var tags: [3000]usize = @splat(0);
+    const check = struct {
+        fn all(items: []const ?[]usize, want: []const usize) !void {
+            for (items, want) |m, tag| if (m) |words| for (words) |w| try std.testing.expectEqual(tag, w);
+        }
+    }.all;
+
+    for (0..200_000) |step| {
+        const i = r.uintLessThan(usize, held.len);
+        if (held[i]) |words| {
+            try check(held[i .. i + 1], tags[i .. i + 1]);
+            // given back, or only forgotten and left to the collector
+            if (r.boolean()) a.free(words);
+            held[i] = null;
+        } else {
+            const n = if (r.uintLessThan(u16, 500) == 0) 2000 else 1 + r.uintLessThan(usize, if (step % 40_000 < 20_000) 8 else 200);
+            const words = try a.alloc(usize, n);
+            tags[i] = step * 2 + 1;
+            @memset(words, tags[i]);
+            held[i] = words;
+        }
+        if (step % 7919 == 0) {
+            try h.collect(&.{std.mem.asBytes(&held)});
+            try check(&held, &tags);
+        }
+    }
+    try check(&held, &tags);
+}
 
 comptime {
     if (builtin.os.tag != .linux) @compileError("the collector reads the stack with pthread_getattr_np");
