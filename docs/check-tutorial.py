@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the examples of docs/tutorial.md and compare what they print with the ```text block
+"""Run the examples of docs/tutorial.md and docs/threads.md and compare what they print with the ```text block
 under each. `--write` puts the real output there instead. Run after `zig build`:
 python3 -I docs/check-tutorial.py
 
@@ -9,7 +9,7 @@ import os, re, subprocess, sys, tempfile
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 exe = os.path.join(root, "zig-out", "bin", "pastiche")
-path = os.path.join(root, "docs", "tutorial.md")
+pages = [os.path.join(root, "docs", p) for p in ("tutorial.md", "threads.md")]
 
 
 def run(source):
@@ -25,32 +25,33 @@ def tidy(s):
 
 
 write = "--write" in sys.argv
-chapters = re.split(r"(?m)^(?=## )", open(path).read())
-block = re.compile(r"```forth\n(.*?)```\n(\n```text\n(.*?)```\n)?", re.S)
 wrong, count = 0, 0
-for n, chapter in enumerate(chapters):
-    before = ""
+block = re.compile(r"```forth\n(.*?)```\n(\n```text\n(.*?)```\n)?", re.S)
+for path in pages:
+    chapters = re.split(r"(?m)^(?=## )", open(path).read())
+    for n, chapter in enumerate(chapters):
+        before = ""
 
-    def check(m):
-        global before, wrong, count
-        code = m.group(1)
-        count += 1
-        old, _ = run(before)
-        new, status = run(before + code)
-        assert new.startswith(old), (code, old, new)
-        out = tidy(new[len(old):])
-        # a block that stops the program is not part of what follows
-        if status == 0:
-            before += code
-        shown = tidy(m.group(3) or "")
-        if out != shown and not write:
-            wrong += 1
-            print(f"--- {code}shown:\n{shown}\nprinted:\n{out}\n")
-        result = f"```forth\n{code}```\n"
-        return result + (f"\n```text\n{out}\n```\n" if out else "") if write else m.group(0)
+        def check(m):
+            global before, wrong, count
+            code = m.group(1)
+            count += 1
+            old, _ = run(before)
+            new, status = run(before + code)
+            assert new.startswith(old), (code, old, new)
+            out = tidy(new[len(old):])
+            # a block that stops the program is not part of what follows
+            if status == 0:
+                before += code
+            shown = tidy(m.group(3) or "")
+            if out != shown and not write:
+                wrong += 1
+                print(f"--- {code}shown:\n{shown}\nprinted:\n{out}\n")
+            result = f"```forth\n{code}```\n"
+            return result + (f"\n```text\n{out}\n```\n" if out else "") if write else m.group(0)
 
-    chapters[n] = block.sub(check, chapter)
-if write:
-    open(path, "w").write("".join(chapters))
+        chapters[n] = block.sub(check, chapter)
+    if write:
+        open(path, "w").write("".join(chapters))
 print(f"{count} examples, {wrong} wrong")
 sys.exit(1 if wrong else 0)

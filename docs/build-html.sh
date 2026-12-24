@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.." || exit 1
 nav() {
     printf '<nav class="docs">'
     sep=""
-    for entry in README:pastiche docs/tutorial:tutorial docs/reference:reference \
+    for entry in README:pastiche docs/tutorial:tutorial docs/reference:reference docs/threads:threads \
         docs/words:words editor/vscode-pastiche/README:editor docs/zig-vs-pstc:internals; do
         page=${entry%:*}
         here=""
