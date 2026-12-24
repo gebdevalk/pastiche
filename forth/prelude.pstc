@@ -73,11 +73,11 @@
 
 \ Sequence combinators. A quotation sees only the stack and its own locals, so
 \ state is handed to it with `curry` (which pushes the value before the body
-\ runs) and picked up again with a header (`'( a b | ... )` is `'( :> b :> a ... )`). The loop index lives in a box.
+\ runs) and picked up again with a header (`'( a b | ... )` is `'( to b to a ... )`). The loop index lives in a box.
 
 \ run quot on every item
 :: each  ( arr quot -- )
-    0 <box> :> i
+    0 <box> to i
     arr length
     arr quot i '( arr quot i |
         arr i unbox nth  quot call  i unbox 1 + i set-box ) curry curry curry
@@ -87,20 +87,20 @@
 
 \ a new vector of quot applied to each item
 :: map  ( vec quot -- vec' )
-    [ ] <box> :> out
+    [ ] <box> to out
     vec  quot out '( quot out |  quot call  out unbox swap conj  out set-box ) curry curry  each
     out unbox ;
 
 \ the items for which quot leaves true
 :: filter  ( vec quot -- vec' )
-    [ ] <box> :> out
+    [ ] <box> to out
     vec  quot out '( x quot out |
         x quot call  out x '( o y | o unbox y conj o set-box ) curry curry  when ) curry curry  each
     out unbox ;
 
 \ combine the items, starting from init
 :: fold  ( arr init quot -- acc )
-    init <box> :> acc
+    init <box> to acc
     arr  acc quot '( x acc quot |  acc unbox x quot call  acc set-box ) curry curry  each
     acc unbox ;
 
@@ -136,7 +136,7 @@
 : sum     ( arr -- n )             0 '( + ) fold ;
 \ the numbers 0 to n-1
 :: iota   ( n -- vec )
-    [ ] <box> :> out
+    [ ] <box> to out
     n 0  out '( out |  out unbox i conj  out set-box ) curry  loop
     out unbox ;
 

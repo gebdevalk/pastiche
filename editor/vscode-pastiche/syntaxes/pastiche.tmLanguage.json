@@ -81,7 +81,7 @@
       }
     },
     "locals": {
-      "match": "(?<=^|\\s)(:>)\\s+(\\S+)",
+      "match": "(?<=^|\\s)(to)\\s+(\\S+)",
       "captures": {
         "1": {
           "name": "keyword.operator.local.pastiche"

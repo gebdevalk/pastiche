@@ -26,7 +26,7 @@ for rule in repo.values():
     m = rule.get("match", "")
     if rule.get("name", "").startswith(("keyword.control.pastiche", "storage.modifier.pastiche")):
         skip |= set(re.findall(r"[^|()?:]+", m.split("(?:", 1)[-1].split(")")[0])) if "(?:" in m else set()
-names -= skip | {":", "::", ":>", ";", "\\", "(", ")", "'(", "{", "}", "[", "]"}
+names -= skip | {":", "::", "to", ";", "\\", "(", ")", "'(", "{", "}", "[", "]"}
 alt = "|".join(re.escape(n) for n in sorted(names, key=lambda n: (-len(n), n)))
 repo["builtin-words"] = {
     "name": "support.function.builtin.pastiche",

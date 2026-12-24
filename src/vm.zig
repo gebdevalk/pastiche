@@ -302,7 +302,7 @@ pub const Vm = struct {
     rstack: std.ArrayList(Value) = .empty,
     /// Stack depths recorded by `mark`, consumed by `mark>vec` and its kin.
     marks: std.ArrayList(usize) = .empty,
-    /// Locals frames. The top-level frame (REPL `:>` locals) sits at index 0.
+    /// Locals frames. The top-level frame (REPL `to` locals) sits at index 0.
     ls: std.ArrayList(Value) = .empty,
     fp: usize = 0,
     frames: std.ArrayList(Frame) = .empty,
@@ -911,7 +911,7 @@ pub const Vm = struct {
 
     /// Syntax is words too: an immediate word found in the search order runs
     /// now, while compiling, instead of being compiled as a call. Then come
-    /// locals, ordinary words, numbers, and `name!`.
+    /// locals, ordinary words, and numbers.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
         // `#note{` opens a struct
@@ -937,10 +937,6 @@ pub const Vm = struct {
         if (rational.decimal(w)) |x| return self.emit(.{ .push = .{ .float = x } });
         if (rational.parse(w)) |f| {
             return self.emit(.{ .push = .{ .rat = try rational.make(f.n, f.d) } });
-        }
-        if (w.len > 1 and w[w.len - 1] == '!') {
-            if (scope.find(w[0 .. w.len - 1])) |idx|
-                return self.emit(.{ .local_set = idx });
         }
         if (w.len > 1 and w[0] == ':') return self.emit(.{ .push = .{ .kw = try self.intern(w[1..]) } });
         if (w.len > 6 and std.mem.startsWith(u8, w, "error.")) return self.emit(.{ .push = .{ .@"error" = try self.intern(w[6..]) } });
@@ -1027,7 +1023,7 @@ pub const Vm = struct {
         return code;
     }
 
-    /// `'( a b | ... )` is `'( :> b :> a ... )`: the names before `|` take the
+    /// `'( a b | ... )` is `'( to b to a ... )`: the names before `|` take the
     /// inputs, last name from the top of the stack. Without a `|` before the
     /// first non-word token the tokens are left alone.
     pub fn openQuote(self: *Vm) Error!void {
@@ -1035,13 +1031,31 @@ pub const Vm = struct {
         try self.quoteHeader();
     }
 
-    /// `:> name`: declare a local and set it from the stack.
+    /// Is `name` a local of a body around the open quotation? A quotation cannot reach it.
+    fn isOuterLocal(self: *const Vm, name: []const u8) bool {
+        var i = self.builders.items.len;
+        if (i == 0 or self.builders.items[i - 1].kind == .def) return false;
+        i -= 1;
+        while (i > 0) {
+            i -= 1;
+            const b = self.builders.items[i];
+            if (b.scope.find(name) != null) return true;
+            if (b.kind == .def) return false;
+        }
+        return self.top.find(name) != null;
+    }
+
+    /// `to name`: set the local from the stack, declaring it the first time.
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
         const scope = self.currentScope();
+        if (scope.find(name) == null and self.isOuterLocal(name)) {
+            self.err_token = "to: a quotation cannot change a local from outside; use a box";
+            return error.Syntax;
+        }
         // the names at the top belong to the prompt and the file it started with
         if (self.loading != 0 and self.builders.items.len == 0) {
-            self.err_token = ":> at the top of a loaded file";
+            self.err_token = "to at the top of a loaded file";
             return error.Syntax;
         }
         const idx = try scope.declare(self.a, name);

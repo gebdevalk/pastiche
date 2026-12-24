@@ -27,7 +27,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `3drop` |  | remove the top three |
 | `:` | `( -- )` | `: name ... ;` defines a word |
 | `::` | `( -- )` | `:: name ( a b -- c ) ... ;` defines a word with named inputs |
-| `:>` | `( x -- )` | `:> name` names a value inside a word |
 | `;` | `( -- )` | end a definition |
 | `<` | `( a b -- ? )` | a is less than b |
 | `<=` | `( a b -- ? )` | a is not greater than b |
@@ -167,6 +166,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `sum` | `( arr -- n )` | the items added up |
 | `swap` | `( a b -- b a )` | exchange the top two |
 | `times` | `( n quot -- )` | run quot n times |
+| `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `tri` | `( x p q r -- ... )` | apply p, q and r to the same x |
 | `trim` | `( str -- str )` | without blanks at either end |
 | `true` | `( -- ? )` | truth |

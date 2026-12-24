@@ -81,17 +81,20 @@ test "locals" {
     try expectOut("25 ", ":: sq ( x -- y ) x x * ; 5 sq .");
     try expectOut("5 ", ":: hyp ( a b -- c ) a a * b b * + ; 1 2 hyp .");
     // created and assigned inside a word
-    try expectOut("6 ", ": f 1 :> x x 5 + x! x ; f .");
+    try expectOut("6 ", ": f 1 to x x 5 + to x x ; f .");
     // arguments are popped top-first
     try expectOut("1 ", ":: sub2 ( a b -- c ) a b - ; 3 2 sub2 .");
     // top-level locals
-    try expectOut("11 ", "10 :> n n 1 + .");
-    try expectOut("20 ", "10 :> n 20 n! n .");
+    try expectOut("11 ", "10 to n n 1 + .");
+    try expectOut("20 ", "10 to n 20 to n n .");
     // a quotation sees only the stack and its own locals; data goes in by curry
     try expectOut("8 ", ":: adder ( n -- q ) n '( + ) curry ; 5 3 adder call .");
     try expectErr(error.UnknownWord, ":: adder ( n -- q ) '( n + ) ;");
-    try expectErr(error.UnknownWord, "1 :> x '( x ) call");
-    try expectErr(error.UnknownWord, ": f 1 :> x '( x! ) call ; f");
+    try expectErr(error.UnknownWord, "1 to x '( x ) call");
+    try expectErr(error.Syntax, ": f 1 to x '( 2 to x ) call ; f");
+    try expectErr(error.Syntax, "1 to x '( '( 2 to x ) ) drop");
+    // a definition has its own names, whatever the prompt has
+    try expectOut("2 1 ", "1 to x : f 2 to x x ; f . x .");
     // a header names the inputs, last name from the top of the stack
     try expectOut("7 ", "10 3 '( a b | a b - ) call .");
     try expectOut("25 ", "5 '( x | x x * ) call .");
@@ -100,9 +103,9 @@ test "locals" {
     try expectOut("7 ", "5 '( 2 + ) call .");
     try expectOut("3 ", "1 2 '( + ) call .");
     // nested quotations do not see each other's locals either
-    try expectErr(error.UnknownWord, "'( :> a '( a ) call ) drop");
+    try expectErr(error.UnknownWord, "'( to a '( a ) call ) drop");
     // locals declared inside a quotation get their own frame per call
-    try expectOut("4 6 ", "2 '( :> k k 2 * . ) call 3 '( :> k k 2 * . ) call");
+    try expectOut("4 6 ", "2 '( to k k 2 * . ) call 3 '( to k k 2 * . ) call");
 }
 
 test "defining words" {
@@ -131,11 +134,11 @@ test "vectors never change" {
 }
 
 test "boxes" {
-    try expectOut("5 ", "5 <box> :> b b unbox .");
-    try expectOut("7 ", "5 <box> :> b 7 b set-box b unbox .");
+    try expectOut("5 ", "5 <box> to b b unbox .");
+    try expectOut("7 ", "5 <box> to b 7 b set-box b unbox .");
     // boxes are shared, so state a quotation mutates is passed in explicitly
-    try expectOut("3 ", "0 <box> :> b 3 b '( :> c c unbox 1 + c set-box ) curry times b unbox .");
-    try expectOut("3 ", ": count-up ( n -- n ) 0 <box> :> b b '( :> c c unbox 1 + c set-box ) curry times b unbox ; 3 count-up .");
+    try expectOut("3 ", "0 <box> to b 3 b '( to c c unbox 1 + c set-box ) curry times b unbox .");
+    try expectOut("3 ", ": count-up ( n -- n ) 0 <box> to b b '( to c c unbox 1 + c set-box ) curry times b unbox ; 3 count-up .");
 }
 
 test "maps never change" {
@@ -267,7 +270,7 @@ test "keywords" {
     try expectOut(":seq :Int :Kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
-    // `:` `::` `:>` are still the syntax
+    // `:` `::` `to` are still the syntax
     try expectOut("3 ", ": f 3 ; f .");
 }
 
@@ -500,7 +503,7 @@ test "gc frees what nothing reaches, and mem says what is in use" {
     try expectOut("[1 2] ab [3] word ", "[ 1 2 ] constant kept \"a\" \"b\" concat : w ( -- s ) \"word\" ; [ 3 ] gc kept . swap . . w .");
     // the same work again, after collecting, needs no more than before
     try expectOut("true ", ": churn 2000 '( { :a 1 } drop \"x\" \"y\" concat drop ) times ; churn gc mem churn gc mem swap - 4096 < .");
-    try expectOut("3 ", ":: f ( -- ) [ 1 2 3 ] :> x gc x length . ; f");
+    try expectOut("3 ", ":: f ( -- ) [ 1 2 3 ] to x gc x length . ; f");
 }
 
 test "a decimal is a decimal" {
