@@ -116,6 +116,7 @@ const kernel = [_]Entry{
     .{ "unuse:", "( -- )  `unuse: name` stops searching it" },
     .{ "in:", "( -- )  `in: name` puts new words there" },
     .{ "refer", "( -- )  `refer name as k` allows k/word" },
+    .{ "type", "( -- )  `type name` shows the inferred types of what a word takes and leaves" },
     .{ "postpone", "( -- )  `postpone name`: when this word runs, it compiles name" },
     .{ "help", "( -- )  `help name` shows what a word does" },
     .{ "apropos", "( -- )  `apropos text` lists words whose name or description holds text" },

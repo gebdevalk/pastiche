@@ -621,3 +621,28 @@ test "zz coverage report" {
     try root.coverage.report(&aw.writer, &.{"kernel"});
     std.debug.print("\n{s}", .{aw.written()});
 }
+
+test "types are inferred" {
+    try expectOut("sq ( num -- num )\n", ": sq dup * ; type sq");
+    try expectOut("g ( str -- str )\n", ": g \"hi \" swap concat ; type g");
+    try expectOut("max ( a a -- a )\n", "type max");
+    try expectOut("rot ( a b c -- b c a )\n", "type rot");
+    // a recursive word takes its type from the way out
+    try expectOut("f ( num -- num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
+    // a combinator is followed with the quotation it is given
+    try expectOut("h ( -- arr )\n", ": h { 1 2 } '( 1 + ) map ; type h");
+    // what one branch needs does not bind the other
+    try expectOut("e ( a bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
+}
+
+test "a definition that can never work is refused" {
+    try expectErr(error.TypeMismatch, ": bad \"a\" 1 + ;");
+    try expectErr(error.TypeMismatch, ": bad 1 '( 2 ) '( 3 ) if ;");
+    try expectErr(error.TypeMismatch, ": one 1 ; : bad one \"x\" concat ;");
+    try expectErr(error.TypeMismatch, ": bad 3 '( \"a\" 1 + drop ) times ;");
+}
+
+test "what cannot be inferred still runs" {
+    try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup dip call ; type twice");
+    try expectOut("1 ", ": f '( 1 2 ) '( 1 ) if ; false f .");
+}

@@ -14,6 +14,7 @@ pub const rational = @import("rational.zig");
 pub const coverage = @import("coverage.zig");
 pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
+const types = @import("types.zig");
 
 pub const Error = error{
     StackUnderflow,
@@ -297,6 +298,8 @@ pub const Vm = struct {
     keywords: std.StringHashMapUnmanaged(void) = .empty,
     /// Token that caused the last error, for messages.
     err_token: []const u8 = "",
+    /// why a definition was refused, when its types were the reason
+    type_note: []const u8 = "",
     /// the text `eval` was reading when it failed, and where the failing token began
     err_src: []const u8 = "",
     err_offset: usize = 0,
@@ -951,9 +954,31 @@ pub const Vm = struct {
         if (self.builders.items.len != 1 or self.builders.items[0].kind != .def)
             return error.Syntax;
         const code = try self.finishBody();
-        self.def_word.?.impl = .{ .code = code };
-        self.last_def = self.def_word;
+        const word = self.def_word.?;
         self.def_word = null;
+        const old = word.impl;
+        word.impl = .{ .code = code };
+        errdefer {
+            word.impl = old;
+            // a new word that is refused leaves no name behind
+            if (old == .undefined) _ = self.current.words.remove(word.name);
+        }
+        try self.checkTypes(word);
+        self.last_def = word;
+    }
+
+    /// Refuse a definition that can never work (types.zig).
+    fn checkTypes(self: *Vm, word: *Word) Error!void {
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        switch (try types.infer(self, arena.allocator(), word)) {
+            .clash => |why| {
+                self.err_token = word.name;
+                self.type_note = try self.a.dupe(u8, why);
+                return error.TypeMismatch;
+            },
+            else => {},
+        }
     }
 };
 

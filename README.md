@@ -39,11 +39,29 @@ comment on its first line and the `( a -- b )` there. Primitives are described i
 `gc` frees what nothing can reach any more and `mem` gives the bytes in use. Nothing is collected
 behind your back.
 
+## Types
+
+A definition's types are inferred as it is made, and `type name` shows them:
+
+    : square dup * ;  type square      square ( num -- num )
+
+A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
+gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
+
+- A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
+  checked wherever it is used with a known quotation.
+- The kinds are `num bool str kw arr box map word quot`. What arrays, boxes and maps hold is not
+  tracked, and there are no `struct`s or `union`s yet.
+- A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
+- The `( a -- b )` you write is not compared with what is inferred.
+- Code at the prompt is not checked, only definitions; redefining a word does not recheck its callers.
+
 ## Layout
 
     src/vm.zig, lexer.zig, rational.zig   the interpreter
     src/prims.zig                         the primitive words
     src/data.zig                          data lists
+    src/types.zig                         type inference
     src/heap.zig, help.zig                the collector; the primitives' descriptions
     src/math.zig                          the `math` vocabulary
     src/line.zig                          readline

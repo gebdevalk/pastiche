@@ -2,6 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const help = @import("help.zig");
+const types = @import("types.zig");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -137,6 +138,7 @@ const immediates = [_]Entry{
     .{ "in:", inP },
     .{ "refer", referP },
     .{ "postpone", postponeP },
+    .{ "type", typeP },
 };
 
 fn commentP(vm: *Vm) Error!void {
@@ -180,6 +182,26 @@ fn referP(vm: *Vm) Error!void {
     const name = try vm.nextWordToken();
     if (!std.mem.eql(u8, try vm.nextWordToken(), "as")) return error.Syntax;
     try vm.referVocab(name, try vm.nextWordToken());
+}
+
+/// `type name`: print what inference makes of a word
+fn typeP(vm: *Vm) Error!void {
+    const name = try vm.nextWordToken();
+    const w = vm.lookup(name) orelse {
+        vm.err_token = name;
+        return error.UnknownWord;
+    };
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    switch (try types.infer(vm, arena.allocator(), w)) {
+        .effect => |e| {
+            try vm.out.print("{s} ", .{name});
+            try e.write(vm.out);
+            try vm.out.writeByte('\n');
+        },
+        .unknown => |why| try vm.out.print("{s}: not inferred: {s}\n", .{ name, why }),
+        .clash => |why| try vm.out.print("{s}: type mismatch: {s}\n", .{ name, why }),
+    }
 }
 
 pub fn register(vm: *Vm) !void {
