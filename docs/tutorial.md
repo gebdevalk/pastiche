@@ -304,7 +304,7 @@ pastiche ["a" "b" "c"] x-y-z trimmed|
 
 ```forth
 [ 1 2 3 ] to v
-v length .  v 0 nth .  v last .  v sum . cr
+v length .  v 0 get .  v last .  v sum . cr
 { :pitch 60 :dur 1/4 } to note
 note :pitch at . .
 note :vel 100 at-or .
@@ -317,14 +317,14 @@ true 60 100
 
 `at` leaves the value and then whether the key was there, so the flag prints first.
 
-Vectors and maps **never change**. `conj`, `assoc`, `dissoc` and `pop` give a new one and
+Vectors and maps **never change**. `add`, `assoc`, `remove` and `pop` give a new one and
 leave the old one as it was. The new one shares most of the old, so this is cheap.
 
 ```forth
-v 4 conj . v . cr
+v 4 add . v . cr
 v 0 99 assoc . v . cr
 note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
-[ 1 2 ] [ 3 4 ] append .
+[ 1 2 ] [ 3 4 ] concat .
 10 iota .
 ```
 
@@ -380,7 +380,7 @@ two, and `members` gives a vector.
 
 ```forth
 #{ 0 2 4 5 7 9 11 } to major
-major 4 contains? .  major 3 contains? . cr
+major 4 has? .  major 3 has? . cr
 #{ 0 4 7 } major subset? . cr
 #{ 0 4 7 } #{ 0 3 7 } intersect members sort .
 #{ 0 4 7 } #{ 0 3 7 } union members sort .
@@ -400,7 +400,7 @@ never changes. A buffer, `*u8[ ]`, is changed in place.
 
 ```forth
 #u8[ 144 60 100 ] to msg
-msg . msg 1 nth . msg length . cr
+msg . msg 1 get . msg length . cr
 msg 1 64 assoc . msg . cr
 4 buffer u7 to b
 b 0 60 set!  b 1 64 set!

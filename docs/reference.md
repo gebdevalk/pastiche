@@ -46,7 +46,7 @@ file's `use:` and `in:` end with it.
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
 read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
 
-Values never change. `conj`, `assoc`, `dissoc` and `pop` give a new vector or map that
+Values never change. `add`, `assoc`, `remove` and `pop` give a new vector or map that
 shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
 writes it and `+!` adds to it. `variable name` makes a named box and `constant` a named value.
 In collection words the collection lies deepest: `( vec i x -- vec' )`.
@@ -60,8 +60,8 @@ vectors and maps it never changes: each word gives a new one.
 | Word | |
 |---|---|
 | `#{ ... }`, `<set>`, `>set` | a set of the values, the empty one, a set of a vector's items |
-| `conj`, `disj` | with a member, without it |
-| `contains?`, `length` | is it in, how many |
+| `add`, `remove` | with a member, without it |
+| `has?`, `length` | is it in, how many |
 | `union`, `intersect`, `difference` | in either, in both, in the first only |
 | `subset?` | is all of the first in the second |
 | `members` | a vector of them, in no particular order |
@@ -79,7 +79,7 @@ changes; a **buffer** is changed in place, like a box, so fill one and `freeze` 
 | `#u8[ ... ]`, `*u8[ ... ]` | an array, a buffer, of the values |
 | `64 buffer f32` | a buffer of 64 zeros |
 | `v >array u8`, `>vec` | a vector's items as an array, and back |
-| `nth`, `length` | an item, how many |
+| `get`, `length` | an item, how many |
 | `assoc` | a copy of an array with one item changed |
 | `skip` | an array without its first n, sharing the memory |
 | `array+`, `array*` | two arrays added, an array times a number: new arrays |
@@ -108,7 +108,8 @@ Five words do what fits the collection they are given. The collection lies deepe
 and `concat` work on strings too: a part of one, and two joined. `join` is for something
 else: it puts a separator between the strings of a vector.
 
-The narrower words remain: `nth`, `at`, `assoc`, `conj`, `disj`, `dissoc`, `union`.
+`at` also tells whether the key was there, `assoc` replaces an item, and `union` goes with
+`intersect` and `difference`.
 
 ## Words and locals
 
@@ -254,7 +255,7 @@ or -1. For output, `fixed ( n places )` gives that many decimals and `pad-left`,
 ## Vectors and maps
 
 `reverse`, `take ( v n )`, `skip ( v n )`, `tail` (all but the first), `find ( v quot )` (or nil), `find-index` (or -1),
-`any?`, `all?`, `contains?`, `index-of` and `zip` look through or reshape a vector; they make
+`any?`, `all?`, `has?`, `index-of` and `zip` look through or reshape a vector; they make
 new ones. `merge ( a b )` joins maps, b winning, and `update ( m key quot )` applies quot to
 one value.
 

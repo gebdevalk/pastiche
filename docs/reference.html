@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:29</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -144,8 +144,8 @@ fraction</td>
 <code>[ 1 2 + ]</code> is <code>[3]</code>. <code>'[ 1 :a "x" ]</code>
 is data, read and not run. Comments are <code>\</code> to the end of the
 line, and <code>( a b -- c )</code>.</p>
-<p>Values never change. <code>conj</code>, <code>assoc</code>,
-<code>dissoc</code> and <code>pop</code> give a new vector or map that
+<p>Values never change. <code>add</code>, <code>assoc</code>,
+<code>remove</code> and <code>pop</code> give a new vector or map that
 shares most of the old one. The exception is a box:
 <code>&lt;box&gt;</code> makes one, <code>@</code> reads it,
 <code>!</code> writes it and <code>+!</code> adds to it.
@@ -171,11 +171,11 @@ Like vectors and maps it never changes: each word gives a new one.</p>
 <td>a set of the values, the empty one, a set of a vector's items</td>
 </tr>
 <tr class="even">
-<td><code>conj</code>, <code>disj</code></td>
+<td><code>add</code>, <code>remove</code></td>
 <td>with a member, without it</td>
 </tr>
 <tr class="odd">
-<td><code>contains?</code>, <code>length</code></td>
+<td><code>has?</code>, <code>length</code></td>
 <td>is it in, how many</td>
 </tr>
 <tr class="even">
@@ -224,7 +224,7 @@ each item. An <strong>array</strong> never changes; a
 <td>a vector's items as an array, and back</td>
 </tr>
 <tr class="even">
-<td><code>nth</code>, <code>length</code></td>
+<td><code>get</code>, <code>length</code></td>
 <td>an item, how many</td>
 </tr>
 <tr class="odd">
@@ -320,9 +320,9 @@ lies deepest.</p>
 <code>concat</code> work on strings too: a part of one, and two joined.
 <code>join</code> is for something else: it puts a separator between the
 strings of a vector.</p>
-<p>The narrower words remain: <code>nth</code>, <code>at</code>,
-<code>assoc</code>, <code>conj</code>, <code>disj</code>,
-<code>dissoc</code>, <code>union</code>.</p>
+<p><code>at</code> also tells whether the key was there,
+<code>assoc</code> replaces an item, and <code>union</code> goes with
+<code>intersect</code> and <code>difference</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
 :: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
@@ -501,7 +501,7 @@ gives that many decimals and <code>pad-left</code>,
 <p><code>reverse</code>, <code>take ( v n )</code>,
 <code>skip ( v n )</code>, <code>tail</code> (all but the first),
 <code>find ( v quot )</code> (or nil), <code>find-index</code> (or -1),
-<code>any?</code>, <code>all?</code>, <code>contains?</code>,
+<code>any?</code>, <code>all?</code>, <code>has?</code>,
 <code>index-of</code> and <code>zip</code> look through or reshape a
 vector; they make new ones. <code>merge ( a b )</code> joins maps, b
 winning, and <code>update ( m key quot )</code> applies quot to one

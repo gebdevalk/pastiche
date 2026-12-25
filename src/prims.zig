@@ -83,8 +83,6 @@ const table = [_]Entry{
     .{ "field", fieldP },
     .{ "variant", variantP },
     .{ "match", matchP },
-    .{ "nth", nth },
-    .{ "conj", conj },
     .{ "pop", popLast },
     // vectors and maps
     .{ "assoc", assoc },
@@ -92,8 +90,8 @@ const table = [_]Entry{
     .{ "seed", seedP },
     // boxes
     .{ "<box>", newBox },
-    .{ "unbox", unbox },
-    .{ "set-box", setBox },
+    .{ "@", unbox },
+    .{ "!", setBox },
     // keywords
     .{ ">kw", toKw },
     .{ "kw>str", kwToStr },
@@ -103,7 +101,6 @@ const table = [_]Entry{
     // maps: they never change
     .{ ">map", toMap },
     .{ "at", at },
-    .{ "dissoc", dissoc },
     .{ "keys", keys },
     // defining words
     .{ "define", define },
@@ -1042,14 +1039,6 @@ fn markVec(vm: *Vm) Error!void {
     try vm.push(v);
 }
 /// ( seq i -- x )  an item of a vector, array or buffer
-fn nth(vm: *Vm) Error!void {
-    const i = try vm.popInt();
-    switch (try vm.pop()) {
-        .vec => |v| try vm.push(v.get(try index(i, v.len))),
-        inline .array, .buffer => |x| try vm.push(x.get(try index(i, x.len))),
-        else => return error.TypeMismatch,
-    }
-}
 /// ( seq n -- seq' )  without the first n of a vector or array, sharing the storage
 fn skipP(vm: *Vm) Error!void {
     const n = try vm.popInt();
@@ -1066,14 +1055,6 @@ fn skipP(vm: *Vm) Error!void {
     }
 }
 /// ( vec x -- vec' )
-fn conj(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    switch (try vm.pop()) {
-        .vec => |v| try vm.push(try vecValue(vm, try v.push(vm.a, x))),
-        .set => |s| try vm.push(try sets.value(vm, try sets.with(vm, s.*, x))),
-        else => return error.TypeMismatch,
-    }
-}
 /// ( vec -- vec' x )
 fn popLast(vm: *Vm) Error!void {
     const v = try popVec(vm);
@@ -1253,11 +1234,6 @@ fn at(vm: *Vm) Error!void {
     try vm.push(.{ .boolean = found != null });
 }
 /// ( map key -- map' )
-fn dissoc(vm: *Vm) Error!void {
-    const k = try popKey(vm);
-    const m = try popMap(vm);
-    try vm.push(try mapValue(vm, try m.remove(vm.a, k)));
-}
 /// one side of every entry, as a vector
 fn side(vm: *Vm, comptime field: enum { key, value }) Error!void {
     const m = try popMap(vm);

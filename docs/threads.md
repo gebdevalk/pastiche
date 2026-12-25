@@ -161,7 +161,7 @@ Sorting by a tag puts the answers back in order:
 
 ```forth
 3 iota '( n | '( parent [ n n n * ] send ) thread drop ) each
-3 iota '( drop receive ) map  dup '( 0 nth ) map  sort-by  . cr
+3 iota '( drop receive ) map  dup '( 0 get ) map  sort-by  . cr
 ```
 
 ```text

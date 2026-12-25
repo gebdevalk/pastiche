@@ -82,10 +82,10 @@ slower than Zig. Quotations now read the locals around them, and it is about as 
     [ ] <box> to out   0 <box> to start
     s length sep length - 1+  0
     '( i start @ >=  s i sep length substr sep =  and
-       '( out @  s start @  i start @ -  substr  conj out !
+       '( out @  s start @  i start @ -  substr  add out !
           i sep length + start ! ) when )
     loop
-    out @  s start @ s length start @ - substr  conj ;
+    out @  s start @ s length start @ - substr  add ;
 ```
 
 `merge` and `join*` in the trial code below were written before that and still use `curry`.
@@ -132,27 +132,27 @@ recommended, are done. They do not change the speed verdict.
 : trim* ( s -- s )  trim-left trim-right ;
 
 :: join-rest ( v sep -- s )
-    v 0 nth  v length 1  sep v '( sep v | sep concat v i nth concat ) curry curry loop ;
+    v 0 get  v length 1  sep v '( sep v | sep concat v i get concat ) curry curry loop ;
 : join* ( v sep -- s )  over length 0 = '( 2drop "" ) '( join-rest ) if ;
 
-:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  conj  out ! ;
+:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  add  out ! ;
 :: split* ( s sep -- v )
     [ ] <box> to out   0 <box> to start
     s length sep length - 1+  0
     '( i start @ >=  s i sep length substr sep =  and
-       '( out @  s start @  i start @ -  substr  conj out !
+       '( out @  s start @  i start @ -  substr  add out !
           i sep length + start ! ) when )
     loop
-    out @  s start @ s length start @ - substr  conj ;
+    out @  s start @ s length start @ - substr  add ;
 
-:: slice ( v lo hi -- w )  [ ]  hi lo  v '( v | v i nth conj ) curry  loop ;
-:: take ( v i out -- )  out @  v i @ nth  conj out !  1 i +! ;
-:: rest-of ( v i out -- )  out @  v i @ v length slice  append  out ! ;
+:: slice ( v lo hi -- w )  [ ]  hi lo  v '( v | v i get add ) curry  loop ;
+:: take ( v i out -- )  out @  v i @ get  add out !  1 i +! ;
+:: rest-of ( v i out -- )  out @  v i @ v length slice  concat  out ! ;
 :: merge ( a b -- c )
     [ ] <box> to out   0 <box> to i   0 <box> to j
     a i b j '( a i b j | i @ a length <  j @ b length <  and ) curry curry curry curry
     a i b j out '( a i b j out |
-        b j @ nth  a i @ nth  <
+        b j @ get  a i @ get  <
         b j out '( take ) curry curry curry
         a i out '( take ) curry curry curry
         if ) curry curry curry curry curry
