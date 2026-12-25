@@ -85,7 +85,7 @@ const table = [_]Entry{
     .{ "match", matchP },
     .{ "nth", nth },
     .{ "conj", conj },
-    .{ "pop-last", popLast },
+    .{ "pop", popLast },
     // vectors and maps
     .{ "assoc", assoc },
     .{ "random", randomP },

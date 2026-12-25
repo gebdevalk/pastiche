@@ -43,7 +43,7 @@ file's `use:` and `in:` end with it.
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
 read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
 
-Values never change. `conj`, `assoc`, `dissoc` and `pop-last` give a new vector or map that
+Values never change. `conj`, `assoc`, `dissoc` and `pop` give a new vector or map that
 shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
 writes it and `+!` adds to it. `variable name` makes a named box and `constant` a named value.
 In collection words the collection lies deepest: `( vec i x -- vec' )`.

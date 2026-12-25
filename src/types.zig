@@ -854,7 +854,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark>struct", .make }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "nth", .nth },               .{ "conj", .conj },
-    .{ "pop-last", .pop_last },  .{ "variant", .variant },
+    .{ "pop", .pop_last },  .{ "variant", .variant },
 });
 
 const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
