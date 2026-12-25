@@ -14,7 +14,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `)` | `( -- )` | end a quotation |
 | `*` | `( a b -- product )` | multiply |
 | `+` | `( a b -- sum )` | add |
-| `+!` | `( n box -- )` | Boxes are the mutable cells. `variable` makes a word that pushes its box, and `@` `!` `+!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. add n to what a box holds |
 | `+for` | `( start limit step -- )` | `for` by a step, not 0; a negative one counts down |
 | `-` | `( a b -- diff )` | subtract |
 | `.` | `( x -- )` | print, then a space |
@@ -26,8 +25,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `2drop` |  | remove the top two |
 | `2dup` |  | copy the top two |
 | `3drop` |  | remove the top three |
-| `:` | `( -- )` | `: name ... ;` defines a word |
-| `::` | `( -- )` | `:: name ( a b -- c ) ... ;` defines a word with named inputs |
+| `:` | `( -- )` | `: name ... ;` defines a word; `: name a b => ... ;` names its inputs |
 | `;` | `( -- )` | end a definition |
 | `<` | `( a b -- ? )` | a is less than b |
 | `<=` | `( a b -- ? )` | a is not greater than b |
@@ -42,12 +40,11 @@ Written by `docs/gen-words.py` from what `help` says.
 | `>array` | `( vec -- array )` | `v >array u8` |
 | `>kw` | `( str -- kw )` | a string as a keyword |
 | `>map` | `( vec -- map )` | keys and values in turn |
-| `>r` | `( x -- )` | move the top item to the return stack |
 | `>set` | `( vec -- set )` | the items, each once |
 | `>str` | `( x -- s )` | as `.` would print it |
 | `>vec` | `( array -- vec )` | the items of an array or buffer |
-| `?` | `( box -- )` | print what a box holds |
-| `@` | `( box -- x )` | what a box holds; `variable` makes a word that pushes its box |
+| `?` | `( box -- )` | Boxes are the mutable cells. `0 <box> constant name` makes a named one, and `@` `!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. print what a box holds |
+| `@` | `( box -- x )` | what a box holds; `0 <box> constant name` makes one with a name |
 | `[` | `( -- )` | start a vector: [ 1 2 3 ] |
 | `\` | `( -- )` | a comment to the end of the line |
 | `]` | `( -- )` | end a vector |
@@ -64,8 +61,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `assert` | `( ? -- )` | fail unless true |
 | `assert=` | `( got expected -- )` | fail, showing both, unless they are equal |
 | `assoc` | `( coll key x -- new )` | an item of a vector or array, a key of a map or a field of a struct, replaced |
-| `at` | `( map key -- val ? )` | val is nil when the key is missing |
-| `at-or` | `( map key default -- v )` | Collections the value under key, or default |
+| `at-or` | `( map key default -- v )` | the value under key, or default |
 | `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
 | `break` | `( -- )` | `break name` stops before every call of that word |
 | `browse` | `( dir -- path )` | pick a file in a window, or nil (needs zig build -Dgui) |
@@ -111,7 +107,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `filter` | `( vec quot -- vec' )` | the items for which quot leaves true |
 | `find` | `( vec quot -- x )` | the first item that quot says true of, or nil |
 | `find-index` | `( vec quot -- i )` | where the first item that quot says true of is, or -1 |
-| `first` | `( arr -- x )` | the first item |
+| `first` | `( arr -- x )` | Collections the first item |
 | `fixed` | `( n places -- s )` | a number with that many decimals |
 | `floor` | `( x -- n )` | the whole number not above x |
 | `floor-mod` | `( a b -- r )` | rounding: `floor` towards minus infinity, `nearest` to the closest whole number |
@@ -185,8 +181,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `private>` | `( -- )` | end of a private section |
 | `profile` | `( quot -- )` | run it, then print the calls and time of each word |
 | `pure` | `( -- )` | check that the word just defined has no effect |
-| `r>` | `( -- x )` | take it back from the return stack |
-| `r@` | `( -- x )` | copy the top of the return stack |
 | `random` | `( -- r )` | a fraction in [0, 1) |
 | `ratio` | `( n d -- n/d )` | the exact fraction |
 | `read-file` | `( path -- text )` | a whole file, or an error such as error.file-not-found |
@@ -197,7 +191,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `replace` | `( s old new -- s' )` | every old part replaced by new |
 | `require` | `( path -- )` | `load` a file the first time only |
 | `reverse` | `( vec -- vec' )` | the items in the opposite order |
-| `rot` | `( a b c -- b c a )` | Stack words built from the kernel's dup drop swap over >r r> |
+| `rot` | `( a b c -- b c a )` | Stack words built from the kernel's dup drop swap over |
 | `run-program` | `( vec -- map )` | run a program and arguments: :out :err :status |
 | `run-tasks` | `( -- )` | run the spawned tasks until each has come to its end |
 | `save` | `( -- )` | `save "file"` writes what has been defined to a file |
@@ -227,7 +221,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `thaw` | `( array -- buf )` | a copy that can be changed |
 | `thread` | `( quot -- id )` | run quot in a thread with a copy of what it needs |
 | `time` | `( quot -- )` | run it, then print how long it took |
-| `times` | `( n quot -- )` | run quot n times |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `to-array` | `( vec kind -- array )` | what `>array kind` runs |
 | `tri` | `( x p q r -- ... )` | apply p, q and r to the same x |
@@ -244,7 +237,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `upper` | `( s -- s' )` | in capitals (ASCII) |
 | `use:` | `( -- )` | `use: name` searches a vocabulary's words |
 | `values` | `( map -- vec )` | the values, in the order of `keys` |
-| `variable` | `( "name" -- )` | `variable name`: a box called name, holding 0 |
 | `variant` | `( x of -- union )` | what a `Name.variant` word runs |
 | `vocabs` | `( -- )` | print the search order |
 | `wait` | `( id -- )` | wait until a thread has ended |

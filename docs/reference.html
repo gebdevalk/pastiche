@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 17:27</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 17:41</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -148,10 +148,9 @@ line, and <code>( a b -- c )</code>.</p>
 <code>remove</code> and <code>pop</code> give a new vector or map that
 shares most of the old one. The exception is a box:
 <code>&lt;box&gt;</code> makes one, <code>@</code> reads it,
-<code>!</code> writes it and <code>+!</code> adds to it.
-<code>variable name</code> makes a named box and <code>constant</code> a
-named value. In collection words the collection lies deepest:
-<code>( vec i x -- vec' )</code>.</p>
+<code>!</code> writes it. <code>constant</code> gives a value a name:
+<code>0 &lt;box&gt; constant count</code> is a named box. In collection
+words the collection lies deepest: <code>( vec i x -- vec' )</code>.</p>
 <h3 id="sets">Sets</h3>
 <p>A set's members are what may be a map's key: numbers, bools, strings,
 keywords and vectors of these, as in
@@ -320,18 +319,19 @@ lies deepest.</p>
 <code>concat</code> work on strings too: a part of one, and two joined.
 <code>join</code> is for something else: it puts a separator between the
 strings of a vector.</p>
-<p><code>at</code> also tells whether the key was there,
+<p><code>at-or</code> gives a default when the key is missing,
 <code>assoc</code> replaces an item, and for sets <code>concat</code>
 goes with <code>intersect</code> and <code>difference</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
-:: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
+: between ( x lo hi -- ? )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
 : twice  dup + to d  d ;
 : count  ( -- n )  0 to n  n 1 + to n  n ;</code></pre>
-<p><code>:: name ( a b -- c )</code> names the inputs, and
-<code>x to name</code> sets a local inside a word, making it the first
-time. A quotation reads the locals around it but cannot set them; share
-a box for that.</p>
+<p>As in a quotation, the names before <code>=&gt;</code> take the
+inputs: <code>: name ( a b -- c ) a b =&gt; ... ;</code>. The stack
+comment is only a comment. And <code>x to name</code> sets a local
+inside a word, making it the first time. A quotation reads the locals
+around it but cannot set them; share a box for that.</p>
 <p>A number, a keyword or an <code>error.name</code> cannot be a name,
 and what stands before the <code>=&gt;</code> of a quotation must be
 names. A definition that takes a built-in word's name is allowed, with a
@@ -346,7 +346,7 @@ reads the locals around it, with the value they had when it was made,
 and cannot set them. Names before <code>=&gt;</code> take its inputs
 from the stack, and <code>curry</code> puts a value in front of what it
 takes:</p>
-<pre><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
+<pre><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;( k * ) map ;
 [ 1 2 3 ] &#39;( x =&gt; x x * ) map .
 
 5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
@@ -354,7 +354,7 @@ cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&
 0 3 for i =&gt; i . end                      \ 0 1 2
 5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
 1 while dup 100 &lt; =&gt; 2 * end
-3 &#39;( &quot;la &quot; print ) times
+0 3 for _ =&gt; &quot;la &quot; print end
 [ 1 2 3 ] &#39;( 2 * ) map .              \ also filter, fold, each</code></pre>
 <p><code>if</code>, <code>cond</code>, <code>while</code> and
 <code>for</code> are blocks closed by <code>end</code>. What is in one
@@ -492,7 +492,7 @@ made once; redefining a word it calls does not repeat it.</p>
 <code>error.no-note</code>, and there are no exceptions. A word that can
 fail leaves its result or an error; with nothing to give it leaves
 <code>ok</code>.</p>
-<pre><code>:: announce ( path -- ok )  path read-file try  print  ok ;
+<pre><code>: announce ( path -- ok )  path =&gt;  path read-file try  print  ok ;
 &quot;no-such-file&quot; announce  &#39;( drop &quot;nothing to read\n&quot; print ) catch</code></pre>
 <p><code>try</code> leaves the word at once when the top is an error,
 keeping the stack as it is, and drops an <code>ok</code>. It stands
@@ -565,8 +565,8 @@ It ends with status 1 if any failed.</p>
 <h2 id="tasks">Tasks</h2>
 <p><code>spawn</code> makes a task of a quotation and
 <code>run-tasks</code> runs the tasks until each has ended:</p>
-<pre><code>&#39;( 4 &#39;( &quot;kick &quot; print 500 sleep ) times ) spawn
-&#39;( 8 &#39;( &quot;hat &quot; print 250 sleep ) times ) spawn
+<pre><code>&#39;( 0 4 for _ =&gt; &quot;kick &quot; print 500 sleep end ) spawn
+&#39;( 0 8 for _ =&gt; &quot;hat &quot; print 250 sleep end ) spawn
 run-tasks</code></pre>
 <p>A task starts with an empty stack (<code>curry</code> hands it
 values); tasks share through boxes. They take turns at

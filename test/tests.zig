@@ -91,7 +91,7 @@ test "quotations and control" {
     try expectOut("yes", "true if \"yes\" print else \"no\" print end");
     try expectOut("no", "false if \"yes\" print else \"no\" print end");
     try expectOut("1 ", "true if 1 . end false if 2 . end");
-    try expectOut("3 ", "variable c 3 '( c @ 1 + c ! ) times c @ .");
+    try expectOut("3 ", "0 <box> constant c 0 3 for _ => c @ 1 + c ! end c @ .");
     try expectOut("8 ", "5 '( 3 + ) curry call .");
     try expectOut("14 8 ", "7 '( 1 + ) '( 2 * ) bi . .");
 }
@@ -102,17 +102,17 @@ test "words" {
 }
 
 test "locals" {
-    try expectOut("25 ", ":: sq ( x -- y ) x x * ; 5 sq .");
-    try expectOut("5 ", ":: hyp ( a b -- c ) a a * b b * + ; 1 2 hyp .");
+    try expectOut("25 ", ": sq ( x -- y )  x => x x * ; 5 sq .");
+    try expectOut("5 ", ": hyp ( a b -- c )  a b => a a * b b * + ; 1 2 hyp .");
     // created and assigned inside a word
     try expectOut("6 ", ": f 1 to x x 5 + to x x ; f .");
     // arguments are popped top-first
-    try expectOut("1 ", ":: sub2 ( a b -- c ) a b - ; 3 2 sub2 .");
+    try expectOut("1 ", ": sub2 ( a b -- c )  a b => a b - ; 3 2 sub2 .");
     // top-level locals
     try expectOut("11 ", "10 to n n 1 + .");
     try expectOut("20 ", "10 to n 20 to n n .");
     // data can go in by curry
-    try expectOut("8 ", ":: adder ( n -- q ) n '( + ) curry ; 5 3 adder call .");
+    try expectOut("8 ", ": adder ( n -- q )  n => n '( + ) curry ; 5 3 adder call .");
     try expectErr(error.Syntax, ": f 1 to x '( 2 to x ) call ; f");
     try expectErr(error.Syntax, "1 to x '( '( 2 to x ) ) drop");
     // a definition has its own names, whatever the prompt has
@@ -130,8 +130,8 @@ test "locals" {
 
 test "defining words" {
     try expectOut("42 ", "42 constant answer answer .");
-    try expectOut("5 ", "variable x 5 x ! x @ .");
-    try expectOut("7 ", "variable x 5 x ! 2 x +! x @ .");
+    try expectOut("5 ", "0 <box> constant x 5 x ! x @ .");
+    try expectOut("7 ", "0 <box> constant x 5 x ! x @ 2 + x ! x @ .");
     try expectOut("hi ", "\"greet\" '( \"hi\" ) define greet .");
 }
 
@@ -157,21 +157,21 @@ test "boxes" {
     try expectOut("5 ", "5 <box> to b b @ .");
     try expectOut("7 ", "5 <box> to b 7 b ! b @ .");
     // boxes are shared, so state a quotation mutates is passed in explicitly
-    try expectOut("3 ", "0 <box> to b 3 b '( to c c @ 1 + c ! ) curry times b @ .");
-    try expectOut("3 ", ": count-up ( n -- n ) 0 <box> to b b '( to c c @ 1 + c ! ) curry times b @ ; 3 count-up .");
+    try expectOut("3 ", "0 <box> to b 0 3 for _ => b @ 1 + b ! end b @ .");
+    try expectOut("3 ", ": count-up ( n -- n ) to n 0 <box> to b 0 n for _ => b @ 1 + b ! end b @ ; 3 count-up .");
 }
 
 test "maps never change" {
-    try expectOut("1 2 ", "{ :a 1 } dup :a 2 assoc swap :a at drop . :a at drop .");
-    try expectOut("true false ", "{ :a 1 } dup :a remove :a at swap drop swap :a at swap drop . .");
+    try expectOut("1 2 ", "{ :a 1 } dup :a 2 assoc swap :a get . :a get .");
+    try expectOut("true false ", "{ :a 1 } dup :a remove :a has? swap :a has? . .");
     try expectOut("{:a 1} {} ", "{ :a 1 } dup :a remove swap . .");
-    try expectOut("false nil ", "<map> \"z\" at . .");
+    try expectOut("false nil ", "<map> \"z\" has? . <map> \"z\" nil at-or .");
     try expectOut("2 :Map 9 ", "{ :a 1 :b 2 } dup length . dup type-of . :z 9 at-or .");
     try expectOut("true false ", "{ 1 5 } dup 1 has? . 2 has? .");
     try expectOut("true false ", "{ :a 1 :b 2 } { :b 2 :a 1 } = . { :a 1 } { :a 2 } = .");
     try expectOut("3 3 ", "{ :a 1 :b 2 } dup keys length 1 + . values sum .");
-    try expectOut("1 ", "{ true 1 } true at drop .");
-    try expectOut("3000 2999 false ", "<map> constant e : fill ( -- m ) e 0 3000 for i => i i assoc end ; fill constant m gc m length . m 2999 at drop . m 3000 at swap drop .");
+    try expectOut("1 ", "{ true 1 } true get .");
+    try expectOut("3000 2999 false ", "<map> constant e : fill ( -- m ) e 0 3000 for i => i i assoc end ; fill constant m gc m length . m 2999 get . m 3000 has? .");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
 }
 
@@ -194,7 +194,7 @@ test "errors" {
 
 test "stacks are fixed size" {
     try expectErr(error.StackOverflow, ": f 1 f ; f");
-    try expectErr(error.StackOverflow, ": g 1 >r g ; g");
+    try expectErr(error.StackOverflow, ": g 1 g ; g");
 }
 
 test "arithmetic fast paths keep the slow-path semantics" {
@@ -286,7 +286,7 @@ test "syntax is words" {
 test "keywords" {
     // interned: the same name is the same keyword, and a usable map key
     try expectOut("true false ", ":a :a = . :a :b = .");
-    try expectOut("1 ", "{ :a 1 } :a at drop .");
+    try expectOut("1 ", "{ :a 1 } :a get .");
     try expectOut(":seq :i64 :kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
@@ -328,7 +328,7 @@ test "rationals" {
     try expectOut("3 4 ", "3/4 numerator . 3/4 denominator .");
     try expectOut("5 1 4 ", "5 numerator . 5 denominator . 8/2 numerator .");
     // usable as a map key and a sum
-    try expectOut("1 :two ", "{ 1/2 1 } 1/2 at drop . { 2 :two } 4/2 at drop .");
+    try expectOut("1 :two ", "{ 1/2 1 } 1/2 get . { 2 :two } 4/2 get .");
     try expectOut("2/1 ", "[ 1/2 1/2 1/2 1/2 ] sum .");
     // gcd and lcm
     try expectOut("6 36 5 0 ", "12 18 gcd . 12 18 lcm . 0 5 gcd . 0 4 lcm .");
@@ -396,7 +396,6 @@ test "words that were never exercised" {
     // stack words and the return stack
     try expectOut("2 ", "1 2 depth .");
     try expectOut("2 1 2 ", "1 2 tuck . . .");
-    try expectOut("5 5 ", "5 >r r@ . r> .");
     // short arithmetic words and comparisons
     try expectOut("true 6 4 true false ", "0 0= . 5 1+ . 5 1- . 1 2 <> . 2 2 <> .");
     // conditionals and loops
@@ -410,7 +409,7 @@ test "words that were never exercised" {
     try expectOut("A", "65 emit");
     try expectOut("<2> 1 \"a\" \n", "1 \"a\" .s");
     try expectErr(error.OutOfRange, "300 emit");
-    try expectOut("5 ", "variable v 5 v ! v ?");
+    try expectOut("5 ", "0 <box> constant v 5 v ! v ?");
     try expectOut("kernel\n", "vocabs");
     try expectOut("m kernel\n", "in: m in: kernel use: m vocabs");
     // strings to numbers
@@ -483,14 +482,14 @@ test "errors and what they leave behind" {
 
 test "the fixed capacities" {
     // the locals of all live frames together
-    try expectErr(error.StackOverflow, ":: deep ( a b c d -- ) 1 2 3 4 deep 1 drop ; 1 2 3 4 deep");
+    try expectErr(error.StackOverflow, ": deep ( a b c d -- )  a b c d => 1 2 3 4 deep 1 drop ; 1 2 3 4 deep");
     // open `{` marks
     try expectErr(error.StackOverflow, "[ " ** 1025);
     try expectOut("[] ", "[ " ** 40 ++ "] " ** 40 ++ "drop [ ] .");
     // the return stack
-    try expectErr(error.StackOverflow, ": r 1 >r r ; r");
+    try expectErr(error.StackOverflow, ": r 1 r ; r");
     // the data stack
-    try expectErr(error.StackOverflow, "17000 '( 1 ) times");
+    try expectErr(error.StackOverflow, "0 17000 for _ => 1 end");
 }
 
 
@@ -523,8 +522,8 @@ test "gc frees what nothing reaches, and mem says what is in use" {
     // what a constant, the stack, a local and a word's own literal hold is kept
     try expectOut("[1 2] ab [3] word ", "[ 1 2 ] constant kept \"a\" \"b\" concat : w ( -- s ) \"word\" ; [ 3 ] gc kept . swap . . w .");
     // the same work again, after collecting, needs no more than before
-    try expectOut("true ", ": churn 2000 '( { :a 1 } drop \"x\" \"y\" concat drop ) times ; churn gc mem churn gc mem swap - 4096 < .");
-    try expectOut("3 ", ":: f ( -- ) [ 1 2 3 ] to x gc x length . ; f");
+    try expectOut("true ", ": churn 0 2000 for _ => { :a 1 } drop \"x\" \"y\" concat drop end ; churn gc mem churn gc mem swap - 4096 < .");
+    try expectOut("3 ", ": f (  -- ) [ 1 2 3 ] to x gc x length . ; f");
 }
 
 test "a decimal is a decimal" {
@@ -582,7 +581,7 @@ test "every public word of the vocabularies says what it does" {
 }
 
 test "a constant is described by the comment on its line or above it" {
-    try expectOut("kernel/k\n  seven\nkernel/v\n  a box\n", "7 constant k \\ seven\nhelp k\n\\ a box\nvariable v\nhelp v");
+    try expectOut("kernel/k\n  seven\nkernel/v\n  a box\n", "7 constant k \\ seven\nhelp k\n\\ a box\n0 <box> constant v\nhelp v");
 }
 
 test "every primitive has a description" {
@@ -619,7 +618,7 @@ test "for counts, by a step if given one" {
     try expectOut("0 3 6 9 ", "0 10 3 +for i => i . end");
     try expectOut("", "0 0 for i => i . end 3 0 for i => i . end");
     // loops of one kind inside another keep apart, and a quotation reads the index
-    try expectOut("0 0 1 1 ", ": f 0 2 for i => 2 '( i . ) times end ; f");
+    try expectOut("0 0 1 1 ", ": f 0 2 for i => 0 2 for _ => i . end end ; f");
     // changing the name does not change how often it goes round
     try expectOut("0 1 2 ", ": f 0 3 for i => i . 99 to i end ; f");
     // the largest numbers end the loop and do not wrap
@@ -712,7 +711,7 @@ test "a definition that can never work is refused" {
     try expectErr(error.TypeMismatch, ": bad \"a\" 1 + ;");
     try expectErr(error.TypeMismatch, ": bad 1 if 2 else 3 end ;");
     try expectErr(error.TypeMismatch, ": one 1 ; : bad one \"x\" concat ;");
-    try expectErr(error.TypeMismatch, ": bad 3 '( \"a\" 1 + drop ) times ;");
+    try expectErr(error.TypeMismatch, ": bad 0 3 for _ => \"a\" 1 + drop end ;");
 }
 
 test "what cannot be inferred still runs" {
@@ -724,8 +723,8 @@ test "what cannot be inferred still runs" {
 test "types: collections are deepest" {
     try expectOut("f ( a -- a )\n", ": f 1 add ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
-    try expectOut("h ( Map -- a bool )\n", ": h :k at ; type h");
-    try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
+    try expectOut("h ( Map -- a )\n", ": h :k nil at-or ; type h");
+    try expectErr(error.TypeMismatch, ": bad [ 1 ] :a 0 at-or ;");
     try expectErr(error.TypeMismatch, ": bad <map> 2 add ;");
 }
 
@@ -782,10 +781,10 @@ test "a refused redefinition leaves the old word as it was" {
 }
 
 test "a loop body may change what kind a value is" {
-    try expectOut("xy ", ": f 0 1 '( drop \"x\" ) times \"y\" concat ; f .");
-    try expectOut("xy ", ": f 0 >r 1 '( r> drop \"x\" >r ) times r> \"y\" concat ; f .");
+    try expectOut("xy ", ": f 0 0 1 for _ => drop \"x\" end \"y\" concat ; f .");
+    try expectOut("xy ", ": f 0 to r 0 1 for i => \"x\" to r end r \"y\" concat ; f .");
     // one that keeps the kind is still checked
-    try expectErr(error.TypeMismatch, ": f 0 3 '( 1 + ) times \"y\" concat ;");
+    try expectErr(error.TypeMismatch, ": f 0 0 3 for _ => 1 + end \"y\" concat ;");
 }
 
 test "a refused struct leaves no field words" {
@@ -823,12 +822,12 @@ test "append-file adds to the end" {
 }
 
 test "tasks take turns at yield" {
-    try expectOut("1 2 1 2 1 ", "'( 3 '( 1 . yield ) times ) spawn '( 2 '( 2 . yield ) times ) spawn run-tasks");
+    try expectOut("1 2 1 2 1 ", "'( 0 3 for _ => 1 . yield end ) spawn '( 0 2 for _ => 2 . yield end ) spawn run-tasks");
     // each has its own stack, locals and loop index; curry hands it values
-    try expectOut("10 20 11 21 0 ", ":: count ( from -- ) 0 2 for i => end from . yield from 1 + . ; 10 '( count ) curry spawn 20 '( count ) curry spawn run-tasks depth .");
+    try expectOut("10 20 11 21 0 ", ": count ( from -- )  from => 0 2 for i => end from . yield from 1 + . ; 10 '( count ) curry spawn 20 '( count ) curry spawn run-tasks depth .");
     try expectOut("0 0 1 1 ", "'( 0 2 for i => i . yield end ) spawn '( 0 2 for i => i . yield end ) spawn run-tasks");
     // a task may spawn more, and they share boxes
-    try expectOut("2 ", "0 <box> constant n '( '( 1 n +! ) spawn yield 1 n +! ) spawn run-tasks n @ .");
+    try expectOut("2 ", "0 <box> constant n '( '( n @ 1 + n ! ) spawn yield n @ 1 + n ! ) spawn run-tasks n @ .");
     // outside a task there is nothing to give way to
     try expectOut("1 2 ", "1 . yield 2 . run-tasks");
 }
@@ -881,7 +880,7 @@ test "try leaves the word, catch puts a value in place of an error" {
 
 test "read-file returns an error" {
     try expectFileOut("error.file-not-found ", "\"no/such/file\" read-file .");
-    try expectFileOut("none ", ":: load ( path -- text ) path read-file try \"loaded \" print ; \"no/such/file\" load '( drop \"none \" ) catch print");
+    try expectFileOut("none ", ": load ( path -- text )  path => path read-file try \"loaded \" print ; \"no/such/file\" load '( drop \"none \" ) catch print");
 }
 
 test "memory is collected without being asked" {
@@ -892,7 +891,7 @@ test "memory is collected without being asked" {
 
 test "words that can fail leave ok or an error" {
     try expectFileOut("error.file-not-found ", "\"x\" \"no/such/dir/file\" write-file .");
-    try expectFileOut("saved ", ":: save ( path -- r ) \"x\" path write-file try \"saved \" print ok ; \".zig-cache/tmp/w\" save '( drop ) catch");
+    try expectFileOut("saved ", ": save ( path -- r )  path => \"x\" path write-file try \"saved \" print ok ; \".zig-cache/tmp/w\" save '( drop ) catch");
     try expectOut("ok :ok 1 ", "ok dup . type-of . 1 ok '( drop 2 ) catch .");
     // nothing is left by `try` when all went well
     try expectOut("1 ", ": f ok try 1 ; f .");
@@ -1014,7 +1013,7 @@ test "what a later quotation and a vector's items are is checked" {
     // mixed items, and vectors a branch or a loop changes, are left alone
     try expectOut("2 ", ": f [ 1 \"a\" ] 0 get 1 + ; f .");
     try expectOut("b", ": f if [ 1 ] else [ \"b\" ] end 0 get ; false f print");
-    try expectOut("a!", ": f [ 1 ] 1 '( \"a\" add ) times 1 get \"!\" concat ; f print");
+    try expectOut("a!", ": f [ 1 ] 0 1 for _ => \"a\" add end 1 get \"!\" concat ; f print");
     try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
 }
 
@@ -1025,7 +1024,7 @@ test "pure refuses a word that has an effect" {
     try expectErr(error.Failed, ": say \"x\" print ; pure");
     try expectErr(error.Failed, ": f '( . ) call ; pure");
     try expectErr(error.Failed, ": say . ; : f say ; pure");
-    try expectErr(error.Failed, "variable n : f n @ ; pure");
+    try expectErr(error.Failed, "0 <box> constant n : f n @ ; pure");
     try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
 }
 
@@ -1038,25 +1037,25 @@ test "words written in the language, and the names types may not take" {
 }
 
 test "a quotation reads the locals around it, as they were when it was made" {
-    try expectOut("8 ", ":: adder ( n -- q ) '( n + ) ; 5 3 adder call .");
+    try expectOut("8 ", ": adder ( n -- q )  n => '( n + ) ; 5 3 adder call .");
     try expectOut("1 ", "1 to x '( x . ) call");
     // several, in order, beside its own header and locals
-    try expectOut("7 3 10 ", ":: f ( a b -- ) 10 '( x => x to y a . b . y . ) call ; 7 3 f");
+    try expectOut("7 3 10 ", ": f ( a b -- )  a b => 10 '( x => x to y a . b . y . ) call ; 7 3 f");
     // through quotations between
-    try expectOut("5 ", ":: f ( a -- ) '( '( '( a . ) call ) call ) call ; 5 f");
-    try expectOut("[11 12 13] ", ":: f ( n -- v ) [ 1 2 3 ] '( n + ) map ; 10 f .");
+    try expectOut("5 ", ": f ( a -- )  a => '( '( '( a . ) call ) call ) call ; 5 f");
+    try expectOut("[11 12 13] ", ": f ( n -- v )  n => [ 1 2 3 ] '( n + ) map ; 10 f .");
     try expectOut("1 2 ", ": f 1 to x '( x ) 2 to x x swap call . . ; f");
     // inside brackets, and in a loop's body
-    try expectOut("[3 3] 3 3 ", ":: f ( n -- ) [ '( n ) call n ] . 2 '( n . ) times ; 3 f");
+    try expectOut("[3 3] 3 3 ", ": f ( n -- )  n => [ '( n ) call n ] . 0 2 for _ => n . end ; 3 f");
     // reading is all: `to` cannot change it, before or after reading
     try expectErr(error.Syntax, ": f 1 to x '( x 1 + to x ) call ; f");
     // a definition still sees nothing of the prompt's
     try expectErr(error.UnknownWord, "1 to x : f x ;");
     // a header's name is the quotation's own
-    try expectOut("2 1 ", ":: f ( x -- ) 2 '( x => x 0 + to x x . ) call x . ; 1 f");
+    try expectOut("2 1 ", ": f ( x -- )  x => 2 '( x => x 0 + to x x . ) call x . ; 1 f");
     // a captured value's type is followed
     try expectErr(error.TypeMismatch, ": f \"a\" to s '( s 1 + ) call ;");
-    try expectOut("6 ", ":: sum-by ( v k -- n ) v 0 '( k * + ) fold ; pure [ 1 1 1 ] 2 sum-by .");
+    try expectOut("6 ", ": sum-by ( v k -- n )  v k => v 0 '( k * + ) fold ; pure [ 1 1 1 ] 2 sum-by .");
 }
 
 test "see prints a definition as it was written" {
@@ -1126,7 +1125,7 @@ test "save writes a file that loads again" {
     const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/s.pstc", .{tmp.sub_path});
     var one: [1024]u8 = undefined;
     // `a` is redefined to call a word made after it, which must then come first
-    const src = try std.fmt.bufPrint(&one, "struct P x num ; : a 1 ; : b a a + ; variable n 5 n ! : c n @ ; " ++
+    const src = try std.fmt.bufPrint(&one, "struct P x num ; : a 1 ; : b a a + ; 0 <box> constant n 5 n ! : c n @ ; " ++
         "in: v : d 10 ; in: kernel use: v : e d b + ; : a c ; save \"{s}\"", .{path});
     var two: [1024]u8 = undefined;
     var out: [1024]u8 = undefined;
@@ -1182,7 +1181,7 @@ test "text to numbers and back" {
 test "looking through and reshaping vectors and maps" {
     try expectOut("[2 3] [] [3 2 1] [1 2] [1 2 3] [] [2 3] [1 2 3] ", "[ 1 2 3 ] tail . [ ] tail . [ 1 2 3 ] reverse . [ 1 2 3 ] 2 take . [ 1 2 3 ] 9 take . [ 1 2 3 ] -1 take . [ 1 2 3 ] 1 skip . [ 1 2 3 ] -1 skip .");
     try expectOut("2 nil 1 true false true true ", "[ 1 2 3 ] '( 1 > ) find . [ 1 ] '( 5 > ) find . [ 1 2 3 ] '( 1 > ) find-index . [ 1 2 ] '( 2 = ) any? . [ 1 2 ] '( 1 > ) all? . [ ] '( 1 > ) all? . \"abc\" \"b\" has? .");
-    try expectOut("[[1 :a] [2 :b]] 2 3 11 1 ", "[ 1 2 3 ] [ :a :b ] zip . { :a 1 } { :a 2 :b 3 } merge dup :a at drop . :b at drop . { :a 1 } :a '( 10 + ) update :a at drop . { } :n '( drop 1 ) update :n at drop .");
+    try expectOut("[[1 :a] [2 :b]] 2 3 11 1 ", "[ 1 2 3 ] [ :a :b ] zip . { :a 1 } { :a 2 :b 3 } merge dup :a get . :b get . { :a 1 } :a '( 10 + ) update :a get . { } :n '( drop 1 ) update :n get .");
 }
 
 test "files, the environment and programs" {
@@ -1192,11 +1191,11 @@ test "files, the environment and programs" {
     const d = try std.fmt.bufPrint(&src, ".zig-cache/tmp/{s}/d", .{tmp.sub_path});
     var buf: [2048]u8 = undefined;
     try expectFileOut("false ok true ok [\"f\"] ok error.file-not-found ", try std.fmt.bufPrint(&buf,
-        \\:: t ( d -- ) d "/f" concat to f
+        \\: t ( d -- )  d => d "/f" concat to f
         \\    d exists? . d make-dir . d exists? . "x" f write-file . d list-dir . f delete-file . f delete-file . ;
         \\"{s}" t
     , .{d}));
-    try expectFileOut("hi\n0 true true ", "[ \"echo\" \"hi\" ] run-program dup :out at drop print :status at drop . \"HOME\" env nil = not . date-time :year at drop 2000 > .");
+    try expectFileOut("hi\n0 true true ", "[ \"echo\" \"hi\" ] run-program dup :out get print :status get . \"HOME\" env nil = not . date-time :year get 2000 > .");
 }
 
 test "require loads once, and .pstc may be left off" {
@@ -1217,7 +1216,7 @@ test "assertions say what was expected" {
 
 test "tail and skip give the rest of a vector, which can still be changed" {
     try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 add . dup 2 skip . dup tail 9 add . .");
-    try expectOut("4999950000 ", ":: total ( v -- n ) 0 <box> to s v <box> to left while left @ length 0 > => left @ first s +! left @ tail left ! end s @ ; 100000 iota total .");
+    try expectOut("4999950000 ", ": total ( v -- n )  v => 0 <box> to s v <box> to left while left @ length 0 > => left @ first s @ + s ! left @ tail left ! end s @ ; 100000 iota total .");
 }
 
 test "threads work on copies and answer by message" {
@@ -1228,11 +1227,11 @@ test "threads work on copies and answer by message" {
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
     // its own box and map, the words and types it uses, and values both ways
-    try vm.eval("variable v 5 v ! : sq dup * ; 10 constant ten struct P x num ;");
+    try vm.eval("0 <box> constant v 5 v ! : sq dup * ; 10 constant ten struct P x num ;");
     try vm.eval("'( 9 v !  parent v @ sq #P{ ten } .x + send  parent { :a [ 1 1/3 \"s\" ] } send ) thread wait");
     try vm.eval("receive . v @ . receive .");
     try vm.eval("'( parent receive sq send ) thread dup 7 send wait receive .");
-    try vm.eval(":: work ( -- n ) 0 20 '( 1000 iota sum + ) times ; 8 iota '( drop '( parent work send ) thread ) map '( wait ) each");
+    try vm.eval(": work (  -- n ) 0 0 20 for _ => 1000 iota sum + end ; 8 iota '( drop '( parent work send ) thread ) map '( wait ) each");
     try vm.eval("0 8 iota '( drop receive + ) each . poll . .");
     try testing.expectEqualStrings("91 5 {:a [1 1/3 \"s\"]} 49 79920000 false nil ", aw.written());
     // code and boxes are not for sending
@@ -1270,7 +1269,7 @@ test "a set holds each value once, and sets combine" {
     try expectOut("true true false ", "[ 1 2 ] 2 has? . \"abc\" \"b\" has? . [ ] 2 has? .");
     try expectOut("2 ", ": put ( s x -- s' ) add ; #{ 1 } 2 put length .");
     try expectOut("3 ", "struct C notes Set ; #C{ #{ 0 4 7 } } .notes length .");
-    try expectOut("#{60} ", "variable v #{ 60 } v ! '( parent v @ send ) thread wait receive .");
+    try expectOut("#{60} ", "0 <box> constant v #{ 60 } v ! '( parent v @ send ) thread wait receive .");
     try expectErr(error.TypeMismatch, "#{ { } }");
     try expectErr(error.TypeMismatch, "#{ 1 } [ 1 ] concat");
     try expectErr(error.TypeMismatch, ": f \"x\" 1 add ;");
@@ -1303,7 +1302,7 @@ test "a buffer is changed in place, and freeze takes a copy of it" {
     try expectOut("#u8[1 2] *u8[9 2] ", "#u8[ 1 2 ] to a a thaw dup 0 9 set! a . .");
     // each run of a literal makes a new one, and two buffers are two things
     try expectOut("*u8[1] *u8[0] false ", ": z *u8[ 0 ] ; z dup 0 1 set! . z . z z = .");
-    try expectOut("3 ", ": tally ( n -- x ) 1 buffer u8 to b '( b 0 b 0 get 1+ set! ) times b 0 get ; 3 tally .");
+    try expectOut("3 ", ": tally ( n -- x ) 1 buffer u8 to b 0 swap for _ => b 0 b 0 get 1+ set! end b 0 get ; 3 tally .");
     try expectOut("7 5 ", "*u8[ 5 ] to b '( b 0 7 set! parent b freeze send ) thread wait receive 0 get . b 0 get .");
     try expectErr(error.TypeMismatch, "0 *u8[ 1 ] send");
     try expectErr(error.TypeMismatch, "#u8[ 1 ] 0 1 set!");
@@ -1335,14 +1334,14 @@ test "get, has?, add, remove and concat work on every collection they fit" {
 
 test "deq and pop shrink a vector and give the item" {
     try expectOut("1 [2 3] 3 [1 2] [1 2 3] ", "[ 1 2 3 ] to v v deq . . v pop . . v .");
-    try expectOut("ann [\"bob\"] ", "variable q [ \"ann\" \"bob\" ] q ! q @ deq to who q ! who print \" \" print q @ .");
+    try expectOut("ann [\"bob\"] ", "0 <box> constant q [ \"ann\" \"bob\" ] q ! q @ deq to who q ! who print \" \" print q @ .");
     try expectErr(error.OutOfRange, "[ ] deq");
 }
 
 test "a vector of keys is a set's member and a map's key" {
     const s = "#{ [ 0 4 7 ] [ 2 5 9 ] } to chords ";
     try expectOut("true false 2 true ", s ++ "chords [ 0 4 7 ] has? . chords [ 7 4 0 ] has? . chords [ 2 5 9 ] add length . chords [ 0 4 7 ] remove [ 0 4 7 ] has? not .");
-    try expectOut("C Dm false nil ", "{ [ 0 4 7 ] \"C\" [ 2 5 9 ] \"Dm\" } to names names [ 0 4 7 ] get print \" \" print names [ 2 5 9 ] get print \" \" print names [ 1 ] at . .");
+    try expectOut("C Dm false nil ", "{ [ 0 4 7 ] \"C\" [ 2 5 9 ] \"Dm\" } to names names [ 0 4 7 ] get print \" \" print names [ 2 5 9 ] get print \" \" print names [ 1 ] has? . names [ 1 ] nil at-or .");
     // equal numbers are one key, inside a vector as outside it
     try expectOut("1 true ", "#{ [ 1 2 ] [ 1.0 2/1 ] } length . #{ [ [ 1 ] \"a\" :b ] } [ [ 1.0 ] \"a\" :b ] has? .");
     // longer than one leaf, built in two ways
@@ -1360,8 +1359,8 @@ test "an int and a decimal are equal only when they are exactly" {
 }
 
 test "values nested too deeply are an error, not a crash" {
-    try expectOut("true ", ": deep [ ] 5000 '( to x [ x ] ) times ; deep deep = .");
-    const big = ": deep [ ] 100000 '( to x [ x ] ) times ; ";
+    try expectOut("true ", ": deep [ ] 0 5000 for _ => to x [ x ] end ; deep deep = .");
+    const big = ": deep [ ] 0 100000 for _ => to x [ x ] end ; ";
     try expectErr(error.TooDeep, big ++ "deep deep = .");
     try expectErr(error.TooDeep, big ++ "deep deep < .");
     try expectErr(error.TooDeep, big ++ "#{ deep }");
@@ -1551,11 +1550,11 @@ test "a local that hides a built-in word is warned about" {
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
     try testing.expectEqual(0, vm.warnings.items.len);
-    try vm.eval(":: f ( word times -- )\n  times drop ;");
+    try vm.eval(": f ( word depth -- )  word depth =>\n  depth drop ;");
     try testing.expectEqual(1, vm.warnings.items.len);
     try testing.expectEqual(1, vm.warnings.items[0].line);
-    try testing.expectEqual(13, vm.warnings.items[0].column);
-    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "`times`") != null);
+    try testing.expectEqual(29, vm.warnings.items[0].column);
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "`depth`") != null);
     // `to`, a quotation's header, and a word of the prelude
     try vm.eval(": g 1 to dup ;");
     try vm.eval(": h '( swap => swap ) drop ;");
@@ -1568,11 +1567,20 @@ test "a local that hides a built-in word is warned about" {
     try testing.expectEqual(5, vm.warnings.items.len);
 }
 
+test "a definition names its inputs before =>" {
+    try expectOut("2 1 ", ": f ( a b -- b a ) a b => b . a . ; 1 2 f");
+    try expectOut("2 1 ", ": f a b => b . a . ; 1 2 f");
+    try expectOut("8 ", ": h ( n -- ) \\ a note\n  ( more )\n  n => n . ; 8 h");
+    // without names the body is read as it stands, comments too
+    try expectOut("9 ", ": k ( x -- ) ( y )\n  . ; : l ; l 9 k");
+    try expectOut("0 1 2 ", "0 2 for _ => 0 2 for _ => end end 0 3 for i => i . end");
+}
+
 test "a value cannot be a name" {
     for ([_][]const u8{
         ": 5 6 ;",                ": 1/2 6 ;",            ": -0.5 6 ;",        ": :k 6 ;",
-        ": error.x 6 ;",          "1 to 5",                ":: f ( 5 -- ) ;",   "'( 1 => ) drop",
-        "1 constant 7",           "variable 7",            "\"9\" '( ) define", "'( 1 + => ) drop",
+        ": error.x 6 ;",          "1 to 5",                ": f ( 5 -- )  5 => ;",   "'( 1 => ) drop",
+        "1 constant 7",                       "\"9\" '( ) define", "'( 1 + => ) drop",
         "'( x [ ] => ) drop",      "c-function 3 \"\" \"abs\" ( i32 -- i32 )",
     }) |src| try expectErr(error.Syntax, src);
     // names with digits and marks in them are names

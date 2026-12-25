@@ -20,7 +20,7 @@ lists every word.
 
 ## The language
 
-Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`x to name`), quotations
+Stack words, `: name ... ;` with named inputs (`: name a b => ... ;`) and locals (`x to name`), quotations
 `'( x => ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
 `exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
@@ -71,8 +71,8 @@ error, in a definition already when it is made.
 take turns at `yield`, `sleep` and `sleep-until`. In a task `sleep` holds up only that task, and
 counts from when the task last meant to wake, so voices keep their own time without drifting:
 
-    '( 4 '( "kick " print 500 sleep ) times ) spawn
-    '( 8 '( "hat " print 250 sleep ) times ) spawn
+    '( 0 4 for _ => "kick " print 500 sleep end ) spawn
+    '( 0 8 for _ => "hat " print 250 sleep end ) spawn
     run-tasks
 
 A task starts with an empty stack (`curry` hands it values) and tasks share what they find in
@@ -89,7 +89,7 @@ As in Zig, an error is a value with a name and nothing more, `error.no-note`, an
 exceptions: a word that can fail returns either its result or an error. `try` passes an error
 on by leaving the word, and `catch` puts a value in its place:
 
-    :: slurp ( path -- text ) path read-file try  "loaded\n" print ;
+    : slurp ( path -- text )  path => path read-file try  "loaded\n" print ;
     "song.txt" slurp  '( drop "" ) catch
 
 `try` goes directly in a definition, not inside `'( )` or `[ ]`, and leaves the stack as it is,

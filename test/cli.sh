@@ -109,7 +109,7 @@ cd ..
 printf ': inner  1 0 / ;\n: outer\n    inner\n    "after" print ;\nouter\n' >trace.pstc
 check 'a trace names file and line' 1 'inner (trace.pstc:1) ← outer (trace.pstc:3)' "$pstc" trace.pstc
 
-printf ': sq dup * ;\n: go 1000 %s( 3 sq drop ) times ;\n%s( go ) profile\n' "'" "'" >prof.pstc
+printf ': sq dup * ;\n: go 0 1000 for _ => 3 sq drop end ;\n%s( go ) profile\n' "'" >prof.pstc
 check 'profile' 0 '1000' "$pstc" prof.pstc
 printf ': f 1 2 + . ;\n%s( f ) debug\ns\nn\nn\nn\nc\nbye\n' "'" >in
 piped in 'debug steps through a word' 0 'in f, next: +' "$pstc"

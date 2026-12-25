@@ -16,9 +16,6 @@ const kernel = [_]Entry{
     .{ "over", "( a b -- a b a )  copy the second item to the top" },
     .{ "pick", "( n -- x )  copy the item n below the top: 0 pick is dup" },
     .{ "depth", "( -- n )  how many items are on the stack" },
-    .{ ">r", "( x -- )  move the top item to the return stack" },
-    .{ "r>", "( -- x )  take it back from the return stack" },
-    .{ "r@", "( -- x )  copy the top of the return stack" },
     .{ "+", "( a b -- sum )  add" },
     .{ "-", "( a b -- diff )  subtract" },
     .{ "*", "( a b -- product )  multiply" },
@@ -43,7 +40,6 @@ const kernel = [_]Entry{
     .{ "true", "( -- ? )  truth" },
     .{ "false", "( -- ? )  falsehood" },
     .{ "call", "( quot -- )  run a quotation" },
-    .{ "times", "( n quot -- )  run quot n times" },
     .{ "curry", "( x quot -- quot' )  quot' pushes x, then runs quot" },
     .{ "length", "( seq -- n )  items in a string, vector, map, set, array or buffer" },
     .{ "concat", "( a b -- c )  two strings, vectors, arrays, maps or sets joined" },
@@ -75,7 +71,7 @@ const kernel = [_]Entry{
     .{ "random", "( -- r )  a fraction in [0, 1)" },
     .{ "seed", "( n -- )  the same n gives the same random numbers" },
     .{ "<box>", "( x -- box )  a place for a value that changes" },
-    .{ "@", "( box -- x )  what a box holds; `variable` makes a word that pushes its box" },
+    .{ "@", "( box -- x )  what a box holds; `0 <box> constant name` makes one with a name" },
     .{ "!", "( x box -- )  store x in a box; boxes are shared, so a quotation can change one" },
     .{ ">kw", "( str -- kw )  a string as a keyword" },
     .{ "kw>str", "( kw -- str )  a keyword as a string" },
@@ -84,7 +80,7 @@ const kernel = [_]Entry{
     .{ "is", "( x -- ? )  `x is Map`: whether x is of that type, or fits it: `200 is u7`" },
     .{ "is-type?", "( x kw -- ? )  what `is name` runs" },
     .{ ">map", "( vec -- map )  keys and values in turn" },
-    .{ "at", "( map key -- val ? )  val is nil when the key is missing" },
+    .{ "at-or", "( map key default -- v )  the value under key, or default" },
     .{ "keys", "( map -- vec )  the keys, in no particular order" },
     .{ "define", "( name quot -- )  create or redefine a word at run time" },
     .{ "immediate", "( -- )  make the word just defined run while compiling" },
@@ -101,8 +97,7 @@ const kernel = [_]Entry{
     .{ "bye", "( -- )  leave" },
     .{ "(", "( -- )  a comment up to `)`" },
     .{ "\\", "( -- )  a comment to the end of the line" },
-    .{ ":", "( -- )  `: name ... ;` defines a word" },
-    .{ "::", "( -- )  `:: name ( a b -- c ) ... ;` defines a word with named inputs" },
+    .{ ":", "( -- )  `: name ... ;` defines a word; `: name a b => ... ;` names its inputs" },
     .{ ";", "( -- )  end a definition" },
     .{ "to", "( x -- )  `x to name` sets a local, making it the first time" },
     .{ "'(", "( -- quot )  start a quotation; it reads the locals around it, but cannot set them" },
@@ -307,10 +302,10 @@ fn parse(w: *const Word) Doc {
     const last = lineStart(text, text.len);
     if (last > 0) d.above = text[0 .. last - 1];
     var line = text[last..];
-    // past `:` or `::` and the name
+    // past `:` and the name
     var words = std.mem.tokenizeAny(u8, line, " \t\r");
     // a line without one names a constant: only its comment counts
-    while (words.next()) |t| if (std.mem.eql(u8, t, ":") or std.mem.eql(u8, t, "::")) {
+    while (words.next()) |t| if (std.mem.eql(u8, t, ":")) {
         _ = words.next();
         line = std.mem.trimStart(u8, words.rest(), " \t");
         break;

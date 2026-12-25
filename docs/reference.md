@@ -48,7 +48,7 @@ read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
 
 Values never change. `add`, `assoc`, `remove` and `pop` give a new vector or map that
 shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
-writes it and `+!` adds to it. `variable name` makes a named box and `constant` a named value.
+writes it. `constant` gives a value a name: `0 <box> constant count` is a named box.
 In collection words the collection lies deepest: `( vec i x -- vec' )`.
 
 ### Sets
@@ -108,17 +108,18 @@ Five words do what fits the collection they are given. The collection lies deepe
 and `concat` work on strings too: a part of one, and two joined. `join` is for something
 else: it puts a separator between the strings of a vector.
 
-`at` also tells whether the key was there, `assoc` replaces an item, and for sets `concat`
+`at-or` gives a default when the key is missing, `assoc` replaces an item, and for sets `concat`
 goes with `intersect` and `difference`.
 
 ## Words and locals
 
     : square ( x -- y )  dup * ;
-    :: between ( x lo hi -- ? )  x lo >=  x hi <=  and ;
+    : between ( x lo hi -- ? )  x lo hi =>  x lo >=  x hi <=  and ;
     : twice  dup + to d  d ;
     : count  ( -- n )  0 to n  n 1 + to n  n ;
 
-`:: name ( a b -- c )` names the inputs, and `x to name` sets a local inside a word, making it the
+As in a quotation, the names before `=>` take the inputs: `: name ( a b -- c ) a b => ... ;`.
+The stack comment is only a comment. And `x to name` sets a local inside a word, making it the
 first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
 A number, a keyword or an `error.name` cannot be a name, and what stands before the `=>` of a
@@ -134,7 +135,7 @@ is, and Pastiche warns where the local is made.
 value they had when it was made, and cannot set them. Names before `=>` take
 its inputs from the stack, and `curry` puts a value in front of what it takes:
 
-    :: scale ( v k -- v' )  v '( k * ) map ;
+    : scale ( v k -- v' )  v k =>  v '( k * ) map ;
     [ 1 2 3 ] '( x => x x * ) map .
 
     5 0 > if "yes" else "no" end print
@@ -142,7 +143,7 @@ its inputs from the stack, and `curry` puts a value in front of what it takes:
     0 3 for i => i . end                      \ 0 1 2
     5 0 -1 +for i => i . end                  \ 5 4 3 2 1
     1 while dup 100 < => 2 * end
-    3 '( "la " print ) times
+    0 3 for _ => "la " print end
     [ 1 2 3 ] '( 2 * ) map .              \ also filter, fold, each
 
 `if`, `cond`, `while` and `for` are blocks closed by `end`. What is in one is part of the code
@@ -247,7 +248,7 @@ made once; redefining a word it calls does not repeat it.
 As in Zig, an error is a value with a name, `error.no-note`, and there are no exceptions. A
 word that can fail leaves its result or an error; with nothing to give it leaves `ok`.
 
-    :: announce ( path -- ok )  path read-file try  print  ok ;
+    : announce ( path -- ok )  path =>  path read-file try  print  ok ;
     "no-such-file" announce  '( drop "nothing to read\n" print ) catch
 
 `try` leaves the word at once when the top is an error, keeping the stack as it is, and
@@ -311,8 +312,8 @@ failed; name other files or folders after `test`. It ends with status 1 if any f
 
 `spawn` makes a task of a quotation and `run-tasks` runs the tasks until each has ended:
 
-    '( 4 '( "kick " print 500 sleep ) times ) spawn
-    '( 8 '( "hat " print 250 sleep ) times ) spawn
+    '( 0 4 for _ => "kick " print 500 sleep end ) spawn
+    '( 0 8 for _ => "hat " print 250 sleep end ) spawn
     run-tasks
 
 A task starts with an empty stack (`curry` hands it values); tasks share through boxes. They

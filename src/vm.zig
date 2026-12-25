@@ -46,7 +46,6 @@ const max_depth = 50_000;
 /// Fixed capacities, allocated once in `Vm.init`; none of these ever grows
 /// (overflow is `error.StackOverflow`).
 const stack_size = 16384; // data stack, values
-const rstack_size = 4096; // return stack (`>r`), values
 const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
 const gc_floor = 128 << 20;
@@ -322,7 +321,7 @@ pub const Match = struct {
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
 pub const Frame = struct {
-    kind: enum(u8) { code, times, pause, timed } = .code,
+    kind: enum(u8) { code, pause, timed } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
@@ -479,7 +478,6 @@ pub const Vm = struct {
     /// `use:` vocabularies, front first.
     order: std.ArrayList(*Vocab) = .empty,
     stack: std.ArrayList(Value) = .empty,
-    rstack: std.ArrayList(Value) = .empty,
     /// Stack depths recorded by `mark`, consumed by `mark>vec` and its kin.
     marks: std.ArrayList(usize) = .empty,
     /// Locals frames. The top-level frame (REPL `to` locals) sits at index 0.
@@ -625,7 +623,6 @@ pub const Vm = struct {
         vm.kernel = kernel;
         vm.current = kernel;
         try vm.stack.ensureTotalCapacityPrecise(a, stack_size);
-        try vm.rstack.ensureTotalCapacityPrecise(a, rstack_size);
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
@@ -639,10 +636,10 @@ pub const Vm = struct {
     /// first, so what was popped is not kept by them.
     pub fn collect(self: *Vm) Error!void {
         const heap = self.heap orelse return error.Failed;
-        inline for (.{ &self.stack, &self.rstack, &self.marks, &self.ls, &self.frames }) |s| {
+        inline for (.{ &self.stack, &self.marks, &self.ls, &self.frames }) |s| {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         }
-        for (self.tasks.items) |t| inline for (.{ &t.stack, &t.rstack, &t.marks, &t.ls, &t.frames }) |s| {
+        for (self.tasks.items) |t| inline for (.{ &t.stack, &t.marks, &t.ls, &t.frames }) |s| {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         };
         try heap.collect(&.{std.mem.asBytes(self)});
@@ -665,10 +662,6 @@ pub const Vm = struct {
     pub fn push(self: *Vm, v: Value) Error!void {
         if (self.stack.items.len == self.stack.capacity) return error.StackOverflow;
         self.stack.appendAssumeCapacity(v);
-    }
-    pub fn pushR(self: *Vm, v: Value) Error!void {
-        if (self.rstack.items.len == self.rstack.capacity) return error.StackOverflow;
-        self.rstack.appendAssumeCapacity(v);
     }
     pub fn pop(self: *Vm) Error!Value {
         return self.stack.pop() orelse error.StackUnderflow;
@@ -997,7 +990,7 @@ pub const Vm = struct {
             if (x.kind != .@"for") continue;
             depth += 1;
             // the inner loop would change what the outer one calls it
-            if (std.mem.eql(u8, x.index, name)) return self.badBlock("for: the loop around this one has that name");
+            if (std.mem.eql(u8, x.index, name) and !std.mem.eql(u8, name, "_")) return self.badBlock("for: the loop around this one has that name");
         }
         var slot: u32 = 0;
         for (0..3) |i| {
@@ -1352,17 +1345,6 @@ pub const Vm = struct {
                     self.popFrame();
                     return;
                 },
-                // `times`: run the body n more times
-                .times => {
-                    try self.maybeCollect();
-                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
-                    if (f.b.n <= 0) {
-                        self.popFrame();
-                        continue;
-                    }
-                    f.b.n -= 1;
-                    try self.callClosure(f.a.q);
-                },
             }
         }
     }
@@ -1456,11 +1438,6 @@ pub const Vm = struct {
     pub fn timed(self: *Vm, q: *Closure) Error!void {
         try self.pushFrame(.{ .kind = .timed, .b = .{ .n = @truncate(prims.nowNs()) }, .a = .{ .q = q } });
         try self.callClosure(q);
-    }
-
-    /// Schedule `q` to run `n` times.
-    pub fn repeat(self: *Vm, n: i64, q: *Closure) Error!void {
-        try self.pushFrame(.{ .kind = .times, .a = .{ .q = q }, .b = .{ .n = n } });
     }
 
     /// Push a frame for `code`, reserving its locals.
@@ -1567,7 +1544,6 @@ pub const Vm = struct {
         if (self.def_word) |word| self.restoreDef(word);
         self.def_word = null;
         self.stack.shrinkRetainingCapacity(@min(self.stack.items.len, height));
-        self.rstack.clearRetainingCapacity();
         self.marks.clearRetainingCapacity();
         self.frames.clearRetainingCapacity();
         self.fp = 0;
@@ -1605,7 +1581,6 @@ pub const Vm = struct {
         self.def_word = null;
         self.private_mode = false;
         self.stack.clearRetainingCapacity();
-        self.rstack.clearRetainingCapacity();
         self.marks.clearRetainingCapacity();
         self.ls.shrinkRetainingCapacity(@min(self.ls.items.len, self.top.names.items.len));
         self.fp = 0;
@@ -1655,7 +1630,7 @@ pub const Vm = struct {
                     if (self.dry_string) |s| try self.run(&.{ .{ .push = .{ .str = s } }, op });
                 } else if (is(w.name, &.{ "private", "<private", "private>", "immediate" })) {
                     try self.run(&.{op});
-                } else if (is(w.name, &.{ "constant", "variable" })) {
+                } else if (is(w.name, &.{"constant"})) {
                     const word = try self.getOrCreateWord(try self.nextWordToken());
                     try self.stub(word);
                     word.file = self.file;
@@ -1947,7 +1922,7 @@ pub const Vm = struct {
     /// first non-word token the tokens are left alone.
     pub fn openQuote(self: *Vm) Error!void {
         try self.beginBody(.quote);
-        try self.quoteHeader();
+        _ = try self.quoteHeader();
     }
 
     /// The slot of local `name` in the body `level` deep (0 is the top), if it has one.
@@ -2045,11 +2020,11 @@ pub const Vm = struct {
     /// Words that end the search for the `=>` after a quotation's names: the quotation ends
     /// or nests, a comment starts, or a block does, whose `=>` is its own.
     fn isHeaderStop(w: []const u8) bool {
-        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for", ";", ":" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
         return false;
     }
 
-    fn quoteHeader(self: *Vm) Error!void {
+    fn quoteHeader(self: *Vm) Error!bool {
         const lx = self.lex.?;
         const start = lx.pos;
         var names: std.ArrayList([]const u8) = .empty;
@@ -2068,7 +2043,7 @@ pub const Vm = struct {
         } else false;
         if (!found) {
             lx.pos = start;
-            return;
+            return false;
         }
         const scope = self.currentScope();
         var slots: std.ArrayList(u32) = .empty;
@@ -2090,6 +2065,7 @@ pub const Vm = struct {
             i -= 1;
             try self.emit(.{ .local_set = slots.items[i] });
         }
+        return true;
     }
 
     pub fn endQuote(self: *Vm) Error!void {
@@ -2112,7 +2088,7 @@ pub const Vm = struct {
     }
 
     /// `: name ... ;`   or   `:: name ( a b -- c ) ... ;`
-    pub fn startDef(self: *Vm, with_locals: bool) Error!void {
+    pub fn startDef(self: *Vm) Error!void {
         if (self.builders.items.len != 0) return error.Syntax;
         const at = self.lex.?.tok_start;
         const name = try self.nextWordToken();
@@ -2133,29 +2109,31 @@ pub const Vm = struct {
         word.imm = false;
         self.def_word = word;
         self.def_old = .{ .doc = old_doc, .imm = old_imm, .new = new, .vocab = self.current };
-        if (!with_locals) return;
+        try self.defHeader();
+    }
 
-        // ( a b -- c ): inputs become locals, popped top-first.
-        const open = try self.nextWordToken();
-        if (!std.mem.eql(u8, open, "(")) return error.Syntax;
-        const scope = self.currentScope();
-        var slots: std.ArrayList(u32) = .empty;
+    /// `: name ( a b -- c ) a b => ...`: names before `=>` take the inputs, as in a
+    /// quotation. The stack comment is only a comment.
+    fn defHeader(self: *Vm) Error!void {
+        const lx = self.lex.?;
+        const before = lx.pos;
+        const tok_start = lx.tok_start;
         while (true) {
-            const n = try self.nextWordToken();
-            if (std.mem.eql(u8, n, ")")) break;
-            if (std.mem.eql(u8, n, "--")) {
-                self.lex.?.skipPast(')');
+            const at = lx.pos;
+            const t = (try lx.next(self.a)) orelse break;
+            if (t == .word and std.mem.eql(u8, t.word, "(")) {
+                lx.skipPast(')');
+            } else if (t == .word and std.mem.eql(u8, t.word, "\\")) {
+                lx.skipLine();
+            } else {
+                lx.pos = at;
                 break;
             }
-            try self.checkName(n);
-            try self.warnIfHides(n, self.lex.?.tok_start);
-            try slots.append(self.a, try scope.declare(self.a, n));
         }
-        var i = slots.items.len;
-        while (i > 0) {
-            i -= 1;
-            try self.emit(.{ .local_set = slots.items[i] });
-        }
+        if (try self.quoteHeader()) return;
+        // no names: the comments are read again as the comments they are
+        lx.pos = before;
+        lx.tok_start = tok_start;
     }
 
     pub fn endDef(self: *Vm) Error!void {

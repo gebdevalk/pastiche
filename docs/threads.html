@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 17:27</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 17:41</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -62,21 +62,21 @@ worker wait</code></pre>
 <pre class="forth"><code>poll . . cr</code></pre>
 <pre class="text"><code>false nil</code></pre>
 <h2 id="what-a-thread-starts-with">What a thread starts with</h2>
-<p>The new thread gets a copy of every word, type, variable and value
-that its quotation uses, and everything those use, as they are at that
+<p>The new thread gets a copy of every word, type, box and value that
+its quotation uses, and everything those use, as they are at that
 moment.</p>
-<pre class="forth"><code>variable count  5 count !
-: bump ( -- )  1 count +! ;
+<pre class="forth"><code>0 &lt;box&gt; constant count  5 count !
+: bump ( -- )  count @ 1 + count ! ;
 &#39;( bump bump  parent count @ send ) thread to t
 receive . count @ . cr
 t wait</code></pre>
 <pre class="text"><code>7 5</code></pre>
 <p>The thread changed its own <code>count</code>. This one's stayed 5.
-The same holds the other way: redefining a word or setting a variable
-after <code>thread</code> does not reach a running thread.</p>
-<p>Locals are handed over the same way. Use <code>::</code> to name a
-word's inputs:</p>
-<pre class="forth"><code>:: square-in-thread ( n -- sq )
+The same holds the other way: redefining a word or setting a box after
+<code>thread</code> does not reach a running thread.</p>
+<p>Locals are handed over the same way. Name a word's inputs before
+<code>=&gt;</code>:</p>
+<pre class="forth"><code>: square-in-thread ( n -- sq )  n =&gt;
     &#39;( parent n n * send ) thread to t
     receive
     t wait ;
@@ -101,7 +101,7 @@ moment.</p>
 <h2 id="patterns">Patterns</h2>
 <h3 id="a-worker-that-stays">A worker that stays</h3>
 <p>A thread that loops over its mail, and stops when told:</p>
-<pre class="forth"><code>:: serve ( -- )
+<pre class="forth"><code>: serve (  -- )
     true to on
     while on =&gt;
         receive to msg
@@ -119,7 +119,7 @@ the threads finish, so add them up, or send something that says which is
 which.</p>
 <pre class="forth"><code>: part ( from -- sum )  1000 iota sum + ;
 4 iota &#39;( n =&gt; &#39;( parent n part send ) thread ) map to workers
-0  4 &#39;( receive + ) times  . cr
+0  0 4 for _ =&gt; receive + end  . cr
 workers &#39;wait each</code></pre>
 <pre class="text"><code>1998006</code></pre>
 <p>Sorting by a tag puts the answers back in order:</p>

@@ -13,17 +13,16 @@ const Code = vm_mod.Code;
 /// primitive is taken to have one.
 const clean: std.StaticStringMap(void) = .initComptime(blk: {
     const names = [_][]const u8{
-        "dup",    "drop",         "swap",      "over",          "pick",        "depth",   ">r",
-        "r>",     "r@",           "+",         "-",             "*",           "/",       "mod",
+        "dup",    "drop",         "swap",      "over",          "pick",        "depth",   "+",         "-",             "*",           "/",       "mod",
         "gcd",    "lcm",          "sort",      "sort-by",       "ident?",      "ratio",   "exact",
         "floor",  "numerator",    "denominator", "=",           "<",           "and",     "or",
-        "not",    "nil",          "true",      "false",         "call",        "times",
+        "not",    "nil",          "true",      "false",         "call",        
         "curry",
         "length", "concat", "get", "has?", "add", "remove",       "substr",    ">str",          "str>int",     "mark",    "mark>vec",
         "mark>map", "mark>set", ">set", "members", "intersect",
         "difference", "mark>array", "mark>buffer", "new-buffer", "buffer",
         "to-array", ">array", ">vec", "thaw", "freeze", "array+", "array*", "subset?", "mark>struct", "mark>one", "field",    "variant",              "pop", "assoc",      ">kw",       "kw>str",        "str-loose",   
-        "type-of", "is",        "is-type?",      ">map",      "at",            "keys",    
+        "type-of", "is",        "is-type?",      ">map",      "at-or",            "keys",    
         "fail",   "catch",        "ok",            "split",       "join",    "trim",
         "str>num", "upper",       "lower",         "replace",     "index-of", "fixed",
         "pad-left", "pad-right",  "assert",        "assert=",     "skip",
