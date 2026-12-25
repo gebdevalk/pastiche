@@ -93,7 +93,7 @@ instance in a file it loads itself, is not there.
 ## What can be sent
 
 Numbers, booleans, strings, keywords, errors, vectors, maps, structs and tagged unions.
-Quotations, words and boxes cannot: they belong to one program.
+Quotations, words, boxes and buffers cannot: they belong to one program.
 
 ```forth
 struct: Note pitch num dur num ;

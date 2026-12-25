@@ -8,6 +8,7 @@ const edit = @import("edit.zig");
 const basics = @import("basics.zig");
 const threads = @import("threads.zig");
 const sets = @import("sets.zig");
+const arrays = @import("arrays.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -165,6 +166,8 @@ const immediates = [_]Entry{
     .{ ";", semicolonP },
     .{ "to", localP },
     .{ "is", isP },
+    .{ "buffer", bufferP },
+    .{ ">array", toArrayP },
     .{ "'(", openQuoteP },
     .{ "'[", openDataP },
     .{ ")", closeQuoteP },
@@ -198,7 +201,7 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
         vm.err_token = "a type of your own has a capital, as in struct: Note";
         return error.Syntax;
     }
-    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box" }) |taken| {
+    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer" }) |taken| {
         if (std.mem.eql(u8, taken, written)) return error.Syntax;
     }
     return vm.a.dupe(u8, written);
@@ -219,6 +222,20 @@ fn isP(vm: *Vm) Error!void {
     if (!known) return error.UnknownWord;
     try vm.emit(.{ .push = .{ .kw = try vm.intern(name) } });
     try vm.emit(.{ .call = vm.kernel.words.get("is-type?").? });
+}
+/// `buffer kind` and `>array kind`: the kind is read here, and the word made to run
+fn kindThen(vm: *Vm, word: []const u8) Error!void {
+    const name = try vm.nextWordToken();
+    vm.err_token = name;
+    if (arrays.elementKind(name) == null) return error.UnknownWord;
+    try vm.emit(.{ .push = .{ .kw = try vm.intern(name) } });
+    try vm.emit(.{ .call = vm.kernel.words.get(word).? });
+}
+fn bufferP(vm: *Vm) Error!void {
+    try kindThen(vm, "new-buffer");
+}
+fn toArrayP(vm: *Vm) Error!void {
+    try kindThen(vm, "to-array");
 }
 /// ( x kw -- ? )  what `is name` runs
 fn isTypeP(vm: *Vm) Error!void {
@@ -426,6 +443,7 @@ pub fn register(vm: *Vm) !void {
     for (basics.entries) |e| try vm.defPrim(e[0], e[1]);
     for (threads.entries) |e| try vm.defPrim(e[0], e[1]);
     for (sets.words) |e| try vm.defPrim(e[0], e[1]);
+    for (arrays.words) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -774,6 +792,7 @@ fn length(vm: *Vm) Error!void {
         .str => |s| s.len,
         .vec => |v| v.len,
         .map, .set => |m| m.count,
+        inline .array, .buffer => |x| x.len,
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = @intCast(n) });
@@ -940,17 +959,29 @@ fn markVec(vm: *Vm) Error!void {
     vm.stack.shrinkRetainingCapacity(m);
     try vm.push(v);
 }
-/// ( vec i -- x )
+/// ( seq i -- x )  an item of a vector, array or buffer
 fn nth(vm: *Vm) Error!void {
     const i = try vm.popInt();
-    const v = try popVec(vm);
-    try vm.push(v.get(try index(i, v.len)));
+    switch (try vm.pop()) {
+        .vec => |v| try vm.push(v.get(try index(i, v.len))),
+        inline .array, .buffer => |x| try vm.push(x.get(try index(i, x.len))),
+        else => return error.TypeMismatch,
+    }
 }
-/// ( vec n -- vec' )  without the first n, sharing the storage
+/// ( seq n -- seq' )  without the first n of a vector or array, sharing the storage
 fn skipP(vm: *Vm) Error!void {
     const n = try vm.popInt();
-    const v = try popVec(vm);
-    try vm.push(try vecValue(vm, try v.skip(vm.a, if (n < 0) 0 else @intCast(n))));
+    const from: usize = if (n < 0) 0 else @intCast(n);
+    switch (try vm.pop()) {
+        .vec => |v| try vm.push(try vecValue(vm, try v.skip(vm.a, from))),
+        .array => |x| {
+            const rest = try vm.a.create(arrays.Array);
+            const gone = @min(from, x.len);
+            rest.* = .{ .elem = x.elem, .bytes = x.bytes, .start = x.start + gone, .len = x.len - gone };
+            try vm.push(.{ .array = rest });
+        },
+        else => return error.TypeMismatch,
+    }
 }
 /// ( vec x -- vec' )
 fn conj(vm: *Vm) Error!void {
@@ -981,6 +1012,13 @@ fn assoc(vm: *Vm) Error!void {
         .map => |m| {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
+        },
+        .array => |a| {
+            if (key != .int) return error.TypeMismatch;
+            const i = try index(key.int, a.len);
+            const changed = try arrays.copy(vm.a, a.*);
+            try changed.set(i, x);
+            try vm.push(.{ .array = changed });
         },
         .record => |r| {
             if (key != .kw or r.type.is_union) return error.TypeMismatch;
@@ -1296,7 +1334,7 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( x -- kw )  :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Map :kw :word :nil, or a struct's name
+/// ( x -- kw )  :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
     try vm.push(.{ .kw = try vm.intern(typeOfName(v)) });

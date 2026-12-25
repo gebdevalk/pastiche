@@ -393,6 +393,28 @@ true
 [0 7] [0 3 4 7] [4]
 ```
 
+## Arrays and buffers
+
+An array holds numbers of one size, packed side by side: `#u8[ ]` takes a byte for each. It
+never changes. A buffer, `*u8[ ]`, is changed in place.
+
+```forth
+#u8[ 144 60 100 ] to msg
+msg . msg 1 nth . msg length . cr
+msg 1 64 assoc . msg . cr
+4 buffer u7 to b
+b 0 60 set!  b 1 64 set!
+b . b freeze . cr
+#u7[ 200 ]
+```
+
+```text
+#u8[144 60 100] 60 3
+#u8[144 64 100] #u8[144 60 100]
+*u7[60 64 0 0] #u7[60 64 0 0]
+out of range (near ']')
+```
+
 ## Structs
 
 A struct has named fields, each of a declared kind, and a name with a capital. `.field` reads one and `assoc` makes a

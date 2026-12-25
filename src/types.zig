@@ -15,7 +15,7 @@ const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, set, record, word, quot, @"error", ok };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, set, array, buffer, record, word, quot, @"error", ok };
 
 /// What stopped an inference.
 const Stop = error{
@@ -145,6 +145,14 @@ const Checker = struct {
         } else c.vars.items[r].kind = kind;
     }
 
+    /// Any of `these` will do; which one is left open if it is not known.
+    fn among(c: *Checker, v: u32, these: []const Kind) Stop!void {
+        const k = c.kindOf(v) orelse return;
+        for (these) |x| if (k == x) return;
+        c.why = try std.fmt.allocPrint(c.a, "expected {s}, found {s}", .{ records.typeName(these[0]), records.typeName(k) });
+        return error.Clash;
+    }
+
     /// Either of two kinds will do; which one is left open if it is not known.
     fn oneOf(c: *Checker, v: u32, x: Kind, y: Kind) Stop!void {
         const k = c.kindOf(v) orelse return;
@@ -232,6 +240,8 @@ const Checker = struct {
             .box => c.item(.box),
             .map => c.item(.map),
             .set => c.item(.set),
+            .array => c.item(.array),
+            .buffer => c.item(.buffer),
             .word => c.item(.word),
             // nil stands for "none" of anything
             .nil => c.item(null),
@@ -594,6 +604,20 @@ const Checker = struct {
                 try c.push(out);
             },
             .open => try c.state.marks.append(c.a, c.state.stack.items.len),
+            .close_array, .close_buffer => {
+                _ = try c.popKind(.kw);
+                const mark = c.state.marks.pop() orelse return c.giveUp("`]` without its `[`");
+                if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `[`");
+                if (!c.loose) for (c.state.stack.items[mark..]) |x| try c.need(x.ty, .num);
+                c.state.stack.shrinkRetainingCapacity(mark);
+                try c.push(try c.item(if (op == .close_array) .array else .buffer));
+            },
+            .skip => {
+                _ = try c.popKind(.num);
+                const v = try c.pop();
+                try c.among(v.ty, &.{ .vec, .array });
+                try c.push(.{ .ty = v.ty, .elem = v.elem });
+            },
             .close, .close_map, .close_set => {
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `{`");
@@ -622,7 +646,7 @@ const Checker = struct {
                 const value = try c.pop();
                 const key = try c.pop();
                 const coll = try c.pop();
-                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
+                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record and k != .array) {
                     c.why = try std.fmt.allocPrint(c.a, "expected Vec, Map or a struct, found {s}", .{records.typeName(k)});
                     return error.Clash;
                 };
@@ -630,7 +654,7 @@ const Checker = struct {
                     const i = t.find(n) orelse return c.noField(t, n);
                     if (fieldKind(t.kinds[i])) |kind| try c.need(value.ty, kind);
                 };
-                if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
+                if (c.kindOf(coll.ty) == .vec or c.kindOf(coll.ty) == .array) try c.need(key.ty, .num);
                 // the same kind as the one it was made from
                 try c.push(.{ .ty = coll.ty, .of = coll.of });
             },
@@ -674,8 +698,10 @@ const Checker = struct {
             },
             .nth => {
                 _ = try c.popKind(.num);
-                const v = try c.popKind(.vec);
-                try c.push(try c.item(v.elem));
+                const v = try c.pop();
+                try c.among(v.ty, &.{ .vec, .array, .buffer });
+                const k = c.kindOf(v.ty);
+                try c.push(try c.item(if (k == .vec) v.elem else if (k != null) .num else null));
             },
             .conj => {
                 const x = try c.pop();
@@ -721,6 +747,8 @@ fn valueKind(v: Value) ?Kind {
         .vec => .vec,
         .map => .map,
         .set => .set,
+        .array => .array,
+        .buffer => .buffer,
         .@"error" => .@"error",
         else => null,
     };
@@ -735,6 +763,8 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .vec => .vec,
         .map => .map,
         .set => .set,
+        .array => .array,
+        .buffer => .buffer,
         .quot => .quot,
         .box => .box,
         .@"error" => .@"error",
@@ -766,12 +796,14 @@ fn kindLetter(ch: u8) ?Kind {
         'x' => .box,
         'm' => .map,
         'e' => .set,
+        'r' => .array,
+        'u' => .buffer,
         'o' => .ok,
         else => null,
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, fail, catch_, spawn, nth, conj, pop_last, variant };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, fail, catch_, spawn, nth, conj, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -783,6 +815,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
+    .{ "mark>array", .close_array }, .{ "mark>buffer", .close_buffer }, .{ "skip", .skip },
     .{ "mark>struct", .make }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "nth", .nth },               .{ "conj", .conj },
@@ -805,6 +838,9 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
     .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" },
     .{ "type-of", ". -- k" },       .{ ">set", "v -- e" },
+    .{ "new-buffer", "n k -- u" }, .{ "to-array", "v k -- r" }, .{ ">vec", ". -- v" },
+    .{ "thaw", "r -- u" },         .{ "freeze", "u -- r" },     .{ "set!", "u n n --" },
+    .{ "fill!", "u n --" },        .{ "array+", "r r -- r" },   .{ "array*", "r n -- r" },
     .{ "members", "e -- v" },      .{ "disj", "e . -- e" },  .{ "union", "e e -- e" },
     .{ "intersect", "e e -- e" },  .{ "difference", "e e -- e" },
     .{ "subset?", "e e -- b" },    .{ "contains?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
@@ -816,7 +852,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "run-tasks", "--" },      .{ "ok", "-- o" },
     .{ "split", "s s -- v" },      .{ "join", "v s -- s" },     .{ "trim", "s -- s" },
     .{ "upper", "s -- s" },       .{ "lower", "s -- s" },      .{ "replace", "s s s -- s" },
-    .{ "skip", "v n -- v" },       .{ "pad-left", "s n -- s" },  .{ "pad-right", "s n -- s" },
+    .{ "pad-left", "s n -- s" },  .{ "pad-right", "s n -- s" },
     .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
 });
 
