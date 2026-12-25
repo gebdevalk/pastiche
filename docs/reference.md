@@ -113,12 +113,12 @@ goes with `intersect` and `difference`.
 
 ## Words and locals
 
-    : square ( x -- y )  dup * ;
-    : between ( x lo hi -- ? )  x lo hi =>  x lo >=  x hi <=  and ;
+    : square ( num -- num )  dup * ;
+    : between ( num num num -- bool )  x lo hi =>  x lo >=  x hi <=  and ;
     : twice  dup + to d  d ;
-    : count  ( -- n )  0 to n  n 1 + to n  n ;
+    : count  ( -- num )  0 to n  n 1 + to n  n ;
 
-As in a quotation, the names before `=>` take the inputs: `: name ( a b -- c ) a b => ... ;`.
+As in a quotation, the names before `=>` take the inputs: `: name ( num num -- num ) a b => ... ;`.
 The stack comment is only a comment. And `x to name` sets a local inside a word, making it the
 first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
@@ -135,7 +135,7 @@ is, and Pastiche warns where the local is made.
 value they had when it was made, and cannot set them. Names before `=>` take
 its inputs from the stack, and `curry` puts a value in front of what it takes:
 
-    : scale ( v k -- v' )  v k =>  v '(k *) map ;
+    : scale ( [num] num -- [num] )  v k =>  v '(k *) map ;
     [ 1 2 3 ] '(x => x x *) map .
 
     5 0 > if "yes" else "no" end print
@@ -206,7 +206,7 @@ a warning that says where.
 A variant has a value of a kind, or none. `Name.variant` makes one:
 `2 Shape.circle`, `Shape.none`. `match ... end` runs the arm for the value's variant:
 
-    : area ( shape -- n )
+    : area ( Shape -- num )
         match
             :circle r => r r * 3 *
             :square   => dup *
@@ -233,14 +233,25 @@ variants, the items of a vector when they are all of one kind, and quotations ha
 `spawn` and `catch`. It is gradual: what cannot be followed is left unchecked, and `type`
 says why. Not checked: what boxes and maps hold, `match`, and code at the prompt.
 
-The `( a -- b )` that starts a definition is checked too. When the code takes or leaves a
-different number of values, the definition still stands and you get a warning:
+A `( ... -- ... )` that starts a definition and holds only types is its **signature**. The body
+must do what it says, and every caller is checked against it:
 
-    : h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )
+    : between ( num num num -- bool )  x lo hi =>  x lo >=  x hi <=  and ;
+    : up      ( Note num -- Note )  n by =>  n :pitch  n .pitch by +  assoc ;
 
-Only the numbers are compared, not the names or kinds, and a value that only passes through is
-not seen. A comment with `...` or without `--` is not checked, nor is a word the checker cannot
-follow.
+| Written | Means |
+|---|---|
+| `num` `bool` `str` `kw` `ok` `error` | one value of that kind; `u7`, `i64`, `ratio` and the like are `num` |
+| `[x]` `#{x}` `<x>` `{k v}` | a vector, set, box or map of those |
+| `Vec` `Map` `Set` `Box` `Quot` `Array` `Buffer` | the same, contents not said |
+| `'(a -- b)` | a quotation that takes and leaves those |
+| `Note` | that struct or union |
+| `a` ... `z` | any type, the same wherever the letter stands |
+| `any` | anything, checked while running |
+
+A comment with other words in it, or with a letter only on the output side, stays a comment.
+Then only the numbers of values are compared, with a warning when they differ. Not yet
+checked: what a box or map holds unless a signature says it, and code at the prompt.
 
 ## Pure words
 
@@ -256,7 +267,7 @@ made once; redefining a word it calls does not repeat it.
 As in Zig, an error is a value with a name, `error.no-note`, and there are no exceptions. A
 word that can fail leaves its result or an error; with nothing to give it leaves `ok`.
 
-    : announce ( path -- ok )  path =>  path read-file try  print  ok ;
+    : announce ( str -- ok )  path =>  path read-file try  print  ok ;
     "no-such-file" announce  '(drop "nothing to read\n" print) catch
 
 `try` leaves the word at once when the top is an error, keeping the stack as it is, and

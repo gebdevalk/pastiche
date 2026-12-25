@@ -92,6 +92,24 @@ pub const Lexer = struct {
         }
     }
 
+    /// Skip a `( ... )` comment, its `(` already read. Brackets inside it pair up, as in
+    /// `( '(a -- b) -- )`; with one left open the comment ends at the first `)`.
+    pub fn skipComment(self: *Lexer) void {
+        if (commentEnd(self.src, self.pos)) |end| self.pos = end + 1 else self.pos = self.src.len;
+    }
+
+    /// Where the `)` of a comment whose inside starts at `from` is.
+    pub fn commentEnd(src: []const u8, from: usize) ?usize {
+        var depth: usize = 0;
+        for (src[from..], from..) |c, i| {
+            if (c == '(') depth += 1;
+            if (c != ')') continue;
+            if (depth == 0) return i;
+            depth -= 1;
+        }
+        return std.mem.indexOfScalarPos(u8, src, from, ')');
+    }
+
     /// Skip to end of line (used for `\ ...` comments).
     pub fn skipLine(self: *Lexer) void {
         self.skipPast('\n');

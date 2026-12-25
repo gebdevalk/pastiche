@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:58</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -323,13 +323,13 @@ strings of a vector.</p>
 <code>assoc</code> replaces an item, and for sets <code>concat</code>
 goes with <code>intersect</code> and <code>difference</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
-<pre><code>: square ( x -- y )  dup * ;
-: between ( x lo hi -- ? )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
+<pre><code>: square ( num -- num )  dup * ;
+: between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
 : twice  dup + to d  d ;
-: count  ( -- n )  0 to n  n 1 + to n  n ;</code></pre>
+: count  ( -- num )  0 to n  n 1 + to n  n ;</code></pre>
 <p>As in a quotation, the names before <code>=&gt;</code> take the
-inputs: <code>: name ( a b -- c ) a b =&gt; ... ;</code>. The stack
-comment is only a comment. And <code>x to name</code> sets a local
+inputs: <code>: name ( num num -- num ) a b =&gt; ... ;</code>. The
+stack comment is only a comment. And <code>x to name</code> sets a local
 inside a word, making it the first time. A quotation reads the locals
 around it but cannot set them; share a box for that.</p>
 <p>A number, a keyword or an <code>error.name</code> cannot be a name,
@@ -346,7 +346,7 @@ the locals around it, with the value they had when it was made, and
 cannot set them. Names before <code>=&gt;</code> take its inputs from
 the stack, and <code>curry</code> puts a value in front of what it
 takes:</p>
-<pre><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;(k *) map ;
+<pre><code>: scale ( [num] num -- [num] )  v k =&gt;  v &#39;(k *) map ;
 [ 1 2 3 ] &#39;(x =&gt; x x *) map .
 
 5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
@@ -452,7 +452,7 @@ variant that looks like a misspelled kind of the one before it
 <p>A variant has a value of a kind, or none. <code>Name.variant</code>
 makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match ... end</code> runs the arm for the value's variant:</p>
-<pre><code>: area ( shape -- n )
+<pre><code>: area ( Shape -- num )
     match
         :circle r =&gt; r r * 3 *
         :square   =&gt; dup *
@@ -478,14 +478,57 @@ to <code>spawn</code> and <code>catch</code>. It is gradual: what cannot
 be followed is left unchecked, and <code>type</code> says why. Not
 checked: what boxes and maps hold, <code>match</code>, and code at the
 prompt.</p>
-<p>The <code>( a -- b )</code> that starts a definition is checked too.
-When the code takes or leaves a different number of values, the
-definition still stands and you get a warning:</p>
-<pre><code>: h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )</code></pre>
-<p>Only the numbers are compared, not the names or kinds, and a value
-that only passes through is not seen. A comment with <code>...</code> or
-without <code>--</code> is not checked, nor is a word the checker cannot
-follow.</p>
+<p>A <code>( ... -- ... )</code> that starts a definition and holds only
+types is its <strong>signature</strong>. The body must do what it says,
+and every caller is checked against it:</p>
+<pre><code>: between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
+: up      ( Note num -- Note )  n by =&gt;  n :pitch  n .pitch by +  assoc ;</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th>Written</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>num</code> <code>bool</code> <code>str</code> <code>kw</code>
+<code>ok</code> <code>error</code></td>
+<td>one value of that kind; <code>u7</code>, <code>i64</code>,
+<code>ratio</code> and the like are <code>num</code></td>
+</tr>
+<tr class="even">
+<td><code>[x]</code> <code>#{x}</code> <code>&lt;x&gt;</code>
+<code>{k v}</code></td>
+<td>a vector, set, box or map of those</td>
+</tr>
+<tr class="odd">
+<td><code>Vec</code> <code>Map</code> <code>Set</code> <code>Box</code>
+<code>Quot</code> <code>Array</code> <code>Buffer</code></td>
+<td>the same, contents not said</td>
+</tr>
+<tr class="even">
+<td><code>'(a -- b)</code></td>
+<td>a quotation that takes and leaves those</td>
+</tr>
+<tr class="odd">
+<td><code>Note</code></td>
+<td>that struct or union</td>
+</tr>
+<tr class="even">
+<td><code>a</code> ... <code>z</code></td>
+<td>any type, the same wherever the letter stands</td>
+</tr>
+<tr class="odd">
+<td><code>any</code></td>
+<td>anything, checked while running</td>
+</tr>
+</tbody>
+</table>
+<p>A comment with other words in it, or with a letter only on the output
+side, stays a comment. Then only the numbers of values are compared,
+with a warning when they differ. Not yet checked: what a box or map
+holds unless a signature says it, and code at the prompt.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs
@@ -498,7 +541,7 @@ made once; redefining a word it calls does not repeat it.</p>
 <code>error.no-note</code>, and there are no exceptions. A word that can
 fail leaves its result or an error; with nothing to give it leaves
 <code>ok</code>.</p>
-<pre><code>: announce ( path -- ok )  path =&gt;  path read-file try  print  ok ;
+<pre><code>: announce ( str -- ok )  path =&gt;  path read-file try  print  ok ;
 &quot;no-such-file&quot; announce  &#39;(drop &quot;nothing to read\n&quot; print) catch</code></pre>
 <p><code>try</code> leaves the word at once when the top is an error,
 keeping the stack as it is, and drops an <code>ok</code>. It stands

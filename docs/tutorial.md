@@ -127,13 +127,13 @@ true false true false
 
 ## Words
 
-`: name ... ;` defines a word. The comment `( before -- after )` says what it takes and
-leaves. A warning tells you when the code
-takes or leaves a different number of values than the comment says.
+`: name ... ;` defines a word. `( before -- after )` is its signature: the types it takes and
+leaves, such as `num`, `str`, `[num]` for a vector of numbers, or a struct's name. The word is
+refused if its code does not do what the signature says. The names of the inputs come before `=>`.
 
 ```forth
-: square ( n -- n*n )  dup * ;
-: sum-of-squares ( a b -- n )  square swap square + ;
+: square ( num -- num )  dup * ;
+: sum-of-squares ( num num -- num )  square swap square + ;
 3 4 sum-of-squares .
 ```
 
@@ -145,8 +145,8 @@ When shuffling the stack gets hard to follow, name the inputs before `=>`, or na
 the middle of a word with `to`.
 
 ```forth
-: hypot2 ( a b -- n )  a b =>  a a *  b b *  + ;
-: average ( a b -- n )  + to total  total 2 ratio ;
+: hypot2 ( num num -- num )  a b =>  a a *  b b *  + ;
+: average ( num num -- num )  + to total  total 2 ratio ;
 3 4 hypot2 .  3 4 average .
 ```
 
@@ -164,7 +164,7 @@ code of the word around it, so it can change that word's locals and use `try`.
 `if` takes a boolean and runs what follows it when that is true, or what follows `else`.
 
 ```forth
-: sign ( n -- str )
+: sign ( num -- str )
     dup 0 > if drop "positive" else 0 < if "negative" else "zero" end end ;
 5 sign .  -2 sign .  0 sign .
 ```
@@ -177,7 +177,7 @@ positive negative zero
 decides. `else =>` takes the rest.
 
 ```forth
-: size ( n -- str )
+: size ( num -- str )
     to n
     cond
         when n 10 <  => "small"
@@ -230,7 +230,7 @@ One loop can go inside another, each with its own name.
 Because a block is part of the code around it, adding up needs nothing but a local:
 
 ```forth
-: total ( v -- n )  v =>
+: total ( [num] -- num )  v =>
     0 to sum
     0 v length for i => sum v i get + to sum end
     sum ;
@@ -245,7 +245,7 @@ A word may also call itself. When that is the last thing it does, it takes no ex
 it can go on as long as you like.
 
 ```forth
-: countdown ( n -- )  dup 0 = if drop "go" print else dup . 1- countdown end ;
+: countdown ( num -- )  dup 0 = if drop "go" print else dup . 1- countdown end ;
 3 countdown
 ```
 
@@ -287,8 +287,8 @@ A quotation reads the locals around it, with the value they had when it was made
 change them.
 
 ```forth
-: scale ( v k -- v' )  v k =>  v '(k *) map ;
-: adder ( n -- quot )  n =>  '(n +) ;
+: scale ( [num] num -- [num] )  v k =>  v '(k *) map ;
+: adder ( num -- '(num -- num) )  n =>  '(n +) ;
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .
 ```
@@ -390,7 +390,7 @@ beats @ .  tempo .
 A quotation can share a box with the words around it, which is how a loop collects a result:
 
 ```forth
-: total ( v -- n )  v =>  0 <box> to acc  v '(x => acc @ x + acc !) each  acc @ ;
+: total ( [num] -- num )  v =>  0 <box> to acc  v '(x => acc @ x + acc !) each  acc @ ;
 [ 5 6 7 ] total .
 ```
 
@@ -569,7 +569,7 @@ rest
 A definition's types are worked out as you make it. `type name` shows them.
 
 ```forth
-: double ( n -- n )  2 * ;
+: double ( num -- num )  2 * ;
 type double
 ```
 
@@ -596,7 +596,7 @@ says so when that is the case.
 chance or boxes. It refuses the word if something does.
 
 ```forth
-: cube ( n -- n )  dup dup * * ; pure
+: cube ( num -- num )  dup dup * * ; pure
 3 cube .
 ```
 
@@ -630,7 +630,7 @@ error.invalid-number 0 12
 In a definition, `try` leaves the word at once when the top of the stack is an error.
 
 ```forth
-: twice-of ( str -- n )  str =>  str str>int try  2 * ;
+: twice-of ( str -- num )  str =>  str str>int try  2 * ;
 "21" twice-of .  "x" twice-of .
 ```
 
@@ -713,7 +713,7 @@ Words live in vocabularies. `in:` says where new words go, `use:` searches one, 
 
 ```forth
 in: music
-: octave ( pitch -- pitch )  12 + ;
+: octave ( num -- num )  12 + ;
 in: kernel
 60 music/octave .
 use: music
@@ -731,12 +731,12 @@ use: math
 `see` shows how a word was written.
 
 ```forth
-: area ( r -- a )  dup * 3 * ;
+: area ( num -- num )  dup * 3 * ;
 see area
 ```
 
 ```text
-: area ( r -- a )  dup * 3 * ;
+: area ( num -- num )  dup * 3 * ;
 ```
 
 `edit area` opens that text in your editor (`$EDITOR`); save and close, and the new version

@@ -157,7 +157,7 @@ test "boxes" {
     try expectOut("7 ", "5 <box> to b 7 b ! b @ .");
     // boxes are shared, so state a quotation mutates is passed in explicitly
     try expectOut("3 ", "0 <box> to b 0 3 for _ => b @ 1 + b ! end b @ .");
-    try expectOut("3 ", ": count-up ( n -- n ) to n 0 <box> to b 0 n for _ => b @ 1 + b ! end b @ ; 3 count-up .");
+    try expectOut("3 ", ": count-up ( num -- num ) to n 0 <box> to b 0 n for _ => b @ 1 + b ! end b @ ; 3 count-up .");
 }
 
 test "maps never change" {
@@ -634,7 +634,7 @@ test "a quotation names its inputs before =>" {
     try expectOut("0 1 ", "2 '( 0 swap for i => i . end ) call");
     try expectOut("8 ", "1 '( while dup 5 < => 2 * end ) call .");
     try expectOut("3 ", "union U n num none ; 3 U.n '( match :n v => v :none => 0 end ) call .");
-    try expectOut(":big :small ", ": f ( n -- ) '( n => cond when n 9 > => :big else => :small end ) call . ; 10 f 1 f");
+    try expectOut(":big :small ", ": f ( num -- ) '( n => cond when n 9 > => :big else => :small end ) call . ; 10 f 1 f");
     try expectErr(error.Syntax, "[ 1 ] '( x | x ) map");
     try expectErr(error.Syntax, "'( 1 => 2 )");
 }
@@ -936,7 +936,7 @@ test "load runs a file, and files it loads are found from where it is" {
 
 test "a tagged union is one of its variants, and match picks by it" {
     const shape = "union Shape circle num label str none ; " ++
-        ": show ( s -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
+        ": show ( Shape -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
     try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
     try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
         "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
@@ -979,7 +979,7 @@ test "match arms are code in the body around them" {
     // an arm may name the value, and change a local of the definition
     try expectOut("6 0 ", u ++ ": f ( u -- n ) 0 to t match :n x => x 1+ to t :none => end t ; 5 U.n f . U.none f .");
     // a keyword that no `=>` follows is a value; `else` is given the union
-    try expectOut(":a U.none ", u ++ ": f ( u -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
+    try expectOut(":a U.none ", u ++ ": f ( U -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
     // nested, in a quotation that reads a local from around it, and at the top
     try expectOut("8 ", u ++ ": f ( a u -- x ) to u to a '( u match :n => a + :none => a end ) call ; 3 5 U.n f .");
     try expectOut("3 ", u ++ "1 U.n match :n => 2 U.n match :n => + :none => end :none => 0 end .");
@@ -987,8 +987,8 @@ test "match arms are code in the body around them" {
     // `try` leaves the word from inside an arm
     try expectOut("error.no 1 ", u ++ ": f ( u -- x ) match :n => drop error.no try 2 :none => 1 end ; 0 U.n f . U.none f .");
     // the last call of an arm is the last call of the word
-    try expectOut("done", u ++ ": f ( u -- ) match :n => dup 0 = if drop \"done\" print else 1- U.n f end :none => end ; " ++
-        ": g ( u -- ) match :n => dup 0 = if drop U.none else 1- U.n end g :none => \"done\" print end ; 1000000 U.n g");
+    try expectOut("done", u ++ ": f ( U -- ) match :n => dup 0 = if drop \"done\" print else 1- U.n f end :none => end ; " ++
+        ": g ( U -- ) match :n => dup 0 = if drop U.none else 1- U.n end g :none => \"done\" print end ; 1000000 U.n g");
     try expectErr(error.Syntax, u ++ ": f match :n => ;");
     try expectErr(error.Syntax, u ++ ": f match 1 :n => end ;");
     try expectErr(error.Syntax, u ++ ": f match end ;");
@@ -1023,7 +1023,7 @@ test "pure refuses a word that has an effect" {
     try expectErr(error.Failed, ": f '( . ) call ; pure");
     try expectErr(error.Failed, ": say . ; : f say ; pure");
     try expectErr(error.Failed, "0 <box> constant n : f n @ ; pure");
-    try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
+    try expectErr(error.Failed, ": f [ 1 ] '( drop cr ) each ; pure");
 }
 
 test "words written in the language, and the names types may not take" {
@@ -1189,7 +1189,7 @@ test "files, the environment and programs" {
     const d = try std.fmt.bufPrint(&src, ".zig-cache/tmp/{s}/d", .{tmp.sub_path});
     var buf: [2048]u8 = undefined;
     try expectFileOut("false ok true ok [\"f\"] ok error.file-not-found ", try std.fmt.bufPrint(&buf,
-        \\: t ( d -- )  d => d "/f" concat to f
+        \\: t ( str -- )  d => d "/f" concat to f
         \\    d exists? . d make-dir . d exists? . "x" f write-file . d list-dir . f delete-file . f delete-file . ;
         \\"{s}" t
     , .{d}));
@@ -1566,7 +1566,7 @@ test "a local that hides a built-in word is warned about" {
 }
 
 test "a definition names its inputs before =>" {
-    try expectOut("2 1 ", ": f ( a b -- b a ) a b => b . a . ; 1 2 f");
+    try expectOut("2 1 ", ": f ( num num -- ) a b => b . a . ; 1 2 f");
     try expectOut("2 1 ", ": f a b => b . a . ; 1 2 f");
     try expectOut("8 ", ": h ( n -- ) \\ a note\n  ( more )\n  n => n . ; 8 h");
     // without names the body is read as it stands, comments too
@@ -1582,14 +1582,31 @@ test "a stack comment that does not match the code is warned about" {
     try root.loadPrelude(&vm);
     // right, passing through, no comment, open counts, prose, and code that cannot be followed
     try vm.eval(": a ( x y -- z ) + ; : b ( x y -- x z ) 1 + ; : c 1 ; : d ( ... -- n ) 1 ;");
-    try vm.eval(": e ( not an effect ) 1 ; : f ( q -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
+    try vm.eval(": e ( not an effect ) 1 ; : f ( Quot -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
     try testing.expectEqual(0, vm.warnings.items.len);
     try vm.eval(": h ( a -- b ) + ;");
     try testing.expectEqual(1, vm.warnings.items.len);
     try testing.expectEqual(5, vm.warnings.items[0].column);
     try testing.expectEqualStrings("`h` says ( a -- b ) but the code does ( num num -- num )", vm.warnings.items[0].message);
-    try vm.eval(": i ( a b -- c ) a b => a b ; : j ( x -- ) drop 1 ; : k \\ note\n ( -- ) 1 ;");
+    try vm.eval(": i ( a b -- c ) a b => a b ; : j ( item -- ) drop 1 ; : k \\ note\n ( item -- ) 1 ;");
     try testing.expectEqual(4, vm.warnings.items.len);
+}
+
+test "a signature of types binds the word and its callers" {
+    try expectOut("true ", ": between ( num num num -- bool )  x lo hi => x lo >= x hi <= and ; 5 1 9 between .");
+    try expectOut("63 ", "struct Note pitch u7 ; : up ( Note num -- Note )  n by => n :pitch n .pitch by + assoc ; #Note{ 60 } 3 up .pitch .");
+    try expectOut("[\"1\" \"2\"] 3 ", ": s ( [num] -- [str] ) '(>str) map ; [ 1 2 ] s . : t ( num '(num -- num) -- num ) call ; 1 '(2 +) t .");
+    for ([_][]const u8{
+        ": bad ( num -- str ) 1 + ;",
+        ": bad ( a -- a ) 1 + ;",
+        ": bad ( num -- num ) + ;",
+        ": bad ( num -- num num ) ;",
+        ": g ( [num] -- num ) 0 get ; : h ( -- num ) [ \"a\" ] g ;",
+        ": s ( [str] -- [num] ) '(1 +) map ;",
+        ": sq ( num -- num ) dup * ; : k \"a\" sq ;",
+        "union E a num b ; : u ( E -- num ) match :a x => x end ;",
+        "union E a num b ; : u ( E -- num ) match :a x => x :b => \"no\" end ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
 }
 
 test "a value cannot be a name" {

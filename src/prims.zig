@@ -440,7 +440,7 @@ fn tryP(vm: *Vm) Error!void {
 }
 
 fn commentP(vm: *Vm) Error!void {
-    (vm.lex orelse return error.Syntax).skipPast(')');
+    (vm.lex orelse return error.Syntax).skipComment();
 }
 fn lineCommentP(vm: *Vm) Error!void {
     (vm.lex orelse return error.Syntax).skipLine();
@@ -495,6 +495,7 @@ fn typeP(vm: *Vm) Error!void {
             try vm.out.writeByte('\n');
         },
         .unknown => |why| try vm.out.print("{s}: not inferred: {s}\n", .{ name, why }),
+        .declared => |sig| try vm.out.print("{s} {s}\n", .{ name, sig.text }),
         .clash => |why| try vm.out.print("{s}: type mismatch: {s}\n", .{ name, why }),
     }
 }

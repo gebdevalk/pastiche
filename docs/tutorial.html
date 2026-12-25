@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:58</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -200,19 +200,21 @@ true type-of .  [ 1 2 ] type-of .</code></pre>
 <pre class="forth"><code>3 4 &lt; .  3 4 = .  true false or .  true not .</code></pre>
 <pre class="text"><code>true false true false</code></pre>
 <h2 id="words">Words</h2>
-<p><code>: name ... ;</code> defines a word. The comment
-<code>( before -- after )</code> says what it takes and leaves. A
-warning tells you when the code takes or leaves a different number of
-values than the comment says.</p>
-<pre class="forth"><code>: square ( n -- n*n )  dup * ;
-: sum-of-squares ( a b -- n )  square swap square + ;
+<p><code>: name ... ;</code> defines a word.
+<code>( before -- after )</code> is its signature: the types it takes
+and leaves, such as <code>num</code>, <code>str</code>,
+<code>[num]</code> for a vector of numbers, or a struct's name. The word
+is refused if its code does not do what the signature says. The names of
+the inputs come before <code>=&gt;</code>.</p>
+<pre class="forth"><code>: square ( num -- num )  dup * ;
+: sum-of-squares ( num num -- num )  square swap square + ;
 3 4 sum-of-squares .</code></pre>
 <pre class="text"><code>25</code></pre>
 <p>When shuffling the stack gets hard to follow, name the inputs before
 <code>=&gt;</code>, or name a value in the middle of a word with
 <code>to</code>.</p>
-<pre class="forth"><code>: hypot2 ( a b -- n )  a b =&gt;  a a *  b b *  + ;
-: average ( a b -- n )  + to total  total 2 ratio ;
+<pre class="forth"><code>: hypot2 ( num num -- num )  a b =&gt;  a a *  b b *  + ;
+: average ( num num -- num )  + to total  total 2 ratio ;
 3 4 hypot2 .  3 4 average .</code></pre>
 <pre class="text"><code>25 7/2</code></pre>
 <p><code>to</code> makes a local the first time and changes it after
@@ -223,14 +225,14 @@ that.</p>
 so it can change that word's locals and use <code>try</code>.</p>
 <p><code>if</code> takes a boolean and runs what follows it when that is
 true, or what follows <code>else</code>.</p>
-<pre class="forth"><code>: sign ( n -- str )
+<pre class="forth"><code>: sign ( num -- str )
     dup 0 &gt; if drop &quot;positive&quot; else 0 &lt; if &quot;negative&quot; else &quot;zero&quot; end end ;
 5 sign .  -2 sign .  0 sign .</code></pre>
 <pre class="text"><code>positive negative zero</code></pre>
 <p><code>cond</code> is for more than two cases. Each is
 <code>when test =&gt; code</code>, and the first test that is true
 decides. <code>else =&gt;</code> takes the rest.</p>
-<pre class="forth"><code>: size ( n -- str )
+<pre class="forth"><code>: size ( num -- str )
     to n
     cond
         when n 10 &lt;  =&gt; &quot;small&quot;
@@ -258,7 +260,7 @@ round for as long as it leaves true.</p>
 <pre class="text"><code>128</code></pre>
 <p>Because a block is part of the code around it, adding up needs
 nothing but a local:</p>
-<pre class="forth"><code>: total ( v -- n )  v =&gt;
+<pre class="forth"><code>: total ( [num] -- num )  v =&gt;
     0 to sum
     0 v length for i =&gt; sum v i get + to sum end
     sum ;
@@ -266,7 +268,7 @@ nothing but a local:</p>
 <pre class="text"><code>18</code></pre>
 <p>A word may also call itself. When that is the last thing it does, it
 takes no extra room, so it can go on as long as you like.</p>
-<pre class="forth"><code>: countdown ( n -- )  dup 0 = if drop &quot;go&quot; print else dup . 1- countdown end ;
+<pre class="forth"><code>: countdown ( num -- )  dup 0 = if drop &quot;go&quot; print else dup . 1- countdown end ;
 3 countdown</code></pre>
 <pre class="text"><code>3 2 1 go</code></pre>
 <h2 id="quotations">Quotations</h2>
@@ -288,8 +290,8 @@ stack, as they do in <code>for</code> and <code>match</code>:</p>
 <pre class="text"><code>[2 5 10]</code></pre>
 <p>A quotation reads the locals around it, with the value they had when
 it was made. It cannot change them.</p>
-<pre class="forth"><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;(k *) map ;
-: adder ( n -- quot )  n =&gt;  &#39;(n +) ;
+<pre class="forth"><code>: scale ( [num] num -- [num] )  v k =&gt;  v &#39;(k *) map ;
+: adder ( num -- &#39;(num -- num) )  n =&gt;  &#39;(n +) ;
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .</code></pre>
 <pre class="text"><code>[10 20 30] 105</code></pre>
@@ -346,7 +348,7 @@ beats @ .  tempo .</code></pre>
 <pre class="text"><code>6 120</code></pre>
 <p>A quotation can share a box with the words around it, which is how a
 loop collects a result:</p>
-<pre class="forth"><code>: total ( v -- n )  v =&gt;  0 &lt;box&gt; to acc  v &#39;(x =&gt; acc @ x + acc !) each  acc @ ;
+<pre class="forth"><code>: total ( [num] -- num )  v =&gt;  0 &lt;box&gt; to acc  v &#39;(x =&gt; acc @ x + acc !) each  acc @ ;
 [ 5 6 7 ] total .</code></pre>
 <pre class="text"><code>18</code></pre>
 <h2 id="sets">Sets</h2>
@@ -461,7 +463,7 @@ rest</code></pre>
 <h2 id="what-is-checked">What is checked</h2>
 <p>A definition's types are worked out as you make it.
 <code>type name</code> shows them.</p>
-<pre class="forth"><code>: double ( n -- n )  2 * ;
+<pre class="forth"><code>: double ( num -- num )  2 * ;
 type double</code></pre>
 <pre class="text"><code>double ( num -- num )</code></pre>
 <p>A definition that can never work is refused:</p>
@@ -473,7 +475,7 @@ cannot be followed; <code>type</code> says so when that is the case.</p>
 <p><code>pure</code> after a definition checks that nothing in it has an
 effect: no printing, files, tasks, chance or boxes. It refuses the word
 if something does.</p>
-<pre class="forth"><code>: cube ( n -- n )  dup dup * * ; pure
+<pre class="forth"><code>: cube ( num -- num )  dup dup * * ; pure
 3 cube .</code></pre>
 <pre class="text"><code>27</code></pre>
 <pre class="forth"><code>: shout  &quot;hey&quot; print ; pure</code></pre>
@@ -488,7 +490,7 @@ you decide what to do.</p>
 <pre class="text"><code>error.invalid-number 0 12</code></pre>
 <p>In a definition, <code>try</code> leaves the word at once when the
 top of the stack is an error.</p>
-<pre class="forth"><code>: twice-of ( str -- n )  str =&gt;  str str&gt;int try  2 * ;
+<pre class="forth"><code>: twice-of ( str -- num )  str =&gt;  str str&gt;int try  2 * ;
 &quot;21&quot; twice-of .  &quot;x&quot; twice-of .</code></pre>
 <pre class="text"><code>42 error.invalid-number</code></pre>
 <p>A mistake in the program itself, such as taking from an empty stack,
@@ -533,7 +535,7 @@ covers messages, patterns and pitfalls.</p>
 <code>use:</code> searches one, and <code>vocab/word</code> names a word
 directly. <code>math</code> comes with Pastiche.</p>
 <pre class="forth"><code>in: music
-: octave ( pitch -- pitch )  12 + ;
+: octave ( num -- num )  12 + ;
 in: kernel
 60 music/octave .
 use: music
@@ -543,9 +545,9 @@ use: math
 <pre class="text"><code>72 72 4 1024</code></pre>
 <h2 id="working-at-the-prompt">Working at the prompt</h2>
 <p><code>see</code> shows how a word was written.</p>
-<pre class="forth"><code>: area ( r -- a )  dup * 3 * ;
+<pre class="forth"><code>: area ( num -- num )  dup * 3 * ;
 see area</code></pre>
-<pre class="text"><code>: area ( r -- a )  dup * 3 * ;</code></pre>
+<pre class="text"><code>: area ( num -- num )  dup * 3 * ;</code></pre>
 <p><code>edit area</code> opens that text in your editor
 (<code>$EDITOR</code>); save and close, and the new version is in use.
 <code>save "shapes.pstc"</code> writes what you have defined to a file,

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 18:58</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -169,7 +169,7 @@ voice may be written as a word that calls itself.</p>
 fail returns either its result or an error. <code>try</code> passes an
 error on by leaving the word, and <code>catch</code> puts a value in its
 place:</p>
-<pre><code>: slurp ( path -- text )  path =&gt; path read-file try  &quot;loaded\n&quot; print ;
+<pre><code>: slurp ( str -- str )  path =&gt; path read-file try  &quot;loaded\n&quot; print ;
 &quot;song.txt&quot; slurp  &#39;(drop &quot;&quot;) catch</code></pre>
 <p><code>try</code> goes directly in a definition, not inside
 <code>'()</code> or <code>[ ]</code>, and leaves the stack as it is, so
@@ -215,8 +215,8 @@ Of a vector only a kind all its items share is tracked; what boxes and
 maps hold is not, and <code>match</code> is not checked.</li>
 <li>A mistake in one branch of an <code>if</code> is not reported if the
 other works.</li>
-<li>The <code>( a -- b )</code> you write is not compared with what is
-inferred.</li>
+<li>A comment that is not a signature of types is only compared by the
+number of values.</li>
 <li>Code at the prompt is not checked, only definitions; redefining a
 word does not recheck its callers.</li>
 </ul>
