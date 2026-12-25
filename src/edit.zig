@@ -25,12 +25,8 @@ fn fail(vm: *Vm, comptime fmt: []const u8, args: anytype) Error {
     return error.Failed;
 }
 
-fn isType(name: []const u8) bool {
-    return name.len > 1 and name[0] == ':' and std.ascii.isUpper(name[1]);
-}
-
 fn typeSource(vm: *Vm, name: []const u8) ?[]const u8 {
-    for (vm.type_sources.items) |t| if (std.mem.eql(u8, t.name, name[1..])) return t.text;
+    for (vm.type_sources.items) |t| if (std.mem.eql(u8, t.name, name)) return t.text;
     return null;
 }
 
@@ -47,10 +43,7 @@ fn textOf(vm: *Vm, w: *const Word) Error![]const u8 {
 
 pub fn see(vm: *Vm) Error!void {
     const name = try vm.nextWordToken();
-    if (isType(name)) {
-        const text = typeSource(vm, name) orelse return fail(vm, "no declaration of {s} to show", .{name});
-        return say(vm, "{s}\n", .{text});
-    }
+    if (typeSource(vm, name)) |text| return say(vm, "{s}\n", .{text});
     const w = vm.lookup(name) orelse {
         vm.err_token = name;
         return error.UnknownWord;
@@ -120,11 +113,8 @@ pub fn edit(vm: *Vm) Error!void {
 
     var vocab: []const u8 = vm.current.name;
     var text: []const u8 = undefined;
-    if (isType(name)) {
-        text = if (typeSource(vm, name)) |t|
-            try std.fmt.allocPrint(vm.a, "{s}\n", .{t})
-        else
-            try std.fmt.allocPrint(vm.a, "struct: {s}  field :Num ;\n", .{name});
+    if (typeSource(vm, name)) |t| {
+        text = try std.fmt.allocPrint(vm.a, "{s}\n", .{t});
     } else if (vm.lookup(name)) |w| {
         vocab = vocabOf(vm, w);
         if (w.source.len > 0) {
@@ -134,6 +124,9 @@ pub fn edit(vm: *Vm) Error!void {
         } else if (w.impl == .undefined) {
             text = try std.fmt.allocPrint(vm.a, ": {s}  ( -- )\n    \n;\n", .{name});
         } else return fail(vm, "no source for {s}", .{name});
+    } else if (std.ascii.isUpper(name[0])) {
+        // a capital is how a type of one's own is written
+        text = try std.fmt.allocPrint(vm.a, "struct: {s}  field num ;\n", .{name});
     } else text = try std.fmt.allocPrint(vm.a, ": {s}  ( -- )\n    \n;\n", .{name});
     if (again) text = vm.edit_text;
 

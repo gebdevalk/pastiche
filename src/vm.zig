@@ -63,6 +63,8 @@ pub const Value = union(enum) {
     vec: *const Vec,
     box: *Value,
     map: *const Map,
+    /// the members are the keys
+    set: *const Map,
     record: *const records.Record,
     /// An interned keyword (`:seq`): the same name is always the same pointer,
     /// so equality and hashing are on the address.
@@ -167,6 +169,7 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
+        .set => |x| b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
         .nil => b == .nil,
         .ok => b == .ok,
     };
@@ -295,7 +298,7 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
-pub const Brace = union(enum) { vec, map, record: *const records.Type };
+pub const Brace = union(enum) { vec, map, set, record: *const records.Type };
 
 pub const TypeSource = struct { name: []const u8, text: []const u8 };
 
@@ -1139,6 +1142,7 @@ pub const Vm = struct {
         const name = switch (b) {
             .vec => "mark>vec",
             .map => "mark>map",
+            .set => "mark>set",
             .record => |t| name: {
                 // the declaration goes into the code, so declaring the name again
                 // leaves what is already compiled alone
@@ -1433,11 +1437,27 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeByte('}');
         },
         .kw => |k| try w.print(":{s}", .{k}),
+        .set => |s| {
+            try w.writeAll("#{");
+            var first = true;
+            try writeSet(w, s.root, depth, &first);
+            try w.writeByte('}');
+        },
         .@"error" => |n| try w.print("error.{s}", .{n}),
         .word => |x| try w.print("<word {s}>", .{x.name}),
         .nil => try w.writeAll("nil"),
         .ok => try w.writeAll("ok"),
     }
+}
+
+fn writeSet(w: *Io.Writer, node: anytype, depth: u8, first: *bool) Io.Writer.Error!void {
+    const n = node orelse return;
+    for (n.entries) |e| {
+        if (!first.*) try w.writeByte(' ');
+        first.* = false;
+        try writeValueDepth(w, e.key, true, depth + 1);
+    }
+    for (n.kids) |kid| try writeSet(w, @as(@TypeOf(node), kid), depth, first);
 }
 
 fn writeMap(w: *Io.Writer, node: anytype, depth: u8, first: *bool) Io.Writer.Error!void {
@@ -1457,7 +1477,7 @@ pub fn errorMessage(e: Error) []const u8 {
         error.StackUnderflow => "stack underflow",
         error.StackOverflow => "stack overflow",
         error.TypeMismatch => "type mismatch",
-        error.OutOfRange => "index out of range",
+        error.OutOfRange => "out of range",
         error.UnknownWord => "unknown word",
         error.UnknownVocab => "unknown vocabulary",
         error.UndefinedWord => "word declared but not defined",

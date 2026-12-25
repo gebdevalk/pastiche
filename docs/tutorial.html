@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-24 20:08</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:06</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -186,11 +186,12 @@ between <code>(</code> and <code>)</code>.</p>
 7/2
 1/1
 1.5</code></pre>
-<p><code>type-of</code> gives a value's type as a keyword. Types are
-written with a capital.</p>
+<p><code>type-of</code> gives a value's type as a keyword. Single values
+have lowercase types; containers, and your own types, have a
+capital.</p>
 <pre class="forth"><code>42 type-of .  1/4 type-of .  &quot;hi&quot; type-of .  :pitch type-of .
 true type-of .  [ 1 2 ] type-of .</code></pre>
-<pre class="text"><code>:Int :Rat :Str :Kw :Bool :Vec</code></pre>
+<pre class="text"><code>:i64 :ratio :str :kw :bool :Vec</code></pre>
 <p><code>:pitch</code> is a keyword: a name that stands for itself.
 <code>true</code> and <code>false</code> come from comparisons such as
 <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>,
@@ -329,21 +330,42 @@ loop collects a result:</p>
 <pre class="forth"><code>:: total ( v -- n )  0 &lt;box&gt; to acc  v &#39;( acc +! ) each  acc @ ;
 [ 5 6 7 ] total .</code></pre>
 <pre class="text"><code>18</code></pre>
+<h2 id="sets">Sets</h2>
+<p>A set holds each value once and has no order. <code>union</code>,
+<code>intersect</code> and <code>difference</code> combine two, and
+<code>members</code> gives a vector.</p>
+<pre class="forth"><code>#{ 0 2 4 5 7 9 11 } to major
+major 4 contains? .  major 3 contains? . cr
+#{ 0 4 7 } major subset? . cr
+#{ 0 4 7 } #{ 0 3 7 } intersect members sort .
+#{ 0 4 7 } #{ 0 3 7 } union members sort .
+#{ 0 4 7 } #{ 0 3 7 } difference members sort . cr</code></pre>
+<pre class="text"><code>true false
+true
+[0 7] [0 3 4 7] [4]</code></pre>
 <h2 id="structs">Structs</h2>
-<p>A struct has named fields, each of a declared kind.
-<code>.field</code> reads one and <code>assoc</code> makes a changed
-copy.</p>
-<pre class="forth"><code>struct: :Note  pitch :Num  dur :Num ;
+<p>A struct has named fields, each of a declared kind, and a name with a
+capital. <code>.field</code> reads one and <code>assoc</code> makes a
+changed copy.</p>
+<pre class="forth"><code>struct: Note  pitch num  dur num ;
 #Note{ 60 1/4 } to n
 n .pitch .  n .dur .
 n :pitch 72 assoc .  n .
 n type-of .</code></pre>
 <pre class="text"><code>60 1/4 #Note{72 1/4} #Note{60 1/4} :Note</code></pre>
+<p>Fields can be sized, as in Zig: <code>u7</code> holds 0 to 127, and a
+number that does not fit is refused when it is stored. <code>is</code>
+tests whether a value is of a type, or fits it.</p>
+<pre class="forth"><code>struct: Key  pitch u7  vel u7 ;
+#Key{ 60 100 } .
+100 is u7 .  200 is u7 .  200 is u8 .
+#Key{ 200 100 }</code></pre>
+<pre class="text"><code>#Key{60 100} true false true out of range (near &#39;}&#39;)</code></pre>
 <h2 id="tagged-unions-and-match">Tagged unions and match</h2>
 <p>A union is one of several variants, each with a value or with none.
 <code>match</code> runs the quotation for the variant, which gets the
 value. Every variant needs one, or give <code>:else</code>.</p>
-<pre class="forth"><code>union: :Event  note :Num  chord :Vec  rest ;
+<pre class="forth"><code>union: Event  note num  chord Vec  rest ;
 : describe ( event -- )
     { :note  &#39;( &quot;note &quot; print . )
       :chord &#39;( &quot;chord &quot; print . )
@@ -360,10 +382,10 @@ rest</code></pre>
 <code>type name</code> shows them.</p>
 <pre class="forth"><code>: double ( n -- n )  2 * ;
 type double</code></pre>
-<pre class="text"><code>double ( :Num -- :Num )</code></pre>
+<pre class="text"><code>double ( num -- num )</code></pre>
 <p>A definition that can never work is refused:</p>
 <pre class="forth"><code>: broken &quot;a&quot; 1 + ;</code></pre>
-<pre class="text"><code>type mismatch in &#39;broken&#39;: expected :Num, found :Str</code></pre>
+<pre class="text"><code>type mismatch in &#39;broken&#39;: expected num, found str</code></pre>
 <p>Code typed straight at the prompt is not checked, and some things
 cannot be followed; <code>type</code> says so when that is the case.</p>
 <h2 id="pure-words">Pure words</h2>

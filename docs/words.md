@@ -7,6 +7,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | Word | Takes and leaves | |
 |---|---|---|
 | `!` | `( x box -- )` | store x in a box |
+| `#{` | `( -- )` | start a set: #{ 60 64 67 } |
 | `'(` | `( -- quot )` | start a quotation; it reads the locals around it, but cannot set them |
 | `'[` | `( -- arr )` | start a data list, read as written |
 | `(` | `( -- )` | a comment up to `)` |
@@ -34,12 +35,14 @@ Written by `docs/gen-words.py` from what `help` says.
 | `<box>` | `( x -- box )` | a place for a value that changes |
 | `<map>` | `( -- map )` | an empty map |
 | `<private` | `( -- )` | the words defined up to `private>` are private |
+| `<set>` | `( -- set )` | the empty set |
 | `=` | `( a b -- ? )` | equal in value |
 | `>` | `( a b -- ? )` | Comparisons all derive from `<`, `=` and `not` |
 | `>=` | `( a b -- ? )` | a is not less than b |
 | `>kw` | `( str -- kw )` | a string as a keyword |
 | `>map` | `( vec -- map )` | keys and values in turn |
 | `>r` | `( x -- )` | move the top item to the return stack |
+| `>set` | `( vec -- set )` | the items, each once |
 | `>str` | `( x -- s )` | as `.` would print it |
 | `?` | `( box -- )` | print what a box holds |
 | `@` | `( box -- x )` | Boxes are the mutable cells. `variable` makes a word that pushes its box, and `@` `!` `+!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. |
@@ -69,9 +72,9 @@ Written by `docs/gen-words.py` from what `help` says.
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
 | `concat` | `( a b -- c )` | two strings joined |
-| `conj` | `( vec x -- vec' )` | a new vector with x at the end |
+| `conj` | `( coll x -- coll' )` | a vector with x at the end, or a set with x in it |
 | `constant` | `( n "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
-| `contains?` | `( coll x -- ? )` | is x in a vector, or a part in a string |
+| `contains?` | `( coll x -- ? )` | whether x is in a vector or set, or a part of a string |
 | `cr` | `( -- )` | new line |
 | `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
 | `date-time` | `( -- map )` | now: :year :month :day :hour :minute :second :weekday |
@@ -79,7 +82,9 @@ Written by `docs/gen-words.py` from what `help` says.
 | `delete-file` | `( path -- ok )` | remove a file |
 | `denominator` | `( n -- int )` | the lower part of a fraction |
 | `depth` | `( -- n )` | how many items are on the stack |
+| `difference` | `( a b -- set )` | in a and not in b |
 | `dip` | `( x quot -- x )` | Factor-style dataflow combinators |
+| `disj` | `( set x -- set' )` | without x |
 | `dissoc` | `( map key -- map' )` | a new map without the key |
 | `drop` | `( x -- )` | remove the top item |
 | `dup` | `( x -- x x )` | copy the top item |
@@ -112,7 +117,10 @@ Written by `docs/gen-words.py` from what `help` says.
 | `immediate` | `( -- )` | make the word just defined run while compiling |
 | `in:` | `( -- )` | `in: name` puts new words there |
 | `index-of` | `( coll x -- i )` | where x is in a string or vector, or -1 |
+| `intersect` | `( a b -- set )` | in both |
 | `iota` | `( n -- vec )` | the numbers 0 to n-1 |
+| `is` | `( x -- ? )` | `x is Map`: whether x is of that type, or fits it: `200 is u7` |
+| `is-type?` | `( x kw -- ? )` | what `is name` runs |
 | `j` | `( -- n )` | the index of the loop around the one running now |
 | `join` | `( vec sep -- str )` | the strings with sep between them |
 | `k` | `( -- n )` | the index of the loop two around the one running now |
@@ -122,7 +130,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `kw>str` | `( kw -- str )` | a keyword as a string |
 | `last` | `( arr -- x )` | the last item |
 | `lcm` | `( a b -- l )` | least common multiple |
-| `length` | `( seq -- n )` | items in a string, vector or map |
+| `length` | `( seq -- n )` | items in a string, vector, map or set |
 | `lines` | `( str -- vec )` | the lines of a text; a last newline ends the last line and starts no other |
 | `list-dir` | `( path -- vec )` | the names in a folder, sorted |
 | `load` | `( path -- )` | run a source file, found from the file that loads it |
@@ -132,11 +140,13 @@ Written by `docs/gen-words.py` from what `help` says.
 | `map` | `( vec quot -- vec' )` | a new vector of quot applied to each item |
 | `mark` | `( -- )` | start collecting values |
 | `mark>map` | `( k v ... -- map )` | keys and values since the mark |
+| `mark>set` | `( x ... -- set )` | the values since the mark |
 | `mark>struct` | `( ... of -- struct )` | the fields since the mark |
 | `mark>vec` | `( ... -- vec )` | what was pushed since the mark |
 | `match` | `( union map -- ... )` | run the quotation for the variant, `:else` for the rest |
 | `max` |  | the larger of two |
 | `mem` | `( -- n )` | bytes in use |
+| `members` | `( set -- vec )` | in no particular order; `sort` puts them in one |
 | `merge` | `( a b -- map )` | one map with the entries of both; b wins where both have a key |
 | `min` |  | the smaller of two |
 | `mod` | `( a b -- r )` | remainder of whole numbers |
@@ -179,7 +189,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `run-program` | `( vec -- map )` | run a program and arguments: :out :err :status |
 | `run-tasks` | `( -- )` | run the spawned tasks until each has come to its end |
 | `save` | `( -- )` | `save "file"` writes what has been defined to a file |
-| `see` | `( -- )` | `see name` shows the source of a word, `see :Name` of a type |
+| `see` | `( -- )` | `see name` shows the source of a word, `see Name` of a type |
 | `seed` | `( n -- )` | the same n gives the same random numbers |
 | `self` | `( -- id )` | this thread; the first is 0 |
 | `send` | `( id x -- )` | put a copy of x in that thread's mailbox |
@@ -195,7 +205,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `str-loose` | `( s -- s' )` | lower case without - _ or spaces, to compare names loosely |
 | `str>int` | `( s -- n )` | read a whole number |
 | `str>num` | `( s -- n )` | a number as written in a program, 42 -0.7 3/4, or error.invalid-number |
-| `struct:` | `( -- )` | `struct: :Name field :Kind ... ;` declares a struct and `.field` words |
+| `struct:` | `( -- )` | `struct: Name field kind ... ;` declares a struct and `.field` words |
+| `subset?` | `( a b -- ? )` | whether every member of a is in b |
 | `substr` | `( s start len -- sub )` | part of a string |
 | `sum` | `( arr -- n )` | the items added up |
 | `swap` | `( a b -- b a )` | exchange the top two |
@@ -211,9 +222,10 @@ Written by `docs/gen-words.py` from what `help` says.
 | `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |
 | `tuck` |  | copy the top item below the second |
 | `type` | `( -- )` | `type name` shows the inferred types of what a word takes and leaves |
-| `type-of` | `( x -- kw )` | :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name |
+| `type-of` | `( x -- kw )` | :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Map :kw :word :nil, or a struct's name |
 | `unbox` | `( box -- x )` | what it holds |
-| `union:` | `( -- )` | `union: :Name variant :Kind bare ... ;` declares a tagged union and `Name.variant` words |
+| `union` | `( a b -- set )` | in either |
+| `union:` | `( -- )` | `union: Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
 | `unless` | `( cond quot -- )` | run quot when cond is false |
 | `unuse:` | `( -- )` | `unuse: name` stops searching it |
 | `update` | `( map key quot -- map' )` | the map with quot applied to the value under key, which is nil if there is none |

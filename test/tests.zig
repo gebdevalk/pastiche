@@ -263,7 +263,7 @@ test "keywords" {
     // interned: the same name is the same keyword, and a usable map key
     try expectOut("true false ", ":a :a = . :a :b = .");
     try expectOut("1 ", "{ :a 1 } :a at drop .");
-    try expectOut(":seq :Int :Kw ", ":seq . 5 type-of . :x type-of .");
+    try expectOut(":seq :i64 :kw ", ":seq . 5 type-of . :x type-of .");
     try expectOut(":s1 ", "\"s\" \"1\" concat >kw .");
     try expectOut("seq ", ":seq kw>str .");
     // `:` `::` `to` are still the syntax
@@ -282,12 +282,12 @@ test "words defined in the language can run while compiling" {
 test "rationals" {
     // literals reduce, and a whole result is an int
     try expectOut("1/2 3/4 2/1 -1/2 ", "2/4 . 3/4 . 4/2 . 1/-2 .");
-    try expectOut(":Rat :Rat :Int ", "1/2 type-of . 4/2 type-of . 4 type-of .");
+    try expectOut(":ratio :ratio :i64 ", "1/2 type-of . 4/2 type-of . 4 type-of .");
     // exact arithmetic, mixed with ints
     try expectOut("3/4 ", "1/4 1/2 + .");
     // a whole fraction stays a fraction, and equals the int of the same value
     try expectOut("1/1 true true ", "1/4 3/4 + . 4/2 2 = . 2 4/2 = .");
-    try expectOut(":Rat :Int ", "1/2 1/2 + type-of . 1 1 + type-of .");
+    try expectOut(":ratio :i64 ", "1/2 1/2 + type-of . 1 1 + type-of .");
     try expectOut("1/4 ", "3/4 1/2 - .");
     try expectOut("3/8 ", "3/4 1/2 * .");
     try expectOut("3/2 ", "3/4 1/2 / .");
@@ -505,7 +505,7 @@ test "gc frees what nothing reaches, and mem says what is in use" {
 test "a decimal is a decimal" {
     try expectOut("0.5 -0.7 1.0 0.25 1.5 ", "0.5 . -0.7 . 1.0 . .25 . 0.5 3 * .");
     // arithmetic with one gives one; a ratio alone stays exact
-    try expectOut("0.75 0.1 3/4 :Float ", "1 4 ratio 0.5 + . 1.0 10 / . 1 4 ratio 2 * 1 4 ratio + . 0.5 type-of .");
+    try expectOut("0.75 0.1 3/4 :f64 ", "1 4 ratio 0.5 + . 1.0 10 / . 1 4 ratio 2 * 1 4 ratio + . 0.5 type-of .");
     try expectOut("true true true false ", "0.5 1 2 ratio = . 2.0 2 = . 0.4 1 2 ratio < . 0.1 0.2 + 0.3 = .");
     try expectOut("3 -4 2 9/10 3 ", "3.7 floor . -3.7 floor . 2.0 exact . 0.9 exact . 2.6 nearest .");
     try expectOut("[0.5 -0.7] ", "'[0.5 -0.7] .");
@@ -613,16 +613,16 @@ test "zz coverage report" {
 }
 
 test "types are inferred" {
-    try expectOut("sq ( :Num -- :Num )\n", ": sq dup * ; type sq");
-    try expectOut("g ( :Str -- :Str )\n", ": g \"hi \" swap concat ; type g");
+    try expectOut("sq ( num -- num )\n", ": sq dup * ; type sq");
+    try expectOut("g ( str -- str )\n", ": g \"hi \" swap concat ; type g");
     try expectOut("max ( a a -- a )\n", "type max");
     try expectOut("rot ( a b c -- b c a )\n", "type rot");
     // a recursive word takes its type from the way out
-    try expectOut("f ( :Num -- :Num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
+    try expectOut("f ( num -- num )\n", ": f dup 1 <= '( drop 1 ) '( dup 1 - f * ) if ; type f");
     // a combinator is followed with the quotation it is given
     try expectOut("h ( -- a )\n", ": h [ 1 2 ] '( 1 + ) map ; type h");
     // what one branch needs does not bind the other
-    try expectOut("e ( a :Bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
+    try expectOut("e ( a bool -- b )\n", ": e '( 1 + ) '( \"x\" concat ) if ; type e");
 }
 
 test "a definition that can never work is refused" {
@@ -639,9 +639,9 @@ test "what cannot be inferred still runs" {
 
 
 test "types: collections are deepest" {
-    try expectOut("f ( :Vec -- :Vec )\n", ": f 1 conj ; type f");
+    try expectOut("f ( a -- a )\n", ": f 1 conj ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
-    try expectOut("h ( :Map -- a :Bool )\n", ": h :k at ; type h");
+    try expectOut("h ( Map -- a bool )\n", ": h :k at ; type h");
     try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
     try expectErr(error.TypeMismatch, ": bad <map> 2 conj ;");
 }
@@ -661,18 +661,18 @@ test "literals: vectors run their contents, maps are written as maps" {
 }
 
 test "structs" {
-    const note = "struct: :Note pitch :Num dur :Num ; ";
+    const note = "struct: Note pitch num dur num ; ";
     try expectOut("#Note{60 1/4} 60 ", note ++ "#Note{ 60 1/4 } dup . .pitch .");
     try expectOut("#Note{60 1} #Note{62 1} :Note ", note ++ "#Note{ 60 1 } dup :pitch 62 assoc swap . dup . type-of .");
     try expectOut("true false ", note ++ "#Note{ 1 2 } #Note{ 1 2 } = . #Note{ 1 2 } #Note{ 1 3 } = .");
-    try expectOut("low ( -- :Num )\n", note ++ ": low #Note{ 60 1/4 } .dur ; type low");
+    try expectOut("low ( -- num )\n", note ++ ": low #Note{ 60 1/4 } .dur ; type low");
     try expectErr(error.TypeMismatch, note ++ "#Note{ \"x\" 1 }");
     try expectErr(error.TypeMismatch, note ++ ": a #Note{ \"x\" 1 } ;");
     try expectErr(error.TypeMismatch, note ++ ": b #Note{ 60 } ;");
-    try expectErr(error.TypeMismatch, note ++ "struct: :Rest dur :Num ; : c #Note{ 60 1 } .dur drop #Note{ 60 1 } :vel 1 assoc ;");
+    try expectErr(error.TypeMismatch, note ++ "struct: Rest dur num ; : c #Note{ 60 1 } .dur drop #Note{ 60 1 } :vel 1 assoc ;");
     try expectErr(error.UnknownWord, "#Nope{ 1 }");
     // declaring a name again leaves what is compiled as it was
-    try expectOut("#P{1} #P{2 3} ", "struct: :P x :Num ; : mk #P{ 1 } ; struct: :P x :Num y :Num ; mk . #P{ 2 3 } .");
+    try expectOut("#P{1} #P{2 3} ", "struct: P x num ; : mk #P{ 1 } ; struct: P x num y num ; mk . #P{ 2 3 } .");
     try expectErr(error.TypeMismatch, note ++ ": d #Note{ 60 1 } :pitch \"x\" assoc ;");
     try expectOut("#Note{62 1} ", note ++ ": e #Note{ 60 1 } :pitch 62 assoc ; e .");
 }
@@ -712,7 +712,7 @@ test "a refused struct leaves no field words" {
     defer aw.deinit();
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
-    try testing.expectError(error.Syntax, vm.eval("struct: :P x :Num s :Num ;"));
+    try testing.expectError(error.Syntax, vm.eval("struct: P x num s num ;"));
     try testing.expect(vm.lookup(".x") == null);
 }
 
@@ -724,10 +724,10 @@ test "data lists hold vectors written as [ ]" {
 
 test "types have capitals, and case tells names apart" {
     try expectOut("2 1 ", ": Sq 1 ; : sq 2 ; Sq sq . .");
-    try expectOut(":Bool :Nil ", "true type-of . nil type-of .");
-    try expectErr(error.Syntax, "struct: :note pitch :Num ;");
-    try expectErr(error.Syntax, "struct: Note pitch :Num ;");
-    try expectErr(error.UnknownWord, "struct: :Note pitch :num ;");
+    try expectOut(":bool :nil ", "true type-of . nil type-of .");
+    try expectErr(error.Syntax, "struct: note pitch num ;");
+    try expectErr(error.Syntax, "struct: :Note pitch num ;");
+    try expectErr(error.UnknownWord, "struct: Note pitch :num ;");
 }
 
 test "append-file adds to the end" {
@@ -777,7 +777,7 @@ test "tasks survive a collection" {
 }
 
 test "an error is a named value" {
-    try expectOut("error.no-note :Error true false ", "error.no-note dup . dup type-of . error? . 1 error? .");
+    try expectOut("error.no-note :error true false ", "error.no-note dup . dup type-of . error? . 1 error? .");
     try expectOut("true false ", "error.a error.a = . error.a error.b = .");
     try expectOut("[error.a] ", "'[ error.a ] .");
 }
@@ -810,7 +810,7 @@ test "memory is collected without being asked" {
 test "words that can fail leave ok or an error" {
     try expectFileOut("error.file-not-found ", "\"x\" \"no/such/dir/file\" write-file .");
     try expectFileOut("saved ", ":: save ( path -- r ) \"x\" path write-file try \"saved \" print ok ; \".zig-cache/tmp/w\" save '( drop ) catch");
-    try expectOut("ok :Ok 1 ", "ok dup . type-of . 1 ok '( drop 2 ) catch .");
+    try expectOut("ok :ok 1 ", "ok dup . type-of . 1 ok '( drop 2 ) catch .");
     // nothing is left by `try` when all went well
     try expectOut("1 ", ": f ok try 1 ; f .");
 }
@@ -855,7 +855,7 @@ test "load runs a file, and files it loads are found from where it is" {
 }
 
 test "a tagged union is one of its variants, and match picks by it" {
-    const shape = "union: :Shape circle :Num label :Str none ; " ++
+    const shape = "union: Shape circle num label str none ; " ++
         ": show ( s -- ) { :circle '( dup * . ) :label '( print ) :none '( \"-\" print ) } match ; ";
     try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
     try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
@@ -866,7 +866,7 @@ test "a tagged union is one of its variants, and match picks by it" {
     try expectErr(error.Failed, shape ++ "Shape.none { :square '( ) :else '( ) } match");
     try expectErr(error.TypeMismatch, shape ++ "#Shape{ 1 }");
     try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
-    try expectErr(error.Syntax, "union: Shape a ;");
+    try expectErr(error.Syntax, "union: shape a ;");
 }
 
 test "what a later quotation and a vector's items are is checked" {
@@ -877,7 +877,7 @@ test "what a later quotation and a vector's items are is checked" {
     try expectErr(bad, ": f [ \"a\" \"b\" ] 0 nth 1 + ;");
     try expectErr(bad, ": f [ ] \"a\" conj 0 nth 1 + ;");
     try expectErr(bad, ": f [ 1 2 ] pop-last nip \"x\" concat ;");
-    try expectErr(bad, "union: :U n :Num ; : f \"x\" U.n ;");
+    try expectErr(bad, "union: U n num ; : f \"x\" U.n ;");
     // mixed items, and vectors a branch or a loop changes, are left alone
     try expectOut("2 ", ": f [ 1 \"a\" ] 0 nth 1 + ; f .");
     try expectOut("b", ": f '( [ 1 ] ) '( [ \"b\" ] ) if 0 nth ; false f print");
@@ -899,8 +899,9 @@ test "pure refuses a word that has an effect" {
 test "words written in the language, and the names types may not take" {
     try expectOut("true false false true ", "\"abc\" \"ab\" starts-with? . \"abc\" \"b\" starts-with? . \"a\" \"ab\" starts-with? . \"a\" \"\" starts-with? .");
     try expectOut("[1 2] true {} ", "{ :a 1 :b 2 } values sort . error.x error? . <map> .");
-    try expectErr(error.Syntax, "struct: :Num a :Num ;");
-    try expectErr(error.Syntax, "union: :Error a ;");
+    try expectErr(error.Syntax, "union: U num ;");
+    try expectErr(error.Syntax, "struct: Set x num ;");
+    try expectOut("true true :Box ", "0 <box> dup is Box . '( ) is Quot . type-of .");
 }
 
 test "a quotation reads the locals around it, as they were when it was made" {
@@ -928,7 +929,7 @@ test "a quotation reads the locals around it, as they were when it was made" {
 test "see prints a definition as it was written" {
     try expectOut("\\ doubles\n: dbl  2 * ; pure\n", "\\ doubles\n: dbl  2 * ; pure\nsee dbl");
     try expectOut("see is built in\n", "see see");
-    try expectOut("struct: :P x :Num ;\n", "struct: :P x :Num ; see :P");
+    try expectOut("struct: P x num ;\n", "struct: P x num ; see P");
     try expectOut("120 constant tempo\n", "120 constant tempo\nsee tempo");
     try expectOut(": a  1 ; immediate\n", ": a  1 ; immediate see a");
 }
@@ -992,7 +993,7 @@ test "save writes a file that loads again" {
     const path = try std.fmt.bufPrint(&buf, ".zig-cache/tmp/{s}/s.pstc", .{tmp.sub_path});
     var one: [1024]u8 = undefined;
     // `a` is redefined to call a word made after it, which must then come first
-    const src = try std.fmt.bufPrint(&one, "struct: :P x :Num ; : a 1 ; : b a a + ; variable n 5 n ! : c n @ ; " ++
+    const src = try std.fmt.bufPrint(&one, "struct: P x num ; : a 1 ; : b a a + ; variable n 5 n ! : c n @ ; " ++
         "in: v : d 10 ; in: kernel use: v : e d b + ; : a c ; save \"{s}\"", .{path});
     var two: [1024]u8 = undefined;
     var out: [1024]u8 = undefined;
@@ -1094,7 +1095,7 @@ test "threads work on copies and answer by message" {
     var vm = try root.Vm.init(arena.allocator(), &aw.writer);
     try root.loadPrelude(&vm);
     // its own box and map, the words and types it uses, and values both ways
-    try vm.eval("variable v 5 v ! : sq dup * ; 10 constant ten struct: :P x :Num ;");
+    try vm.eval("variable v 5 v ! : sq dup * ; 10 constant ten struct: P x num ;");
     try vm.eval("'( 9 v !  parent v @ sq #P{ ten } .x + send  parent { :a [ 1 1/3 \"s\" ] } send ) thread wait");
     try vm.eval("receive . v @ . receive .");
     try vm.eval("'( parent receive sq send ) thread dup 7 send wait receive .");
@@ -1103,4 +1104,42 @@ test "threads work on copies and answer by message" {
     try testing.expectEqualStrings("91 5 {:a [1 1/3 \"s\"]} 49 79920000 false nil ", aw.written());
     // code and boxes are not for sending
     try testing.expectError(error.TypeMismatch, vm.eval("0 '( 1 ) send"));
+}
+
+test "sized fields are checked when stored" {
+    const s = "struct: N pitch u7 pan i8 gain f32 dur ratio ; ";
+    try expectOut("127 -128 1/4 :i64 ", s ++ "#N{ 127 -128 0.5 1/4 } dup .pitch . dup .pan . dup .dur . .pitch type-of .");
+    try expectErr(error.OutOfRange, s ++ "#N{ 128 0 0.5 1/4 }");
+    try expectErr(error.OutOfRange, s ++ "#N{ -1 0 0.5 1/4 }");
+    try expectErr(error.OutOfRange, s ++ "#N{ 1 0 0.5 1/4 } :pan 128 assoc");
+    try expectErr(error.TypeMismatch, s ++ "#N{ 1 0 1 1/4 }");
+    try expectErr(error.OutOfRange, "union: V b u8 ; 256 V.b");
+    try expectOut("#B{18446 0} ", "struct: B big u64 small u4 ; #B{ 18446 0 } .");
+}
+
+test "is tests a value against a type by name" {
+    try expectOut("true false true true ", "{ } is Map . 200 is u7 . 200 is u8 . 1/2 is num .");
+    try expectOut("true false true ", "struct: P x num ; #P{ 1 } is P . 1 is P . '( ) is Quot .");
+    try expectOut("true false ", ": m? ( x -- ? ) is Map ; { } m? . [ ] m? .");
+    try expectErr(error.UnknownWord, "1 is thing");
+}
+
+test "a set holds each value once, and sets combine" {
+    // members have no order, so they are sorted to be shown
+    const s = "#{ 1 2 3 } to a #{ 3 4 } to b ";
+    try expectOut("[1 2 3 4] [3] [1 2] [4] ", s ++
+        "a b union members sort . a b intersect members sort . a b difference members sort . b a difference members sort .");
+    try expectOut("[1 2 3] [3 4] ", s ++ "a b union drop a members sort . b members sort .");
+    try expectOut("#{} #{:a} 0 1 ", "#{ } . <set> :a conj . #{ } length . #{ 1 1 1 } length .");
+    try expectOut("true false true false true ", s ++
+        "a 2 contains? . a 9 contains? . #{ 1 } a subset? . a b subset? . a 2 disj 3 disj 1 disj #{ } = .");
+    try expectOut("true true :Set true ", "#{ 1 2 } #{ 2 1 } = . [ 2 1 2 ] >set #{ 1 2 } = . <set> type-of . <set> is Set .");
+    try expectOut("true true false ", "[ 1 2 ] 2 contains? . \"abc\" \"b\" contains? . [ ] 2 contains? .");
+    try expectOut("2 ", ": add ( s x -- s' ) conj ; #{ 1 } 2 add length .");
+    try expectOut("3 ", "struct: C notes Set ; #C{ #{ 0 4 7 } } .notes length .");
+    try expectOut("#{60} ", "variable v #{ 60 } v ! '( parent v @ send ) thread wait receive .");
+    try expectErr(error.TypeMismatch, "#{ [ 1 ] }");
+    try expectErr(error.TypeMismatch, "#{ 1 } [ 1 ] union");
+    try expectErr(error.TypeMismatch, ": f \"x\" 1 conj ;");
+    try expectErr(error.TypeMismatch, ": f [ 1 ] #{ 1 } union ;");
 }

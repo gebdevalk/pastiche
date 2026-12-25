@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-24 20:08</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 10:06</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -61,33 +61,33 @@ it.</p>
 <tbody>
 <tr class="odd">
 <td><code>42</code> <code>-7</code></td>
-<td><code>:Int</code></td>
+<td><code>:i64</code></td>
 <td>whole number</td>
 </tr>
 <tr class="even">
 <td><code>1/4</code></td>
-<td><code>:Rat</code></td>
+<td><code>:ratio</code></td>
 <td>exact fraction</td>
 </tr>
 <tr class="odd">
 <td><code>0.5</code></td>
-<td><code>:Float</code></td>
+<td><code>:f64</code></td>
 <td>decimal; arithmetic with one gives one, <code>exact</code> makes a
 fraction</td>
 </tr>
 <tr class="even">
 <td><code>true</code> <code>false</code></td>
-<td><code>:Bool</code></td>
+<td><code>:bool</code></td>
 <td></td>
 </tr>
 <tr class="odd">
 <td><code>"text"</code></td>
-<td><code>:Str</code></td>
+<td><code>:str</code></td>
 <td></td>
 </tr>
 <tr class="even">
 <td><code>:name</code></td>
-<td><code>:Kw</code></td>
+<td><code>:kw</code></td>
 <td>keyword</td>
 </tr>
 <tr class="odd">
@@ -101,23 +101,28 @@ fraction</td>
 <td>keys and values in turn</td>
 </tr>
 <tr class="odd">
+<td><code>#{ 60 64 67 }</code></td>
+<td><code>:Set</code></td>
+<td>each value once, in no order</td>
+</tr>
+<tr class="even">
 <td><code>'( dup * )</code></td>
 <td><code>:Quot</code></td>
 <td>quotation</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>error.name</code></td>
-<td><code>:Error</code></td>
+<td><code>:error</code></td>
 <td>an error</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>ok</code></td>
-<td><code>:Ok</code></td>
+<td><code>:ok</code></td>
 <td>done, with nothing to give</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>nil</code></td>
-<td><code>:Nil</code></td>
+<td><code>:nil</code></td>
 <td>no value</td>
 </tr>
 </tbody>
@@ -134,6 +139,49 @@ that shares most of the old one. The exception is a box:
 <code>variable name</code> makes a named box and <code>constant</code> a
 named value. In collection words the collection lies deepest:
 <code>( vec i x -- vec' )</code>.</p>
+<h3 id="sets">Sets</h3>
+<p>A set's members are what may be a map's key: numbers, bools, strings
+and keywords. Like vectors and maps it never changes: each word gives a
+new one.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>#{ ... }</code>, <code>&lt;set&gt;</code>,
+<code>&gt;set</code></td>
+<td>a set of the values, the empty one, a set of a vector's items</td>
+</tr>
+<tr class="even">
+<td><code>conj</code>, <code>disj</code></td>
+<td>with a member, without it</td>
+</tr>
+<tr class="odd">
+<td><code>contains?</code>, <code>length</code></td>
+<td>is it in, how many</td>
+</tr>
+<tr class="even">
+<td><code>union</code>, <code>intersect</code>,
+<code>difference</code></td>
+<td>in either, in both, in the first only</td>
+</tr>
+<tr class="odd">
+<td><code>subset?</code></td>
+<td>is all of the first in the second</td>
+</tr>
+<tr class="even">
+<td><code>members</code></td>
+<td>a vector of them, in no particular order</td>
+</tr>
+</tbody>
+</table>
+<p><code>map</code>, <code>filter</code> and <code>each</code> take
+vectors, so go through <code>members</code>:
+<code>s members sort '( . ) each</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
 :: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
@@ -160,16 +208,71 @@ takes:</p>
 <code>dip</code>, <code>keep</code>, <code>bi</code> and
 <code>tri</code> are in <a href="words.html">words.md</a>.</p>
 <h2 id="types">Types</h2>
-<p>A type is written <code>:Name</code>. <code>type-of</code> gives a
-value's type as a keyword.</p>
+<p>Built-in types of single values have lowercase names
+(<code>i64</code>, <code>ratio</code>, <code>str</code>). Types that
+hold other things have a capital: <code>Vec</code>, <code>Map</code>,
+<code>Set</code>, <code>Quot</code>, <code>Box</code>, and your own
+(<code>Note</code>). <code>type-of</code> gives a value's type as a
+keyword (<code>:i64</code>, <code>:Note</code>), and
+<code>x is Map</code> tests one by name.</p>
 <h3 id="structs">Structs</h3>
-<pre><code>struct: :Note  pitch :Num  dur :Num ;
+<pre><code>struct: Note  pitch num  dur num ;
 #Note{ 60 1/4 } .pitch .               \ 60
 #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}</code></pre>
-<p>A field's kind is one of
-<code>:Num :Bool :Str :Kw :Vec :Map :Error :Any</code>.</p>
+<p>A field's kind is one of:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Kind</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>i8 i16 i32 i64</code></td>
+<td>a whole number that fits in that many bits, signed</td>
+</tr>
+<tr class="even">
+<td><code>u4 u7 u8 u16 u32 u64</code></td>
+<td>one that is not negative and fits; <code>u7</code> is 0 to 127</td>
+</tr>
+<tr class="odd">
+<td><code>f32</code> <code>f64</code></td>
+<td>a decimal number</td>
+</tr>
+<tr class="even">
+<td><code>ratio</code></td>
+<td>a fraction</td>
+</tr>
+<tr class="odd">
+<td><code>num</code></td>
+<td>any of the above</td>
+</tr>
+<tr class="even">
+<td><code>bool str kw error</code></td>
+<td>a value of that type</td>
+</tr>
+<tr class="odd">
+<td><code>Vec Map Set Quot Box</code></td>
+<td>the same; what holds other things has a capital</td>
+</tr>
+<tr class="even">
+<td><code>any</code></td>
+<td>anything</td>
+</tr>
+</tbody>
+</table>
+<p>A value is checked when it is stored: a number too big is
+<code>out of range</code>, another type is a <code>type mismatch</code>.
+The sizes are for stored data only: on the stack a whole number is an
+<code>i64</code> and a decimal an <code>f64</code>, so arithmetic needs
+no conversions. Nothing is converted either: an <code>f64</code> field
+wants <code>1.0</code>, a <code>ratio</code> field <code>1/1</code>. For
+now <code>f32</code> checks only the range.</p>
+<p><code>x is u7</code> asks the same question without storing. It works
+with every kind above, <code>word nil ok</code> and your own types.</p>
 <h3 id="tagged-unions">Tagged unions</h3>
-<pre><code>union: :Shape  circle :Num  square :Num  none ;</code></pre>
+<pre><code>union: Shape  circle num  square num  none ;</code></pre>
 <p>A variant has a value of a kind, or none. <code>Name.variant</code>
 makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match</code> takes a map from variants to quotations and runs the
@@ -183,7 +286,7 @@ variant, stops the program, whichever variant was matched.</p>
 <h3 id="what-is-checked">What is checked</h3>
 <p>A definition's types are inferred as it is made;
 <code>type name</code> shows them:</p>
-<pre><code>: square dup * ;  type square          \ square ( :Num -- :Num )</code></pre>
+<pre><code>: square dup * ;  type square          \ square ( num -- num )</code></pre>
 <p>A definition that can never work is refused:
 <code>: bad "a" 1 + ;</code>. That covers struct fields, variants, the
 items of a vector when they are all of one kind, and quotations handed
@@ -318,8 +421,8 @@ words from being exported. <code>use: math</code> brings in the
 mathematical words.</p>
 <h2 id="editing-at-the-prompt">Editing at the prompt</h2>
 <p><code>see name</code> prints the source of a word,
-<code>see :Name</code> of a struct or union. <code>edit name</code>
-opens that source in <code>$VISUAL</code> or <code>$EDITOR</code> (else
+<code>see Name</code> of a struct or union. <code>edit name</code> opens
+that source in <code>$VISUAL</code> or <code>$EDITOR</code> (else
 <code>vi</code>) and loads what you save; a new name starts from a
 template. With VS Code, use <code>EDITOR="code --wait"</code>.</p>
 <pre><code>edit area          \ change the word, save, quit

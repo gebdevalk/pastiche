@@ -123,6 +123,8 @@
 : lines ( str -- vec )  "\n" split dup last "" = '( pop-last drop ) when ;
 \ an empty map
 : <map>  ( -- map )  { } ;
+\ the empty set
+: <set>  ( -- set )  #{ } ;
 \ the values, in the order of `keys`
 : values ( map -- vec )  dup keys swap '( swap over swap at drop nip ) curry map ;
 \ s begins with prefix
@@ -130,7 +132,7 @@
     over length over length <
     '( 2drop false )  '( dup length >r swap 0 r> substr = )  if ;
 \ is it an error, `error.name`
-: error?  ( x -- ? )  type-of :Error = ;
+: error?  ( x -- ? )  type-of :error = ;
 
 \ the items added up
 : sum     ( arr -- n )             0 '( + ) fold ;
@@ -176,8 +178,6 @@
 \ is quot true of every item
 :: all?  ( vec quot -- ? )
     vec  '( quot call not ) any?  not ;
-\ is x in a vector, or a part in a string
-: contains?  ( coll x -- ? )  index-of 0 >= ;
 \ pairs of the items of a and b, as long as the shorter
 :: zip  ( a b -- vec )
     a length b length min iota  '( k | [ a k nth  b k nth ] ) map ;
