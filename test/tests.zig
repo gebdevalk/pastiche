@@ -437,7 +437,8 @@ test "errors and what they leave behind" {
     try root.loadPrelude(&vm);
     try testing.expectError(error.UnknownWord, vm.eval(": broken nosuchword ;"));
     vm.reset();
-    try testing.expectError(error.UndefinedWord, vm.eval("broken"));
+    // a refused definition leaves no name
+    try testing.expectError(error.UnknownWord, vm.eval("broken"));
     vm.reset();
     // the interpreter goes on, and reset leaves the stacks empty
     try vm.eval("1 2 +");
@@ -1218,4 +1219,53 @@ test "a vector of keys is a set's member and a map's key" {
     try expectErr(error.TypeMismatch, "#{ [ 1 { } ] }");
     try expectErr(error.TypeMismatch, "0 <box> to b #{ [ b ] }");
     try expectErr(error.TypeMismatch, "{ [ '( ) ] 1 }");
+}
+
+test "an int and a decimal are equal only when they are exactly" {
+    try expectOut("false false true ", "9007199254740993 9007199254740992.0 = . 9007199254740993 9007199254740992.0 < . 9007199254740992.0 9007199254740993 < .");
+    try expectOut("true true ", "{ 4611686018427387904 :a } 4611686018427387904.0 has? . 4611686018427387904 4611686018427387904.0 = .");
+    try expectOut("true true false ", "2 2.0 = . 1/2 0.5 = . 3 2.5 < .");
+}
+
+test "values nested too deeply are an error, not a crash" {
+    try expectOut("true ", ": deep [ ] 5000 '( to x [ x ] ) times ; deep deep = .");
+    const big = ": deep [ ] 100000 '( to x [ x ] ) times ; ";
+    try expectErr(error.TooDeep, big ++ "deep deep = .");
+    try expectErr(error.TooDeep, big ++ "deep deep < .");
+    try expectErr(error.TooDeep, big ++ "#{ deep }");
+    try expectErr(error.TooDeep, big ++ "self deep send");
+    try expectOut("true ", "1 1 = .");
+}
+
+test "a failed definition leaves no name" {
+    try expectErr(error.UnknownWord, ": f nosuch ;");
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &buf.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    try std.testing.expect(!root.run(&vm, ": f nosuch ;", "error"));
+    buf.clearRetainingCapacity();
+    try std.testing.expect(!root.run(&vm, "f", "error"));
+    try std.testing.expect(std.mem.indexOf(u8, buf.written(), "unknown word") != null);
+    // one that was there stays
+    try std.testing.expect(root.run(&vm, ": g 1 ;", "error"));
+    try std.testing.expect(!root.run(&vm, ": g nosuch ;", "error"));
+    buf.clearRetainingCapacity();
+    try std.testing.expect(root.run(&vm, "g .", "error"));
+    try std.testing.expectEqualStrings("1 ", buf.written());
+}
+
+test "a pure mark is looked at again" {
+    try expectErr(error.Failed, ": a 1 drop ; : b a ; pure : a \"x\" print ; : c b ; pure");
+}
+
+test "a large negative power of -1 is found at once" {
+    try expectOut("1/1 ", "use: math -1 -4000000000000 pow .");
+}
+
+test "a thread has its parent's args and numbers of its own" {
+    try expectOut("false ", "self to me '( random parent swap send ) thread to t '( random parent swap send ) thread to u receive receive = . t wait u wait");
 }

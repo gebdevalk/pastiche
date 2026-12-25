@@ -125,7 +125,7 @@ fn powP(vm: *Vm) Error!void {
         var out: rational.Rat = .{ .num = 1, .den = 1 };
         var left = @abs(n.int);
         // 1 and -1 go round, and everything else leaves the range long before 64 steps
-        if (@abs(base.num) == 1 and base.den == 1) left %= 2;
+        if (@abs(base.num) == 1 and @abs(base.den) == 1) left %= 2;
         while (left > 0) : (left -= 1) {
             out = rational.mul(.{ .num = out.num, .den = out.den }, base) catch |e| return switch (e) {
                 error.DivideByZero => error.DivideByZero,

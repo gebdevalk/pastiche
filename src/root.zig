@@ -9,6 +9,8 @@ pub const line = if (build_options.readline) @import("line.zig") else @import("n
 pub const version = build_options.version;
 pub const Heap = vm.Heap;
 pub const coverage = vm.coverage;
+pub const background_failures = &vm.background_failures;
+pub const readRawLine = @import("prims.zig").readRawLine;
 
 const prelude_src = @embedFile("prelude.pstc");
 

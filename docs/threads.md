@@ -196,6 +196,13 @@ others go on:
 
 A thread cannot tell you it failed unless you catch the error and send it.
 
+The program does remember it: when a thread or a task has failed, `pastiche file.pstc` ends
+with status 1, and `pastiche test` counts the file as failed. A thread you did not `wait`
+for may fail too late to be counted.
+
+A thread has the same `args` as the one that started it. Its `random` numbers are its own,
+drawn from its parent's: after `seed`, the same program gets the same numbers again.
+
 The program ends when the first thread does, and takes the others with it. `wait` for every
 thread whose work you need.
 

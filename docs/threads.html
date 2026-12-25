@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 11:04</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 11:33</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -144,6 +144,14 @@ thread's number, and the others go on:</p>
   in / ← bad</code></pre>
 <p>A thread cannot tell you it failed unless you catch the error and
 send it.</p>
+<p>The program does remember it: when a thread or a task has failed,
+<code>pastiche file.pstc</code> ends with status 1, and
+<code>pastiche test</code> counts the file as failed. A thread you did
+not <code>wait</code> for may fail too late to be counted.</p>
+<p>A thread has the same <code>args</code> as the one that started it.
+Its <code>random</code> numbers are its own, drawn from its parent's:
+after <code>seed</code>, the same program gets the same numbers
+again.</p>
 <p>The program ends when the first thread does, and takes the others
 with it. <code>wait</code> for every thread whose work you need.</p>
 <p>When the first thread calls <code>receive</code> and no other thread
