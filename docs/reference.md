@@ -266,10 +266,14 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 On x86-64 Linux, a word that only computes with whole numbers and flags is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
-locals, `if`, `cond`, `while`, `for`, and calls of words that are the same. It gives the same
-results and errors: when something is out of the ordinary, such as a number too large, the
-interpreter runs the word again from the start. Everything else is interpreted, as are tasks,
-the debugger and the profiler, and code outside a definition. `PASTICHE_JIT=0` turns it off.
+locals, `@` and `!` on boxes of numbers or flags, `if`, `cond`, `while`, `for`, and calls of
+words that are the same. A `for` or `while` outside any definition is compiled too. It gives
+the same results and errors: when something is out of the ordinary, such as a number too
+large, the interpreter runs the code again from the start, and no box has been written to.
+
+Everything else is interpreted, as are tasks, the debugger and the profiler. So is a loop that
+hands a box to a word too large to be put in its place, and code where two names it uses hold
+one box. `PASTICHE_JIT=0` turns it off.
 
 ## Pure words
 

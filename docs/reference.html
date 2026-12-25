@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 19:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 19:31</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -543,13 +543,17 @@ it goes, and code at the prompt or at the top of a file.</p>
 <p>On x86-64 Linux, a word that only computes with whole numbers and
 flags is compiled to machine code the first time it is called:
 arithmetic, comparisons, <code>dup drop swap over</code>, locals,
+<code>@</code> and <code>!</code> on boxes of numbers or flags,
 <code>if</code>, <code>cond</code>, <code>while</code>,
-<code>for</code>, and calls of words that are the same. It gives the
-same results and errors: when something is out of the ordinary, such as
-a number too large, the interpreter runs the word again from the start.
-Everything else is interpreted, as are tasks, the debugger and the
-profiler, and code outside a definition. <code>PASTICHE_JIT=0</code>
-turns it off.</p>
+<code>for</code>, and calls of words that are the same. A
+<code>for</code> or <code>while</code> outside any definition is
+compiled too. It gives the same results and errors: when something is
+out of the ordinary, such as a number too large, the interpreter runs
+the code again from the start, and no box has been written to.</p>
+<p>Everything else is interpreted, as are tasks, the debugger and the
+profiler. So is a loop that hands a box to a word too large to be put in
+its place, and code where two names it uses hold one box.
+<code>PASTICHE_JIT=0</code> turns it off.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs

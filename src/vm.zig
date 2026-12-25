@@ -1181,7 +1181,7 @@ pub const Vm = struct {
             code.* = .{ .ops = ops.items, .nslots = if (b.scope == self.top) 0 else @intCast(b.scope.names.items.len) };
             _ = self.builders.pop();
             // only read, so nothing of it runs
-            if (!self.dry) try self.runCode(code);
+            if (!self.dry and !jit.block(self, code)) try self.runCode(code);
         }
     }
 

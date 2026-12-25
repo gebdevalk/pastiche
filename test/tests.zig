@@ -1663,3 +1663,16 @@ test "a word of whole numbers runs as machine code, to the same results and erro
     // a word redefined is compiled again
     try expectOut("3 21 ", ": r 1 + ; : twice r r ; 1 twice . : r 10 + ; 1 twice .");
 }
+
+test "a loop outside a definition runs as machine code, boxes and all" {
+    try expectOut("512198 ", "0 <box> to acc 0 100 for _ => acc @ 3 + 7 * 1000003 mod acc ! end acc @ .");
+    // two names for one box, which no copy of each would do for
+    try expectOut("55 55 ", "0 <box> to a a to b 0 5 for i => a @ 1 + a ! b @ 10 + b ! end a @ . b @ .");
+    try expectOut("4974 ",
+        \\: bump ( <num> -- ) b => b @ 1 + b ! ; 0 <box> to c
+        \\: many ( <num> num -- ) b m => 0 m for i => b @ i + b ! end ; c 100 many
+        \\0 24 for _ => c bump end c @ .
+    );
+    // given up part of the way, nothing has been done twice
+    try expectErr(error.OutOfRange, "1 <box> to p 0 100 for _ => p @ 2 * p ! end");
+}
