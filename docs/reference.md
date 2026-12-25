@@ -137,12 +137,17 @@ with a header, and `curry` puts a value in front of what it takes:
     :: scale ( v k -- v' )  v '( k * ) map ;
     [ 1 2 3 ] '( x | x x * ) map .
 
-    5 0 > '( "yes" ) '( "no" ) if print
-    3 0 '( i . ) loop                      \ 0 1 2, `j` and `k` are the loops around
+    5 0 > if "yes" else "no" end print
+    cond x 0 > => "+" | x 0 < => "-" | else => "0" end
+    0 3 for i => i . end                      \ 0 1 2
+    5 0 -1 +for i => i . end                  \ 5 4 3 2 1
+    1 while dup 100 < => 2 * end
     3 '( "la " print ) times
     [ 1 2 3 ] '( 2 * ) map .              \ also filter, fold, each
 
-`when`, `unless`, `while`, `dip`, `keep`, `bi` and `tri` are in [words.md](words.md).
+`if`, `cond`, `while` and `for` are blocks closed by `end`. What is in one is part of the code
+around it: it can set that code's locals and use `try`. A quotation is for code that is
+handed to something, as to `map`. `dip`, `keep`, `bi` and `tri` are in [words.md](words.md).
 
 ## Types
 
@@ -261,7 +266,7 @@ in the program (a wrong type, an empty stack, an index out of range, `fail`) sto
 work on strings. `length` and `substr` count bytes. `read-line` gives a line of input, or
 `error.end-of-input`:
 
-    : echo ( -- )  read-line dup error? '( drop ) '( print cr echo ) if ;
+    : echo ( -- )  read-line dup error? if drop else print cr echo end ;
 
 `str>num` reads a number as it is written in a program (`42`, `-0.7`, `3/4`). `upper` and
 `lower` change case, `replace ( s old new )` replaces, and `index-of` says where a part is,

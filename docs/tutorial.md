@@ -157,11 +157,14 @@ the middle of a word with `to`.
 
 ## Choosing and repeating
 
-`if` takes a boolean and two quotations (code between `'(` and `)`), and runs one of them.
+These are blocks: they start with a word and close with `end`. What is inside is ordinary
+code of the word around it, so it can change that word's locals and use `try`.
+
+`if` takes a boolean and runs what follows it when that is true, or what follows `else`.
 
 ```forth
 : sign ( n -- str )
-    dup 0 > '( drop "positive" ) '( 0 < '( "negative" ) '( "zero" ) if ) if ;
+    dup 0 > if drop "positive" else 0 < if "negative" else "zero" end end ;
 5 sign .  -2 sign .  0 sign .
 ```
 
@@ -169,36 +172,43 @@ the middle of a word with `to`.
 positive negative zero
 ```
 
-`when` and `unless` take just one quotation.
+`cond` is for more than two cases. Each is `test => code`, with `|` between them, and
+`else =>` takes the rest.
 
 ```forth
-3 0 > '( "yes " print ) when
-3 0 > '( "not printed" print ) unless
+: size ( n -- str )
+    to n
+    cond
+        n 10 <  => "small"
+        | n 100 < => "middling"
+        | else    => "large"
+    end ;
+3 size .  30 size .  300 size .
 ```
 
 ```text
-yes
+small middling large
 ```
 
-`times` runs a quotation a number of times. `loop` counts: `limit start quotation`, with the
-number in `i`. The limit is not included. `+loop` takes a step.
+`for` counts, from a start up to a limit that is not included, and names the number.
+`+for` also takes a step, which may be negative. `times` runs a quotation a number of times.
 
 ```forth
 3 '( "la " print ) times cr
-4 0 '( i . ) loop cr
-10 0 3 '( i . ) +loop
+0 4 for i => i . end cr
+10 0 -3 +for i => i . end
 ```
 
 ```text
 la la la
 0 1 2 3
-0 3 6 9
+10 7 4 1
 ```
 
-In nested loops `j` is the index of the loop outside this one.
+One loop can go inside another, each with its own name.
 
 ```forth
-3 1 '( 3 1 '( j i * . ) loop cr ) loop
+1 3 for i => 1 3 for j => i j * . end cr end
 ```
 
 ```text
@@ -206,21 +216,35 @@ In nested loops `j` is the index of the loop outside this one.
 2 4
 ```
 
-`while` takes a condition and a body.
+`while` has a test before `=>`, and goes round for as long as it leaves true.
 
 ```forth
-1 '( dup 100 < ) '( 2 * ) while .
+1 while dup 100 < => 2 * end .
 ```
 
 ```text
 128
 ```
 
+Because a block is part of the code around it, adding up needs nothing but a local:
+
+```forth
+:: total ( v -- n )
+    0 to sum
+    0 v length for i => sum v i get + to sum end
+    sum ;
+[ 5 6 7 ] total .
+```
+
+```text
+18
+```
+
 A word may also call itself. When that is the last thing it does, it takes no extra room, so
 it can go on as long as you like.
 
 ```forth
-: countdown ( n -- )  dup 0 = '( drop "go" print ) '( dup . 1- countdown ) if ;
+: countdown ( n -- )  dup 0 = if drop "go" print else dup . 1- countdown end ;
 3 countdown
 ```
 

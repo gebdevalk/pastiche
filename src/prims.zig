@@ -55,14 +55,7 @@ const table = [_]Entry{
     .{ "false", pushFalse },
     // quotations / control
     .{ "call", call },
-    .{ "if", ifP },
     .{ "times", times },
-    .{ "while", whileP },
-    .{ "loop", loopP },
-    .{ "+loop", plusLoop },
-    .{ "i", innerIndex },
-    .{ "j", middleIndex },
-    .{ "k", outerIndex },
     .{ "curry", curry },
     // strings
     .{ "length", length },
@@ -157,6 +150,11 @@ const immediates = [_]Entry{
     .{ "save", edit.save },
     .{ "try", tryP },
     .{ "match", matchP },
+    .{ "if", ifP },
+    .{ "cond", condP },
+    .{ "while", whileP },
+    .{ "for", forP },
+    .{ "+for", stepForP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
@@ -424,6 +422,22 @@ fn structP(vm: *Vm) Error!void {
 
 fn matchP(vm: *Vm) Error!void {
     try vm.openMatch();
+}
+
+fn ifP(vm: *Vm) Error!void {
+    try vm.openIf();
+}
+fn condP(vm: *Vm) Error!void {
+    try vm.openCond();
+}
+fn whileP(vm: *Vm) Error!void {
+    try vm.openWhile();
+}
+fn forP(vm: *Vm) Error!void {
+    try vm.openFor(false);
+}
+fn stepForP(vm: *Vm) Error!void {
+    try vm.openFor(true);
 }
 
 fn tryP(vm: *Vm) Error!void {
@@ -794,54 +808,11 @@ fn pushFalse(vm: *Vm) Error!void {
 fn call(vm: *Vm) Error!void {
     try vm.callValue(try vm.pop());
 }
-/// ( cond then else -- )
-fn ifP(vm: *Vm) Error!void {
-    const e = try vm.popQuot();
-    const t = try vm.popQuot();
-    const c = try vm.popBool();
-    try vm.callClosure(if (c) t else e);
-}
 /// ( n quot -- )
 fn times(vm: *Vm) Error!void {
     const q = try vm.popQuot();
     const n = try vm.popInt();
     try vm.repeat(n, q);
-}
-/// ( limit start quot -- )
-fn loopP(vm: *Vm) Error!void {
-    const q = try vm.popQuot();
-    const start = try vm.popInt();
-    try vm.counted(try vm.popInt(), start, 1, q);
-}
-/// ( limit start step quot -- )
-fn plusLoop(vm: *Vm) Error!void {
-    const q = try vm.popQuot();
-    const step = try vm.popInt();
-    if (step == 0) return error.OutOfRange;
-    const start = try vm.popInt();
-    try vm.counted(try vm.popInt(), start, step, q);
-}
-/// ( -- n )   the index of a running `loop`: 0 the innermost
-fn loopIndex(vm: *Vm, out: usize) Error!void {
-    try vm.push(.{ .int = vm.loopIndex(out) orelse {
-        vm.err_token = "not inside that many loops: 3 0 '( i . ) loop";
-        return error.Failed;
-    } });
-}
-fn innerIndex(vm: *Vm) Error!void {
-    try loopIndex(vm, 0);
-}
-fn middleIndex(vm: *Vm) Error!void {
-    try loopIndex(vm, 1);
-}
-fn outerIndex(vm: *Vm) Error!void {
-    try loopIndex(vm, 2);
-}
-/// ( cond-quot body-quot -- )   cond-quot leaves a bool
-fn whileP(vm: *Vm) Error!void {
-    const body = try vm.popQuot();
-    const cond = try vm.popQuot();
-    try vm.loopWhile(cond, body);
 }
 /// ( x quot -- quot' )   quot' pushes x, then runs quot
 fn curry(vm: *Vm) Error!void {

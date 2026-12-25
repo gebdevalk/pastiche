@@ -124,11 +124,11 @@ A thread that loops over its mail, and stops when told:
 
 ```forth
 :: serve ( -- )
-    true <box> to on
-    '( on @ ) '(
+    true to on
+    while on =>
         receive to msg
-        msg :stop =  '( false on ! )  '( parent msg msg * send )  if
-    ) while ;
+        msg :stop =  if false to on else  parent msg msg * send end
+    end ;
 '( serve ) thread to w
 w 3 send  w 4 send
 receive . receive . cr

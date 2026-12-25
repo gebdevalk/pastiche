@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 15:56</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 16:13</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -61,13 +61,10 @@ does <code>k/word</code>; <code>refer</code> adds nothing to the search
 order. A quotation reads the locals around it, with the value they had
 when it was made, and cannot set them; <code>curry</code> puts a value
 in front of what it takes. <code>words</code> lists what is visible.</p>
-<p><code>limit start '( … ) loop</code> is Forth's
-<code>do … loop</code>: it runs the body for each number from
-<code>start</code> up to, not including, <code>limit</code>, with
-<code>i</code> the number, <code>j</code> that of the loop around it and
-<code>k</code> of the one around that: <code>3 0 '( i . ) loop</code>
-prints <code>0 1 2</code>. <code>+loop</code> takes a step before the
-body.</p>
+<p><code>if … else … end</code>, <code>cond … end</code>,
+<code>while test =&gt; … end</code> and
+<code>start limit for i =&gt; … end</code> are blocks. What is in one is
+part of the word around it, so it can set that word's locals.</p>
 <h3 id="literals">Literals</h3>
 <table>
 <thead>
@@ -217,8 +214,8 @@ used with a known quotation.</li>
 <code>num bool str kw Vec Box Map Set record word Quot error ok</code>.
 Of a vector only a kind all its items share is tracked; what boxes and
 maps hold is not, and <code>match</code> is not checked.</li>
-<li>A mistake in one branch of an <code>if</code> (and so in a
-<code>when</code>) is not reported if the other works.</li>
+<li>A mistake in one branch of an <code>if</code> is not reported if the
+other works.</li>
 <li>The <code>( a -- b )</code> you write is not compared with what is
 inferred.</li>
 <li>Code at the prompt is not checked, only definitions; redefining a

@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const step = 4;
 
-const Kind = enum { open, data_open, define, close, match_open, match_end, arrow, semicolon, plain };
+const Kind = enum { open, data_open, define, close, block_open, arms_open, block_else, block_end, arrow, semicolon, plain };
 
 /// A piece of the source: a word, a string or a comment.
 const Piece = struct {
@@ -18,8 +18,10 @@ const Piece = struct {
     closes: u32 = 0,
 };
 
-const Frame = struct { line: usize, data: bool, define: bool, match: bool = false,
-    /// a `match` past its first `=>`: a line that starts no arm goes on with one
+const Frame = struct { line: usize, data: bool, define: bool, block: bool = false,
+    /// of a `match` or `cond`
+    arms: bool = false,
+    /// one past its first `=>`: a line that starts no arm goes on with one
     armed: bool = false };
 
 fn is(a: []const u8, comptime any: []const []const u8) bool {
@@ -56,11 +58,15 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.kind = .close;
                 } else if (!in_data and is(w, &.{ ":", "::", "struct:", "union:" })) {
                     p.kind = .define;
-                } else if (!in_data and std.mem.eql(u8, w, "match")) {
-                    p.kind = .match_open;
+                } else if (!in_data and is(w, &.{ "match", "cond" })) {
+                    p.kind = .arms_open;
+                } else if (!in_data and is(w, &.{ "if", "while", "for", "+for" })) {
+                    p.kind = .block_open;
+                } else if (!in_data and std.mem.eql(u8, w, "else")) {
+                    p.kind = .block_else;
                 } else if (!in_data and std.mem.eql(u8, w, "end")) {
-                    p.kind = .match_end;
-                } else if (!in_data and std.mem.eql(u8, w, "=>")) {
+                    p.kind = .block_end;
+                } else if (!in_data and is(w, &.{ "=>", "|" })) {
                     p.kind = .arrow;
                 } else if (!in_data and std.mem.eql(u8, w, ";")) {
                     p.kind = .semicolon;
@@ -76,7 +82,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
             .open => try data.append(a, false),
             .data_open => try data.append(a, true),
             .close => _ = data.pop(),
-            .match_open, .match_end, .arrow => {},
+            .block_open, .arms_open, .block_else, .block_end, .arrow => {},
             else => for (0..p.opens) |_| try data.append(a, true),
         }
         try out.append(a, p);
@@ -88,12 +94,13 @@ fn apply(a: Allocator, stack: *std.ArrayList(Frame), p: Piece, line: usize) !voi
     switch (p.kind) {
         .open, .data_open, .define => try stack.append(a, .{ .line = line, .data = p.kind == .data_open, .define = p.kind == .define }),
         .close => _ = stack.pop(),
-        .match_open => try stack.append(a, .{ .line = line, .data = false, .define = false, .match = true }),
+        .block_open, .arms_open => try stack.append(a, .{ .line = line, .data = false, .define = false, .block = true, .arms = p.kind == .arms_open }),
+        .block_else => {},
         // elsewhere `end` is a name like any other
-        .match_end => if (stack.getLastOrNull()) |f| {
-            if (f.match) _ = stack.pop();
+        .block_end => if (stack.getLastOrNull()) |f| {
+            if (f.block) _ = stack.pop();
         },
-        .arrow => if (stack.items.len > 0 and stack.items[stack.items.len - 1].match) {
+        .arrow => if (stack.items.len > 0 and stack.items[stack.items.len - 1].arms) {
             stack.items[stack.items.len - 1].armed = true;
         },
         // `;` ends the definition, and whatever a mistake left open in it
@@ -143,28 +150,33 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
             if (!kept) {
                 // a line that starts by closing stands where the opening line stood
                 var height = stack.items.len;
-                var ends_match = false;
+                var ends = false;
+                var divides = false;
                 for (here) |p| {
-                    // `end ;` stands under its `match`
-                    if (p.kind == .match_end and height > 0 and stack.items[height - 1].match) {
+                    const block = height > 0 and stack.items[height - 1].block;
+                    if (p.kind == .block_end and block) {
                         height -= 1;
-                        ends_match = true;
-                        break;
-                    }
-                    if (p.kind == .close) {
+                        ends = true;
+                    } else if (p.kind == .close) {
                         height -|= 1;
-                    } else if (p.kind == .semicolon) {
+                    } else if (p.kind == .semicolon and !ends) {
+                        // `end ;` stands under what `end` closes
                         while (height > 0) {
                             height -= 1;
                             if (stack.items[height].define) break;
                         }
                     } else break;
                 }
+                // `else` stands with the `if` it belongs to
+                if (here.len > 0 and here[0].kind == .block_else and height > 0 and stack.items[height - 1].block and !stack.items[height - 1].arms) {
+                    height -= 1;
+                    divides = true;
+                }
                 var depth = levels(stack.items[0..height]);
                 for (stack.items[0..height], 0..) |frame, at| {
                     if (!frame.armed) continue;
                     // the line that starts an arm stands at the arm's own place
-                    const starts = !ends_match and at == height - 1 and for (here) |p| {
+                    const starts = !ends and !divides and at == height - 1 and for (here) |p| {
                         if (p.kind == .arrow) break true;
                     } else false;
                     if (!starts) depth += 1;
@@ -203,6 +215,27 @@ test "match arms and their end" {
         \\            x
         \\    end ;
         \\: g ( end -- ) end . ;
+        \\
+    ;
+    try std.testing.expectEqualStrings(src, try format(arena.allocator(), src));
+}
+
+test "blocks indent what is inside them" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const src =
+        \\: f ( x -- )
+        \\    0 3 for i =>
+        \\        i 1 = if
+        \\            "a"
+        \\        else
+        \\            "b"
+        \\        end
+        \\    end
+        \\    cond
+        \\        true => 1
+        \\        | else => 2
+        \\    end ;
         \\
     ;
     try std.testing.expectEqualStrings(src, try format(arena.allocator(), src));

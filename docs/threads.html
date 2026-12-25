@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 15:29</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 16:13</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -102,11 +102,11 @@ moment.</p>
 <h3 id="a-worker-that-stays">A worker that stays</h3>
 <p>A thread that loops over its mail, and stops when told:</p>
 <pre class="forth"><code>:: serve ( -- )
-    true &lt;box&gt; to on
-    &#39;( on @ ) &#39;(
+    true to on
+    while on =&gt;
         receive to msg
-        msg :stop =  &#39;( false on ! )  &#39;( parent msg msg * send )  if
-    ) while ;
+        msg :stop =  if false to on else  parent msg msg * send end
+    end ;
 &#39;( serve ) thread to w
 w 3 send  w 4 send
 receive . receive . cr

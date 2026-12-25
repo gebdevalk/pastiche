@@ -1,6 +1,6 @@
 \ Prelude: everything that can be written in the language itself.
-\ The Zig kernel only provides what cannot be: the core stack words, `if`,
-\ `times`, `while`, arithmetic, `<` and `=`, and the data types' primitives.
+\ The Zig kernel only provides what cannot be: the core stack words, the blocks
+\ and `times`, arithmetic, `<` and `=`, and the data types' primitives.
 
 \ Stack words built from the kernel's dup drop swap over >r r>
 : rot   ( a b c -- b c a )  >r swap r> swap ;
@@ -34,11 +34,6 @@
 \ apply p, q and r to the same x
 : tri   ( x p q r -- ... )      '( '( keep ) dip keep ) dip call ;
 
-\ Conditionals are quotation based
-: when    ( cond quot -- )  swap '( call ) '( drop ) if ;
-\ run quot when cond is false
-: unless  ( cond quot -- )  swap '( drop ) '( call ) if ;
-
 \ one more
 : 1+ 1 + ;
 \ one less
@@ -48,11 +43,11 @@
 \ x is zero
 : 0= 0 = ;
 \ the value without its sign
-: abs dup 0 < '( negate ) when ;
+: abs dup 0 < if negate end ;
 \ the larger of two
-: max 2dup > '( drop ) '( nip ) if ;
+: max 2dup > if drop else nip end ;
 \ the smaller of two
-: min 2dup < '( drop ) '( nip ) if ;
+: min 2dup < if drop else nip end ;
 
 \ Boxes are the mutable cells. `variable` makes a word that pushes its box,
 \ and `@` `!` `+!` read and write it. Boxes are shared by reference, so they
@@ -68,38 +63,34 @@
 \ `variable name`: a box called name, holding 0
 : variable  ( "name" -- )    parse-name 0 <box> '( ) curry define ;
 
-\ Sequence combinators. A quotation reads the locals around it; here
-\ state is handed to it with `curry` (which pushes the value before the body
-\ runs) and picked up again with a header (`'( a b | ... )` is `'( to b to a ... )`). The loop index lives in a box.
+\ Sequence combinators.
 
 \ run quot on every item
 :: each  ( arr quot -- )
-    0 <box> to i
-    arr length
-    arr quot i '( arr quot i |
-        arr i @ get  quot call  i @ 1 + i ! ) curry curry curry
-    times ;
+    0 arr length for i => arr i get quot call end ;
 
-\ Vectors never change, so what builds one keeps the latest in a box.
+\ Vectors never change, so what builds one keeps the latest in a local.
 
 \ a new vector of quot applied to each item
 :: map  ( vec quot -- vec' )
-    [ ] <box> to out
-    vec  quot out '( quot out |  quot call  out @ swap add  out ! ) curry curry  each
-    out @ ;
+    [ ] to out
+    0 vec length for i => vec i get quot call  out swap add to out end
+    out ;
 
 \ the items for which quot leaves true
 :: filter  ( vec quot -- vec' )
-    [ ] <box> to out
-    vec  quot out '( x quot out |
-        x quot call  out x '( o y | o @ y add o ! ) curry curry  when ) curry curry  each
-    out @ ;
+    [ ] to out
+    0 vec length for i =>
+        vec i get to x
+        x quot call if out x add to out end
+    end
+    out ;
 
 \ combine the items, starting from init
 :: fold  ( arr init quot -- acc )
-    init <box> to acc
-    arr  acc quot '( x acc quot |  acc @ x quot call  acc ! ) curry curry  each
-    acc @ ;
+    init to acc
+    0 arr length for i => acc arr i get quot call to acc end
+    acc ;
 
 \ run quot ( key value -- ) for every entry of a map
 :: each-pair  ( m quot -- )
@@ -107,13 +98,13 @@
 
 \ Collections
 \ the value under key, or default
-: at-or   ( map key default -- v ) >r at r> swap '( drop ) '( nip ) if ;
+: at-or   ( map key default -- v ) >r at r> swap if drop else nip end ;
 \ the first item
 : first   ( arr -- x )             0 get ;
 \ the last item
 : last    ( arr -- x )             dup length 1 - get ;
 \ the lines of a text; a last newline ends the last line and starts no other
-: lines ( str -- vec )  "\n" split dup last "" = '( pop drop ) when ;
+: lines ( str -- vec )  "\n" split dup last "" = if pop drop end ;
 \ an empty map
 : <map>  ( -- map )  { } ;
 \ the empty set
@@ -123,7 +114,7 @@
 \ s begins with prefix
 : starts-with? ( s prefix -- ? )
     over length over length <
-    '( 2drop false )  '( dup length >r swap 0 r> substr = )  if ;
+    if 2drop false else dup length >r swap 0 r> substr = end ;
 \ is it an error, `error.name`
 : error?  ( x -- ? )  type-of :error = ;
 
@@ -131,9 +122,9 @@
 : sum     ( arr -- n )             0 '( + ) fold ;
 \ the numbers 0 to n-1
 :: iota   ( n -- vec )
-    [ ] <box> to out
-    n 0  out '( out |  out @ i add  out ! ) curry  loop
-    out @ ;
+    [ ] to out
+    0 n for i => out i add to out end
+    out ;
 
 \ rounding: `floor` towards minus infinity, `nearest` to the closest whole number
 : floor-mod ( a b -- r )  dup >r mod r@ + r> mod ;
@@ -143,7 +134,7 @@
 : chars-at  ( s c -- arr )                  \ where the character c is in s
     >r dup length iota swap r> '( i s c | s i 1 substr c = ) curry curry filter ;
 \ a when the flag is true, else b
-: pick-one  ( ? a b -- a|b )   rot '( drop ) '( nip ) if ;
+: pick-one  ( ? a b -- a|b )   rot if drop else nip end ;
 
 \ Looking through and reshaping vectors. None of these changes the one it is given.
 
@@ -159,15 +150,17 @@
 : deq  ( vec -- vec' x )  dup tail swap first ;
 \ where the first item that quot says true of is, or -1
 :: find-index  ( vec quot -- i )
-    0 <box> to k
-    -1 <box> to found
-    '( found @ 0 <  k @ vec length <  and )
-    '( vec k @ get  quot call  '( k @ found ! ) when  1 k +! ) while
-    found @ ;
+    0 to k
+    -1 to found
+    while found 0 <  k vec length <  and =>
+        vec k get quot call if k to found end
+        k 1+ to k
+    end
+    found ;
 \ the first item that quot says true of, or nil
 :: find  ( vec quot -- x )
     vec quot find-index to at-index
-    at-index 0 <  '( nil )  '( vec at-index get ) if ;
+    at-index 0 < if nil else vec at-index get end ;
 \ is quot true of some item
 : any?  ( vec quot -- ? )  find-index 0 >= ;
 \ is quot true of every item

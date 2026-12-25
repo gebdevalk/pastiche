@@ -150,7 +150,7 @@ const Copier = struct {
         for (ops, x.ops) |*o, op| o.* = switch (op) {
             .push => |v| .{ .push = try c.value(v) },
             .call => |w| .{ .call = try c.word(w) },
-            .@"try", .local_get, .local_set, .jump => op,
+            .@"try", .local_get, .local_set, .jump, .branch, .loop_top, .back, .for_start, .for_next, .for_back => op,
             .match => |m| .{ .match = try c.match(m) },
         };
         return out;

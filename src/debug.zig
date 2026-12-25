@@ -93,7 +93,13 @@ pub const Watch = struct {
             .local_get => try out.writeAll("(read a local)"),
             .local_set => try out.writeAll("(set a local)"),
             .match => try out.writeAll("match"),
-            .jump => try out.writeAll("(leave the match)"),
+            .jump => try out.writeAll("(go to the end of the block)"),
+            .branch => try out.writeAll("(take a flag)"),
+            .loop_top => try out.writeAll("while"),
+            .back => try out.writeAll("(test again)"),
+            .for_start => try out.writeAll("for"),
+            .for_next => try out.writeAll("(next index)"),
+            .for_back => try out.writeAll("(step the index)"),
         }
         while (true) {
             try out.writeAll("\ndebug> ");

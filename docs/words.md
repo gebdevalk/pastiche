@@ -15,7 +15,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `*` | `( a b -- product )` | multiply |
 | `+` | `( a b -- sum )` | add |
 | `+!` | `( n box -- )` | Boxes are the mutable cells. `variable` makes a word that pushes its box, and `@` `!` `+!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. add n to what a box holds |
-| `+loop` | `( limit start step quot -- )` | loop by a step, not 0; a negative one counts down: 0 5 -1 '( i . ) +loop |
+| `+for` | `( start limit step -- )` | `for` by a step, not 0; a negative one counts down |
 | `-` | `( a b -- diff )` | subtract |
 | `.` | `( x -- )` | print, then a space |
 | `.s` | `( -- )` | show the stack |
@@ -80,6 +80,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
 | `concat` | `( a b -- c )` | two strings, vectors, arrays, maps or sets joined |
+| `cond` | `( -- )` | `cond test => ... \| test => ... \| else => ... end`: the first true test |
 | `constant` | `( n "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
 | `cr` | `( -- )` | new line |
 | `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
@@ -115,15 +116,15 @@ Written by `docs/gen-words.py` from what `help` says.
 | `floor` | `( x -- n )` | the whole number not above x |
 | `floor-mod` | `( a b -- r )` | rounding: `floor` towards minus infinity, `nearest` to the closest whole number |
 | `fold` | `( arr init quot -- acc )` | combine the items, starting from init |
+| `for` | `( start limit -- )` | `0 3 for i => ... end`: i from start up to, not including, limit |
 | `freeze` | `( buf -- array )` | a copy that cannot |
 | `gc` | `( -- )` | free what nothing can reach any more |
 | `gcd` | `( a b -- g )` | greatest common divisor |
 | `get` | `( coll key -- x )` | at a position, under a key or in a field; an error if nothing |
 | `has?` | `( coll x -- ? )` | a member of a vector, set or array, a key of a map, a part of a string |
 | `help` | `( -- )` | `help name` shows what a word does |
-| `i` | `( -- n )` | the index of the loop running now (loop, +loop) |
 | `ident?` | `( str -- ? )` | a name: a letter, then letters, digits and _ |
-| `if` | `( flag then else -- )` | run one of two quotations |
+| `if` | `( flag -- )` | `if ... end` or `if ... else ... end` |
 | `immediate` | `( -- )` | make the word just defined run while compiling |
 | `in:` | `( -- )` | `in: name` puts new words there |
 | `index-of` | `( coll x -- i )` | where x is in a string or vector, or -1 |
@@ -131,9 +132,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `iota` | `( n -- vec )` | the numbers 0 to n-1 |
 | `is` | `( x -- ? )` | `x is Map`: whether x is of that type, or fits it: `200 is u7` |
 | `is-type?` | `( x kw -- ? )` | what `is name` runs |
-| `j` | `( -- n )` | the index of the loop around the one running now |
 | `join` | `( vec sep -- str )` | the strings with sep between them |
-| `k` | `( -- n )` | the index of the loop two around the one running now |
 | `keep` | `( x quot -- x )` | run quot on x, then put x back on top |
 | `keys` | `( map -- vec )` | the keys, in no particular order |
 | `kw>str` | `( kw -- str )` | a keyword as a string |
@@ -143,7 +142,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `lines` | `( str -- vec )` | the lines of a text; a last newline ends the last line and starts no other |
 | `list-dir` | `( path -- vec )` | the names in a folder, sorted |
 | `load` | `( path -- )` | run a source file, found from the file that loads it |
-| `loop` | `( limit start quot -- )` | run quot for each number from start up to, not including, limit; i gives it: 3 0 '( i . ) loop |
 | `lower` | `( s -- s' )` | in small letters (ASCII) |
 | `make-dir` | `( path -- ok )` | make a folder, and those above it |
 | `map` | `( vec quot -- vec' )` | a new vector of quot applied to each item |
@@ -242,7 +240,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `unbreak` | `( -- )` | `unbreak name` stops doing that |
 | `union` | `( a b -- set )` | in either |
 | `union:` | `( -- )` | `union: Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
-| `unless` | `( cond quot -- )` | run quot when cond is false |
 | `unuse:` | `( -- )` | `unuse: name` stops searching it |
 | `update` | `( map key quot -- map' )` | the map with quot applied to the value under key, which is nil if there is none |
 | `upper` | `( s -- s' )` | in capitals (ASCII) |
@@ -252,8 +249,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `variant` | `( x of -- union )` | what a `Name.variant` word runs |
 | `vocabs` | `( -- )` | print the search order |
 | `wait` | `( id -- )` | wait until a thread has ended |
-| `when` | `( cond quot -- )` | Conditionals are quotation based |
-| `while` | `( cond-quot body-quot -- )` | run the body for as long as the condition leaves true |
+| `while` | `( -- )` | `while test => ... end`: for as long as the test leaves true |
 | `words` | `( -- )` | list the words in reach |
 | `write-file` | `( text path -- ok\|error )` | write a file |
 | `yield` | `( -- )` | in a task: let the others that are due run first |

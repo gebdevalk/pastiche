@@ -54,41 +54,44 @@ figures are within a few nanoseconds of noise.
 |---|---|
 | `vm`, `lexer`, `heap` | it is the machine |
 | `pvec`, `pmap`, `rational`, strings | raw memory and bits |
-| `dup` `drop` `swap` `pick` `>r` `if` `call` `curry` | the base the rest is built on |
+| `dup` `drop` `swap` `pick` `>r` `call` `curry`, the blocks | the base the rest is built on |
 | files, time, `read-line`, `exit` | system calls |
 | `tasks` | swapping stacks |
 | `types`, `pure`, `help` | reading compiled words and listing them |
 | `struct:` `union:` | a primitive that makes a type |
 | `match` | a jump to another place in the body |
 
-`times`, `while` and `loop` could be written as words that call themselves, but `i`, `j`, `k`
-and task interruption depend on the loop frames.
+The blocks (`if`, `cond`, `while`, `for`) are compiled into jumps, which only the compiler
+can make.
 
 ## Readability
 
 It goes both ways. `gcd` is better in Pastiche:
 
 ```forth
-: gcd* ( a b -- g )  dup 0 = '( drop abs ) '( swap over mod gcd* ) if ;
+: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
 ```
 
 `split` was the worst case. When this trial was first made a quotation could not see the
 locals around it, and it took layers of `curry` to hand them in; that version was also 30 times
-slower than Zig. Quotations now read the locals around them, and it is about as readable as its
-12 lines of Zig:
+slower than Zig. With loops that are part of the word, it is about as readable as its 12 lines
+of Zig:
 
 ```forth
 :: split* ( s sep -- v )
-    [ ] <box> to out   0 <box> to start
-    s length sep length - 1+  0
-    '( i start @ >=  s i sep length substr sep =  and
-       '( out @  s start @  i start @ -  substr  add out !
-          i sep length + start ! ) when )
-    loop
-    out @  s start @ s length start @ - substr  add ;
+    [ ] to out   0 to start
+    0  s length sep length - 1+  for i =>
+        i start >=  s i sep length substr sep =  and
+        if
+            out  s start  i start -  substr  add to out
+            i sep length + to start
+        end
+    end
+    out  s start  s length start -  substr  add ;
 ```
 
-`merge` and `join*` in the trial code below were written before that and still use `curry`.
+The times above were measured with the trial code as first written; it has been rewritten
+since, for the language as it now is.
 
 ## What else would change
 
@@ -115,53 +118,58 @@ recommended, are done. They do not change the speed verdict.
 : over* ( a b -- a b a )  1 pick ;
 : r@*  ( -- x )  r> dup >r ;
 : cr*  ( -- )  10 emit ;
-: not* ( ? -- ? )  '( false ) '( true ) if ;
-: gcd* ( a b -- g )  dup 0 = '( drop abs ) '( swap over mod gcd* ) if ;
-:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = '( drop ) '( / ) if ;
+: not* ( ? -- ? )  if false else true end ;
+: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
+:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
 : catch* ( x quot -- x' )
     over type-of dup :error =
-    '( drop call ) '( :ok = '( 2drop ) '( drop ) if ) if ;
+    if drop call else :ok = if 2drop else drop end end ;
 
 : blank? ( c -- ? )  dup " " = over "\t" = or swap "\n" = or ;
 : trim-left ( s -- s )
-    dup length 0 > '( dup 0 1 substr blank? ) '( false ) if
-    '( 1 over length 1- substr trim-left ) '( ) if ;
+    dup length 0 > if dup 0 1 substr blank? else false end
+    if 1 over length 1- substr trim-left end ;
 : trim-right ( s -- s )
-    dup length 0 > '( dup dup length 1- 1 substr blank? ) '( false ) if
-    '( 0 over length 1- substr trim-right ) '( ) if ;
+    dup length 0 > if dup dup length 1- 1 substr blank? else false end
+    if 0 over length 1- substr trim-right end ;
 : trim* ( s -- s )  trim-left trim-right ;
 
-:: join-rest ( v sep -- s )
-    v 0 get  v length 1  sep v '( sep v | sep concat v i get concat ) curry curry loop ;
-: join* ( v sep -- s )  over length 0 = '( 2drop "" ) '( join-rest ) if ;
+:: join* ( v sep -- s )
+    "" to out
+    0 v length for i =>
+        i 0 > if out sep concat to out end
+        out v i get concat to out
+    end
+    out ;
 
-:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  add  out ! ;
 :: split* ( s sep -- v )
-    [ ] <box> to out   0 <box> to start
-    s length sep length - 1+  0
-    '( i start @ >=  s i sep length substr sep =  and
-       '( out @  s start @  i start @ -  substr  add out !
-          i sep length + start ! ) when )
-    loop
-    out @  s start @ s length start @ - substr  add ;
+    [ ] to out   0 to start
+    0  s length sep length - 1+  for i =>
+        i start >=  s i sep length substr sep =  and
+        if
+            out  s start  i start -  substr  add to out
+            i sep length + to start
+        end
+    end
+    out  s start  s length start -  substr  add ;
 
-:: slice ( v lo hi -- w )  [ ]  hi lo  v '( v | v i get add ) curry  loop ;
-:: take ( v i out -- )  out @  v i @ get  add out !  1 i +! ;
-:: rest-of ( v i out -- )  out @  v i @ v length slice  concat  out ! ;
-:: merge ( a b -- c )
-    [ ] <box> to out   0 <box> to i   0 <box> to j
-    a i b j '( a i b j | i @ a length <  j @ b length <  and ) curry curry curry curry
-    a i b j out '( a i b j out |
-        b j @ get  a i @ get  <
-        b j out '( take ) curry curry curry
-        a i out '( take ) curry curry curry
-        if ) curry curry curry curry curry
-    while
-    a i out rest-of   b j out rest-of
-    out @ ;
+:: slice ( v lo hi -- w )
+    [ ] to w
+    lo hi for i => w v i get add to w end
+    w ;
+:: merge* ( a b -- c )
+    [ ] to out   0 to i   0 to j
+    while i a length <  j b length <  and =>
+        b j get  a i get  <
+        if
+            out b j get add to out   j 1+ to j
+        else
+            out a i get add to out   i 1+ to i
+        end
+    end
+    out  a i a length slice concat  b j b length slice concat ;
 : sort* ( v -- v )
-    dup length 2 <
-    '( )
-    '( dup 0 over length 2 / slice sort*  swap dup length 2 / over length slice sort*  merge )
-    if ;
+    dup length 2 < not if
+        dup 0 over length 2 / slice sort*  swap dup length 2 / over length slice sort*  merge*
+    end ;
 ```
