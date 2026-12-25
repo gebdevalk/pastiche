@@ -174,7 +174,9 @@ and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted
     union: Shape  circle num  square num  none ;
 
 A variant's kind may be the union itself, which makes trees: `union: Tree leaf num node Tree ;`.
-Variants are written without a capital; a capitalised word that is no type is refused.
+Variants are written without a capital; a capitalised word that is no type is refused. A
+variant that looks like a misspelled kind of the one before it (`note strr`) is accepted with
+a warning that says where.
 
 A variant has a value of a kind, or none. `Name.variant` makes one:
 `2 Shape.circle`, `Shape.none`. `match` takes a map from variants to quotations and runs the

@@ -126,6 +126,18 @@ fn publish(env: project.Env, uri: []const u8, src: []const u8) !void {
     defer r.close();
     const Diagnostic = struct { range: Range, severity: u8, source: []const u8, message: []const u8 };
     var list: std.ArrayList(Diagnostic) = .empty;
+    const path = try pathOf(env.a, uri);
+    for (r.machine.vm.warnings.items) |w| {
+        // those of a module it uses belong to that file
+        if (!std.mem.eql(u8, w.file, path)) continue;
+        const a, const b = wordAt(src, w.offset);
+        try list.append(env.a, .{
+            .range = .{ .start = position(src, a), .end = position(src, b) },
+            .severity = 2,
+            .source = "pastiche",
+            .message = w.message,
+        });
+    }
     if (r.failed) |f| {
         const a, const b = wordAt(src, @min(f.offset, src.len));
         try list.append(env.a, .{
