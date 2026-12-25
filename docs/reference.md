@@ -66,7 +66,7 @@ vectors and maps it never changes: each word gives a new one.
 | `subset?` | is all of the first in the second |
 | `members` | a vector of them, in no particular order |
 
-`map`, `filter` and `each` take vectors, so go through `members`: `s members sort '( . ) each`.
+`map`, `filter` and `each` take vectors, so go through `members`: `s members sort '. each`.
 
 ### Arrays and buffers
 
@@ -130,7 +130,7 @@ is, and Pastiche warns where the local is made.
 
 ## Quotations and control
 
-`'( ... )` holds code back; `call` runs it. A quotation reads the locals around it, with the
+`'( ... )` holds code back; `call` runs it, and `'word` is short for `'( word )`. A quotation reads the locals around it, with the
 value they had when it was made, and cannot set them. It names what it takes from the stack
 with a header, and `curry` puts a value in front of what it takes:
 

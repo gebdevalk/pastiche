@@ -176,7 +176,9 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
                 for (stack.items[0..height], 0..) |frame, at| {
                     if (!frame.armed) continue;
                     // the line that starts an arm stands at the arm's own place
+                    // an arrow after `for` or `while` is theirs, not an arm's
                     const starts = !ends and !divides and at == height - 1 and for (here) |p| {
+                        if (p.kind == .block_open or p.kind == .arms_open) break false;
                         if (p.kind == .arrow) break true;
                     } else false;
                     if (!starts) depth += 1;
@@ -231,6 +233,12 @@ test "blocks indent what is inside them" {
         \\        else
         \\            "b"
         \\        end
+        \\    end
+        \\    match
+        \\        :a v =>
+        \\            0 v for i =>
+        \\                i
+        \\            end
         \\    end
         \\    cond
         \\        true => 1

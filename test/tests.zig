@@ -631,6 +631,20 @@ test "for counts, by a step if given one" {
     try expectErr(error.UnknownWord, "i");
 }
 
+test "a tick makes a quotation of one word" {
+    try expectOut("6 [2 3] ", "[ 1 2 3 ] 0 '+ fold . [ 1 2 ] '1+ map .");
+    try expectOut("[1 4] ", ": sq dup * ; : f ( -- v ) [ 1 2 ] 'sq map ; f .");
+    // the word as it is when called, and a field or variant word too
+    try expectOut("[5] ", "struct: P x num ; [ #P{ 5 } ] '.x map .");
+    try expectOut("2 ", ": w 1 ; : f ( -- n ) 'w call ; : w 2 ; f .");
+    try expectOut("f ( -- Vec )\n", ": f [ 1 ] '1+ map ; type f");
+    try expectErr(error.UnknownWord, "'nosuch");
+    try expectErr(error.Syntax, "'if");
+    try expectErr(error.Syntax, ": f ( sum -- ) to sum 'sum drop ;");
+    try expectErr(error.Syntax, ": 'x 1 ;");
+    try expectErr(error.TypeMismatch, ": bad \"a\" '1+ call ;");
+}
+
 test "if, cond and while are blocks in the code around them" {
     try expectOut("a b ", ": f ( flag -- ) if \"a\" else \"b\" end print \" \" print ; true f false f");
     try expectOut("1 ", "true if 1 . end false if 2 . end");

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 16:13</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 16:43</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -195,7 +195,7 @@ Like vectors and maps it never changes: each word gives a new one.</p>
 </table>
 <p><code>map</code>, <code>filter</code> and <code>each</code> take
 vectors, so go through <code>members</code>:
-<code>s members sort '( . ) each</code>.</p>
+<code>s members sort '. each</code>.</p>
 <h3 id="arrays-and-buffers">Arrays and buffers</h3>
 <p>Both hold numbers of one size, side by side:
 <code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64</code>. A
@@ -340,10 +340,11 @@ warning.</p>
 reach where the local is, and Pastiche warns where the local is
 made.</p>
 <h2 id="quotations-and-control">Quotations and control</h2>
-<p><code>'( ... )</code> holds code back; <code>call</code> runs it. A
-quotation reads the locals around it, with the value they had when it
-was made, and cannot set them. It names what it takes from the stack
-with a header, and <code>curry</code> puts a value in front of what it
+<p><code>'( ... )</code> holds code back; <code>call</code> runs it, and
+<code>'word</code> is short for <code>'( word )</code>. A quotation
+reads the locals around it, with the value they had when it was made,
+and cannot set them. It names what it takes from the stack with a
+header, and <code>curry</code> puts a value in front of what it
 takes:</p>
 <pre><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
 [ 1 2 3 ] &#39;( x | x x * ) map .

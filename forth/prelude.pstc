@@ -30,9 +30,9 @@
 \ run quot on x, then put x back on top
 : keep  ( x quot -- x )         over >r call r> ;
 \ apply p and then q to the same x
-: bi    ( x p q -- px qx )  '( keep ) dip call ;
+: bi    ( x p q -- px qx )  'keep dip call ;
 \ apply p, q and r to the same x
-: tri   ( x p q r -- ... )      '( '( keep ) dip keep ) dip call ;
+: tri   ( x p q r -- ... )      '( 'keep dip keep ) dip call ;
 
 \ one more
 : 1+ 1 + ;
@@ -119,7 +119,7 @@
 : error?  ( x -- ? )  type-of :error = ;
 
 \ the items added up
-: sum     ( arr -- n )             0 '( + ) fold ;
+: sum     ( arr -- n )             0 '+ fold ;
 \ the numbers 0 to n-1
 :: iota   ( n -- vec )
     [ ] to out
