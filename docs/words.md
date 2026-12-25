@@ -151,6 +151,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `mark>array` | `( x ... kind -- array )` | what `#u8[ ... ]` runs |
 | `mark>buffer` | `( x ... kind -- buf )` | what `*u8[ ... ]` runs |
 | `mark>map` | `( k v ... -- map )` | keys and values since the mark |
+| `mark>one` | `( x -- x )` | check that a named field was given one value |
 | `mark>set` | `( x ... -- set )` | the values since the mark |
 | `mark>struct` | `( ... of -- struct )` | the fields since the mark |
 | `mark>vec` | `( ... -- vec )` | what was pushed since the mark |

@@ -44,6 +44,8 @@ const Item = struct {
     name: ?[]const u8 = null,
     /// which struct it is, when that is known
     of: ?*const records.Type = null,
+    /// in a struct literal, which field each value written is
+    order: []const Value = &.{},
     /// what every item of a vector is, when that is known
     elem: ?Kind = null,
 };
@@ -227,7 +229,7 @@ const Checker = struct {
             .kw => |k| .{ .ty = try c.fresh(.kw), .name = k },
             .@"error" => c.item(.@"error"),
             // `lit` is the variant, for a union
-            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type, .lit = r.tag },
+            .record => |r| .{ .ty = try c.fresh(.record), .of = r.type, .lit = r.tag, .order = r.values },
             .vec => |x| blk: {
                 var elem: ?Kind = null;
                 for (0..x.len) |i| {
@@ -606,6 +608,14 @@ const Checker = struct {
                 try c.push(out);
             },
             .open => try c.state.marks.append(c.a, c.state.stack.items.len),
+            .one => {
+                const mark = c.state.marks.pop() orelse return c.giveUp("a field without its mark");
+                if (c.state.stack.items.len != mark + 1) {
+                    if (c.loose) return c.giveUp("how many values a field is given is not known");
+                    c.why = "a named field takes one value";
+                    return error.Clash;
+                }
+            },
             .close_array, .close_buffer => {
                 _ = try c.popKind(.kw);
                 const mark = c.state.marks.pop() orelse return c.giveUp("`]` without its `[`");
@@ -694,16 +704,22 @@ const Checker = struct {
                 try c.push(.{ .ty = coll.ty, .of = coll.of });
             },
             .make => {
-                const t = (try c.pop()).of orelse return c.giveUp("a struct not named in the source");
+                const template = try c.pop();
+                const t = template.of orelse return c.giveUp("a struct not named in the source");
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("a struct takes from below its `{`");
                 const given = c.state.stack.items[mark..];
-                if (given.len != t.fields.len) {
+                const named = template.order.len > 0 or given.len == 0;
+                const wanted = if (named) template.order.len else t.fields.len;
+                if (given.len != wanted) {
                     if (c.loose) return c.giveUp("how many fields are given is not known");
                     c.why = try std.fmt.allocPrint(c.a, "{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
                     return error.Clash;
                 }
-                for (given, t.kinds) |x, k| if (fieldKind(k)) |kind| try c.need(x.ty, kind);
+                for (given, 0..) |x, i| {
+                    const at: usize = if (named) @intCast(template.order[i].int) else i;
+                    if (fieldKind(t.kinds[at])) |kind| try c.need(x.ty, kind);
+                }
                 c.state.stack.shrinkRetainingCapacity(mark);
                 var out = try c.item(.record);
                 out.of = t;
@@ -832,7 +848,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -847,7 +863,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark>array", .close_array }, .{ "mark>buffer", .close_buffer }, .{ "skip", .skip },
     .{ "get", .get },          .{ "add", .add },             .{ "remove", .remove },
     .{ "concat", .concat },
-    .{ "mark>struct", .make }, .{ "field", .field },
+    .{ "mark>struct", .make }, .{ "mark>one", .one }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "pop", .pop_last },  .{ "variant", .variant },
 });

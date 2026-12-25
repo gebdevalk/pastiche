@@ -77,6 +77,7 @@ const kernel = [_]Entry{
     .{ "mark>vec", "( ... -- vec )  what was pushed since the mark" },
     .{ "mark>map", "( k v ... -- map )  keys and values since the mark" },
     .{ "mark>struct", "( ... of -- struct )  the fields since the mark" },
+    .{ "mark>one", "( x -- x )  check that a named field was given one value" },
     .{ "field", "( struct key -- x )  a field of a struct" },
     .{ "random", "( -- r )  a fraction in [0, 1)" },
     .{ "seed", "( n -- )  the same n gives the same random numbers" },

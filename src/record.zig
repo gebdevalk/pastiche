@@ -105,6 +105,9 @@ pub const Type = struct {
     /// for a field or variant of kind `record`, the type it takes; null is this type
     /// itself. Declaring a name again leaves this as it was.
     of: []const ?*const Type = &.{},
+    /// for each field of a struct, what a literal leaving it out gets; null if it must
+    /// be given
+    defaults: []const ?Value = &.{},
 
     /// May field or variant `i` hold `v`?
     pub fn check(t: *const Type, i: usize, v: Value) error{ TypeMismatch, OutOfRange }!void {

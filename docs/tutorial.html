@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 15:46</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 15:56</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -404,6 +404,14 @@ n .pitch .  n .dur .
 n :pitch 72 assoc .  n .
 n type-of .</code></pre>
 <pre class="text"><code>60 1/4 #Note{72 1/4} #Note{60 1/4} :Note</code></pre>
+<p>A literal can name its fields instead, in any order. A field may then
+be left out if it has a default, written <code>= value</code> in the
+declaration, or if it is <code>any</code>, which is <code>nil</code>
+when not given. A literal is all names or all by position.</p>
+<pre class="forth"><code>struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+#Tone{ pitch: 60 } .
+#Tone{ tag: :mf  pitch: 62  dur: 1/2 } .</code></pre>
+<pre class="text"><code>#Tone{60 1/4 nil} #Tone{62 1/2 :mf}</code></pre>
 <p>Fields can be sized, as in Zig: <code>u7</code> holds 0 to 127, and a
 number that does not fit is refused when it is stored. <code>is</code>
 tests whether a value is of a type, or fits it.</p>
