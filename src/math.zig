@@ -93,7 +93,8 @@ fn constant(comptime x: f64) vm_mod.Prim {
 }
 
 fn exactRoot(x: u64) ?u64 {
-    const r = math.sqrt(x);
+    // sqrt gives a type half as wide, which its own square does not fit
+    const r: u64 = math.sqrt(x);
     return if (r * r == x) r else null;
 }
 

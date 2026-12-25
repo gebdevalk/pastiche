@@ -1374,3 +1374,14 @@ test "structs inside unions and structs" {
     // a copy in another thread is checked the same
     try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive { :note '( .pitch . ) :else '( drop ) } match wait");
 }
+
+test "square roots of large numbers" {
+    try expectOut("65536 3037000499 ", "use: math 4294967296 sqrt . 9223372030926249001 sqrt .");
+    try expectOut("true ", "use: math 9223372036854775807 sqrt 3037000499.0 > .");
+}
+
+test "a union may hold itself" {
+    const tree = "union: Tree leaf num node Tree ; ";
+    try expectOut("1 ", tree ++ ": depth ( t -- n ) { :leaf '( drop 0 ) :node '( depth 1+ ) } match ; 1 Tree.leaf Tree.node depth .");
+    try expectErr(error.TypeMismatch, tree ++ "5 Tree.node");
+}

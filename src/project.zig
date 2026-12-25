@@ -271,7 +271,12 @@ pub fn searchPath(env: Env, p: Project, how: enum { fetch, verify, as_is }) ![]c
             }
         }
         const sub = try read(env, folder);
-        try out.appendSlice(env.a, sub.source);
+        // projects may use one another: a folder counts once
+        for (sub.source) |s| {
+            for (out.items) |had| {
+                if (std.mem.eql(u8, had, s)) break;
+            } else try out.append(env.a, s);
+        }
         try queue.appendSlice(env.a, sub.deps);
     }
     return out.items;

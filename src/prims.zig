@@ -269,7 +269,8 @@ fn unionP(vm: *Vm) Error!void {
             try kinds.append(vm.a, kind);
             try of_types.append(vm.a, "");
             word = try vm.nextWordToken();
-        } else if (vm.structs.contains(word)) {
+        } else if (vm.structs.contains(word) or std.mem.eql(u8, word, name)) {
+            // a union may hold its own type: that is how trees are made
             try kinds.append(vm.a, .record);
             try of_types.append(vm.a, try vm.a.dupe(u8, word));
             word = try vm.nextWordToken();

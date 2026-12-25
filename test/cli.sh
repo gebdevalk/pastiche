@@ -176,4 +176,12 @@ printf 'c-function sys "" "system" ( str -- i32 ) "touch %s/ran-by-project" sys 
 (cd evil && check 'a project file cannot call C' 1 'only describes' "$pstc" run)
 check 'and did not' 1 '' test -e ran-by-project
 
+# projects that use one another share no module twice
+mkdir -p ring/a/src ring/b/src
+echo '{ :name "a" :deps [ { :name "b" :path "../b" } ] }' >ring/a/project.pstc
+echo '{ :name "b" :deps [ { :name "a" :path "../a" } ] }' >ring/b/project.pstc
+printf 'use: other\n: main other print cr ;\n' >ring/a/src/main.pstc
+echo ': other ( -- s ) "from b" ;' >ring/b/src/other.pstc
+(cd ring/a && check 'projects that use one another' 0 'modules checked' "$pstc" check)
+
 exit $failed
