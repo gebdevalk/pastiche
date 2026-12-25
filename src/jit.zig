@@ -41,6 +41,12 @@ const max_taken = 4;
 const max_depth = 20_000;
 const stack_len = 64 * 1024;
 const max_units = 64;
+/// room for the machine stack of native code, which sets how deep it may call
+const stack_bytes = 3 << 20;
+/// locals the compiler makes for itself in one body, to walk vectors with
+const max_hidden = 48;
+/// refs from here up are things known while compiling, below it cells of boxes
+const first_object = 128;
 
 /// A set of bits says which of some slots are flags; the others are whole numbers.
 const Kinds = u64;
@@ -86,6 +92,11 @@ pub const Unit = struct {
     cells: Kinds,
     nout: u32,
     out: Kinds,
+    /// which arguments are vectors, unpacked for the code, and which of those hold flags
+    vecs: Kinds,
+    vec_flags: Kinds,
+    /// how many calls deep it may go
+    depth: u32,
     deps: []const Dep,
     memory: Memory,
 };
@@ -141,6 +152,10 @@ pub fn call(vm: *Vm, w: *Word) bool {
     const slots = vm.jit_stack;
     var held: [max_slots]*Value = undefined;
     var ncells: u32 = 0;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var nvec: u32 = 0;
+    const vec_at = unit.nin + @popCount(unit.boxes);
     for (stack.items[base..], 0..) |v, i| {
         const flag = unit.in >> @intCast(i) & 1 != 0;
         if (unit.boxes >> @intCast(i) & 1 != 0) {
@@ -151,9 +166,19 @@ pub fn call(vm: *Vm, w: *Word) bool {
             slots[unit.nin + ncells] = raw(v.box.*, unit.cells >> @intCast(ncells) & 1 != 0) orelse return false;
             held[ncells] = v.box;
             ncells += 1;
+        } else if (unit.vecs >> @intCast(i) & 1 != 0) {
+            if (v != .vec) return false;
+            const holds = unit.vec_flags >> @intCast(i) & 1 != 0;
+            var flags = holds;
+            const items = (unpack(arena.allocator(), v.vec, &flags) catch return false) orelse return false;
+            if (flags != holds) return false;
+            slots[i] = 0;
+            slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(items.ptr));
+            slots[vec_at + 2 * nvec + 1] = @intCast(items.len);
+            nvec += 1;
         } else slots[i] = raw(v, flag) orelse return false;
     }
-    const depth = @min(max_depth, vm.frames.capacity - vm.frames.items.len);
+    const depth = @min(unit.depth, vm.frames.capacity - vm.frames.items.len);
     if (unit.enter(slots.ptr, slots.ptr + slots.len, depth, unit.entry) != 0) {
         // not tried again: a word that gives up deep down would do so over and over
         w.jit = .{ .never = code };
@@ -231,7 +256,7 @@ const Each = struct {
     /// Run it on what has been put in the first slots; null if it gave up.
     fn run(e: Each) ?i64 {
         for (e.captured, e.given..) |v, i| e.slots[i] = raw(v, v == .boolean).?;
-        if (e.unit.enter(e.slots.ptr, e.slots.ptr + e.slots.len, max_depth, e.unit.entry) != 0) return null;
+        if (e.unit.enter(e.slots.ptr, e.slots.ptr + e.slots.len, e.unit.depth, e.unit.entry) != 0) return null;
         return e.slots[0];
     }
 
@@ -441,7 +466,7 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     @memset(outer[n + m ..][0..n], 0);
     const first = c.jobs.items[0];
     const run: Trampoline = @ptrCast(memory.ptr);
-    if (run(slots.ptr, slots.ptr + slots.len, max_depth, memory.ptr + first.at) != 0) return false;
+    if (run(slots.ptr, slots.ptr + slots.len, c.deepest(), memory.ptr + first.at) != 0) return false;
 
     const nout = first.nout.?;
     if (base + nout > stack.capacity) return false;
@@ -478,12 +503,13 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },  .{ "-", .sub },      .{ "*", .mul },    .{ "/", .div },
     .{ "mod", .mod }, .{ "=", .eq },      .{ "<", .lt },     .{ "and", .@"and" },
     .{ "or", .@"or" }, .{ "not", .not },  .{ "dup", .dup },  .{ "drop", .drop },
     .{ "swap", .swap }, .{ "over", .over },   .{ "@", .fetch },  .{ "!", .store },
+    .{ "curry", .curry }, .{ "length", .length },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -507,6 +533,22 @@ const Job = struct {
     tails: std.ArrayList(usize) = .empty,
 };
 
+/// A value captured by a quotation, kept in a local.
+const Cap = struct { local: u32, flag: bool };
+const Quote = struct { code: *const Code, caps: []const Cap };
+/// A vector not built: where its items come from, and what is done to each.
+const Stream = struct {
+    source: union(enum) {
+        /// the numbers below what the local holds
+        count: u32,
+        /// an argument: a local with the address of its items, one with how many
+        array: struct { ptr: u32, len: u32, flag: bool },
+    },
+    stages: []const Stage,
+};
+const Stage = struct { filter: bool, quote: Quote };
+const Object = union(enum) { quote: Quote, stream: Stream };
+
 /// What the code called from outside has that a word it calls has not: boxes, and for a
 /// block, names that live on after it.
 const Root = struct {
@@ -520,6 +562,9 @@ const Root = struct {
     local_flags: u32 = 0,
     ncells: u32 = 0,
     cell_flags: Kinds = 0,
+    nvec: u32 = 0,
+    vecs: Kinds = 0,
+    vec_flags: Kinds = 0,
 };
 
 const Boxes = [max_slots]u8;
@@ -544,6 +589,14 @@ const Compiler = struct {
     bails: std.ArrayList(usize) = .empty,
     /// calls, and which job each goes to
     calls: std.ArrayList(struct { at: usize, job: usize }) = .empty,
+    objects: std.ArrayList(Object) = .empty,
+    /// the largest frame of any job, in words
+    frame_words: u32 = 0,
+
+    /// How many calls deep the code may go without running off the machine stack.
+    fn deepest(c: *const Compiler) u32 {
+        return @min(max_depth, stack_bytes / (8 * (c.frame_words + 2)));
+    }
 
     // ---- bytes ----
 
@@ -624,10 +677,15 @@ const Compiler = struct {
         local_flags: u32 = 0,
         local_box: [max_names]u8 = @splat(0),
         nlocals: u32,
+        /// words of the frame: those known at the start, and then the hidden ones
         frame: u32,
+        /// where the frame's size is written, to be filled in at the end
+        sizes: std.ArrayList(usize) = .empty,
         root: ?*const Root,
         now: ?Shape,
         max: u32 = 0,
+        /// how deep we are in words put in place
+        inlined: u32 = 0,
     };
 
     /// Join what is known here with what is known at op `i`.
@@ -773,7 +831,11 @@ const Compiler = struct {
                 try c.load(x.d);
                 try c.store(try again(b, x));
             },
-            .drop => _ = try pop(b),
+            .drop => {
+                const x = try pop(b);
+                // what is never walked never runs its quotations, nor finds their errors
+                if (c.stream(x.box)) |s| if (s.stages.len != 0) return error.No;
+            },
             .swap => {
                 const y = try pop(b);
                 const x = try pop(b);
@@ -783,6 +845,21 @@ const Compiler = struct {
                 try c.slot(&.{ 0x48, 0x89, 0x8b }, x.d); // mov [x], rcx
                 _ = try again(b, y);
                 _ = try again(b, x);
+            },
+            .curry => {
+                const q = try c.popQuote(b);
+                const x = try popValue(b);
+                const at = try hidden(b);
+                try c.load(x.d);
+                try c.storeLocal(at);
+                const caps = try c.a.alloc(Cap, q.caps.len + 1);
+                caps[0] = .{ .local = at, .flag = x.flag };
+                @memcpy(caps[1..], q.caps);
+                try c.pushObject(b, .{ .quote = .{ .code = q.code, .caps = caps } });
+            },
+            .length => {
+                const s = try c.popStream(b);
+                try c.loop(b, s, null);
             },
             .over => {
                 const y = try pop(b);
@@ -794,14 +871,14 @@ const Compiler = struct {
             },
             .fetch => {
                 const box = try pop(b);
-                if (box.box == 0) return error.No;
+                if (box.box == 0 or box.box >= first_object) return error.No;
                 const k = box.box - 1;
                 try c.loadLocal(b.nlocals + k);
                 try c.store(try push(b, b.root.?.cell_flags >> @intCast(k) & 1 != 0));
             },
             .store => {
                 const box = try pop(b);
-                if (box.box == 0) return error.No;
+                if (box.box == 0 or box.box >= first_object) return error.No;
                 const k = box.box - 1;
                 const x = try popValue(b);
                 if (x.flag != (b.root.?.cell_flags >> @intCast(k) & 1 != 0)) return error.No;
@@ -809,6 +886,244 @@ const Compiler = struct {
                 try c.storeLocal(b.nlocals + k);
             },
         }
+    }
+
+    // ---- quotations and vectors ----
+
+    fn object(c: *Compiler, o: Object) Failed!u8 {
+        if (c.objects.items.len == 255 - first_object) return error.No;
+        try c.objects.append(c.a, o);
+        return @intCast(first_object + c.objects.items.len - 1);
+    }
+    fn stream(c: *const Compiler, ref: u8) ?Stream {
+        if (ref < first_object) return null;
+        return switch (c.objects.items[ref - first_object]) {
+            .stream => |s| s,
+            .quote => null,
+        };
+    }
+    fn popStream(c: *Compiler, b: *Body) Failed!Stream {
+        const x = try pop(b);
+        return c.stream(x.box) orelse error.No;
+    }
+    fn popQuote(c: *Compiler, b: *Body) Failed!Quote {
+        const x = try pop(b);
+        if (x.box < first_object) return error.No;
+        return switch (c.objects.items[x.box - first_object]) {
+            .quote => |q| q,
+            .stream => error.No,
+        };
+    }
+    /// A slot that stands for an object: nothing is in it when the code runs.
+    fn pushObject(c: *Compiler, b: *Body, o: Object) Failed!void {
+        const d = try push(b, false);
+        b.now.?.boxes[d] = try c.object(o);
+    }
+
+    fn hidden(b: *Body) Failed!u32 {
+        const known = if (b.root) |r| (if (r.region) 2 * b.nlocals + r.ncells else b.nlocals + r.ncells + 2 * r.nvec) else b.nlocals;
+        if (b.frame - known == max_hidden) return error.No;
+        b.frame += 1;
+        return b.frame - 1;
+    }
+
+    /// The library word that walks a vector, if `w` is still that.
+    fn walker(w: *const Word) ?Bulk {
+        if (w.impl != .code or w.jit != .bulk or w.jit.bulk.code != w.impl.code) return null;
+        return w.jit.bulk.kind;
+    }
+
+    fn walks(c: *Compiler, code: *const Code, deep: u32) bool {
+        if (deep == 6) return false;
+        for (code.ops) |op| switch (op) {
+            .call => |w| {
+                if (walker(w) != null or c.primOf(w) == .length) return true;
+                if (w.impl == .code and w.impl.code != code and c.walks(w.impl.code, deep + 1)) return true;
+            },
+            else => {},
+        };
+        return false;
+    }
+
+    /// Does the body end by making one number of a vector?
+    fn consumes(c: *Compiler, code: *const Code, deep: u32) bool {
+        if (deep == 6 or code.ops.len == 0) return false;
+        const w = switch (code.ops[code.ops.len - 1]) {
+            .call => |w| w,
+            else => return false,
+        };
+        if (walker(w)) |kind| return kind == .fold;
+        if (c.primOf(w) == .length) return true;
+        return w.impl == .code and c.consumes(w.impl.code, deep + 1);
+    }
+
+    /// Must `w` be put in place, so that the chain it is part of can be seen whole?
+    fn partOfChain(c: *Compiler, b: *const Body, w: *Word) Failed!bool {
+        if (w.impl != .code or !c.walks(w.impl.code, 0)) return false;
+        const n = (c.arity(w) catch |e| switch (e) {
+            error.No => return true,
+            error.OutOfMemory => return e,
+        }).in;
+        const s = b.now.?;
+        if (s.depth < n) return true;
+        for (s.boxes[s.depth - n .. s.depth]) |ref| if (ref != 0) return true;
+        return !c.consumes(w.impl.code, 0);
+    }
+
+    fn walk(c: *Compiler, b: *Body, kind: Bulk) Failed!void {
+        switch (kind) {
+            .iota => {
+                const n = try popNum(b);
+                const at = try hidden(b);
+                try c.load(n);
+                // more than a vector may hold is left to the interpreter to refuse
+                try c.bytes(&.{ 0x48, 0x3d }); // cmp rax
+                try c.imm32(max_items);
+                try c.bail(&.{ 0x0f, 0x8f }); // jg
+                try c.storeLocal(at);
+                try c.pushObject(b, .{ .stream = .{ .source = .{ .count = at }, .stages = &.{} } });
+            },
+            .map, .filter => {
+                const q = try c.popQuote(b);
+                const s = try c.popStream(b);
+                const stages = try c.a.alloc(Stage, s.stages.len + 1);
+                @memcpy(stages[0..s.stages.len], s.stages);
+                stages[s.stages.len] = .{ .filter = kind == .filter, .quote = q };
+                try c.pushObject(b, .{ .stream = .{ .source = s.source, .stages = stages } });
+            },
+            .fold => {
+                const q = try c.popQuote(b);
+                const init = try popValue(b);
+                const s = try c.popStream(b);
+                try c.loop(b, s, .{ .quote = q, .init = init });
+            },
+        }
+    }
+
+    /// Does the quotation end in a comparison? A first guess, verified like any other.
+    fn leavesFlag(c: *Compiler, code: *const Code, deep: u32) bool {
+        if (deep == 4 or code.ops.len == 0) return false;
+        const w = switch (code.ops[code.ops.len - 1]) {
+            .call => |w| w,
+            else => return false,
+        };
+        if (c.primOf(w)) |p| return p == .eq or p == .lt or (p == .not and code.ops.len > 1 and c.leavesFlag(&.{ .ops = code.ops[0 .. code.ops.len - 1], .nslots = 0 }, deep + 1));
+        if (w.sig) |s| return s.out.len == 1 and s.out[0] == .kind and s.out[0].kind == .bool;
+        return w.impl == .code and c.leavesFlag(w.impl.code, deep + 1);
+    }
+
+    /// The job for a quotation given `n` values, of which `flags` are flags.
+    fn quotation(c: *Compiler, q: Quote, n: u32, flags: Kinds, guess: bool) Failed!usize {
+        var in = flags;
+        for (q.caps, n..) |cap, i| if (cap.flag) {
+            in |= @as(u64, 1) << @intCast(i);
+        };
+        const nin: u32 = @intCast(n + q.caps.len);
+        if (nin > max_slots) return error.No;
+        for (c.jobs.items, 0..) |j, i| if (j.word == null and j.root == null and j.code == q.code and j.nin == nin and j.in == in) return i;
+        if (c.jobs.items.len == max_units) return error.No;
+        try c.jobs.append(c.a, .{ .word = null, .code = q.code, .nin = nin, .in = in, .nout = 1, .out = @intFromBool(guess) });
+        return c.jobs.items.len - 1;
+    }
+
+    /// Call a quotation whose values are in the slots from `d`, after putting what it
+    /// captured above them. Its result is left at `d`.
+    fn apply(c: *Compiler, b: *Body, q: Quote, job_at: usize, d: u32, n: u32) Failed!void {
+        const top = d + n + @as(u32, @intCast(q.caps.len));
+        if (top > max_slots) return error.No;
+        b.max = @max(b.max, top);
+        for (q.caps, d + n..) |cap, at| {
+            try c.loadLocal(cap.local);
+            try c.store(@intCast(at));
+        }
+        if (d != 0) try c.slot(&.{ 0x48, 0x8d, 0x9b }, d); // lea rbx, [rbx+d]
+        try c.calls.append(c.a, .{ .at = try c.jump(&.{0xe8}), .job = job_at });
+        if (d != 0) {
+            try c.bytes(&.{ 0x48, 0x8d, 0x9b }); // lea rbx, [rbx-d]
+            try c.imm32(-@as(i64, d) * 8);
+        }
+    }
+
+    fn increment(c: *Compiler, local_at: u32) Failed!void {
+        try c.loadLocal(local_at);
+        try c.bytes(&.{ 0x48, 0x83, 0xc0, 0x01 }); // add rax, 1
+        try c.storeLocal(local_at);
+    }
+
+    /// Walk a stream: fold it, or with no quotation count what comes out of it.
+    fn loop(c: *Compiler, b: *Body, s: Stream, fold: ?struct { quote: Quote, init: Item }) Failed!void {
+        const index = try hidden(b);
+        const item = try hidden(b);
+        const acc = try hidden(b);
+        // free slots, from the first above what stays on the stack
+        const d = b.now.?.depth;
+        if (d + 2 > max_slots) return error.No;
+        b.max = @max(b.max, d + 2);
+        var acc_flag = false;
+        if (fold) |f| {
+            acc_flag = f.init.flag;
+            try c.load(f.init.d);
+        } else try c.constant(0);
+        try c.storeLocal(acc);
+        try c.constant(0);
+        try c.storeLocal(index);
+
+        const top = c.out.items.len;
+        const limit = switch (s.source) {
+            .count => |n| n,
+            .array => |a| a.len,
+        };
+        try c.loadLocal(index);
+        try c.slot(&.{ 0x48, 0x3b, 0x84, 0x24 }, limit); // cmp rax, limit
+        const done = try c.jump(&.{ 0x0f, 0x8d }); // jge
+        var flag = false;
+        switch (s.source) {
+            .count => {},
+            .array => |a| {
+                flag = a.flag;
+                try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, a.ptr); // mov rcx, [rsp+ptr]
+                try c.bytes(&.{ 0x48, 0x8b, 0x04, 0xc1 }); // mov rax, [rcx+rax*8]
+            },
+        }
+        try c.store(d);
+
+        var skips: std.ArrayList(usize) = .empty;
+        for (s.stages) |stage| {
+            const j = try c.quotation(stage.quote, 1, @intFromBool(flag), stage.filter or c.leavesFlag(stage.quote.code, 0));
+            if (stage.filter) {
+                try c.load(d);
+                try c.storeLocal(item);
+            }
+            try c.apply(b, stage.quote, j, d, 1);
+            const out = c.jobs.items[j].out & 1 != 0;
+            if (stage.filter) {
+                if (!out) return error.No;
+                try c.load(d);
+                try c.bytes(&.{ 0x48, 0x85, 0xc0 }); // test rax, rax
+                try skips.append(c.a, try c.jump(&.{ 0x0f, 0x84 })); // jz
+                try c.loadLocal(item);
+                try c.store(d);
+            } else flag = out;
+        }
+        if (fold) |f| {
+            const flags = @as(u64, @intFromBool(acc_flag)) | @as(u64, @intFromBool(flag)) << 1;
+            const j = try c.quotation(f.quote, 2, flags, acc_flag);
+            try c.load(d);
+            try c.store(d + 1);
+            try c.loadLocal(acc);
+            try c.store(d);
+            try c.apply(b, f.quote, j, d, 2);
+            // what it leaves is what it is given next
+            if ((c.jobs.items[j].out & 1 != 0) != acc_flag) return error.No;
+            try c.load(d);
+            try c.storeLocal(acc);
+        } else try c.increment(acc);
+        for (skips.items) |at| c.patch(at, c.out.items.len);
+        try c.increment(index);
+        c.patch(try c.jump(&.{0xe9}), top);
+        c.patch(done, c.out.items.len);
+        try c.loadLocal(acc);
+        try c.store(try push(b, acc_flag));
     }
 
     /// Is the body short and made of primitives and words like itself, so that it can be
@@ -844,6 +1159,10 @@ const Compiler = struct {
                 try c.constant(@intFromBool(x));
                 try c.store(try push(b, true));
             },
+            .quot => |q| {
+                if (q.curried.len != 0) return error.No;
+                try c.pushObject(b, .{ .quote = .{ .code = q.code, .caps = &.{} } });
+            },
             else => return error.No,
         }
     }
@@ -853,7 +1172,7 @@ const Compiler = struct {
     fn extra(b: *const Body) struct { from: u32, len: u32 } {
         const root = b.root orelse return .{ .from = 0, .len = 0 };
         if (root.region) return .{ .from = 0, .len = 2 * b.nlocals + root.ncells };
-        return .{ .from = b.nlocals, .len = root.ncells };
+        return .{ .from = b.nlocals, .len = root.ncells + 2 * root.nvec };
     }
 
     fn leave(c: *Compiler, b: *Body, depth: u32) Failed!void {
@@ -862,19 +1181,36 @@ const Compiler = struct {
             try c.loadLocal(x.from + @as(u32, @intCast(k)));
             try c.store(depth + @as(u32, @intCast(k)));
         }
-        if (b.frame != 0) {
-            try c.bytes(&.{ 0x48, 0x81, 0xc4 }); // add rsp
-            try c.imm32(b.frame);
-        }
+        try c.bytes(&.{ 0x48, 0x81, 0xc4 }); // add rsp
+        try b.sizes.append(c.a, c.out.items.len);
+        try c.imm32(0);
         try c.bytes(&.{ 0x49, 0xff, 0xc5 }); // inc r13
     }
 
-    fn callOp(c: *Compiler, b: *Body, w: *Word, tail: bool, from: usize) Failed!void {
+    fn callOp(c: *Compiler, b: *Body, w: *Word, tail: bool, from: usize) (Failed)!void {
         if (c.primOf(w)) |p| {
             try c.depend(w);
             return c.prim(b, p);
         }
         if (w.impl != .code) return error.No;
+        if (walker(w)) |kind| {
+            try c.depend(w);
+            return c.walk(b, kind);
+        }
+        if (try c.partOfChain(b, w)) {
+            const code = w.impl.code;
+            // one with names of its own, or with blocks, is not put in place
+            if (code.nslots != 0 or b.inlined == 16) return error.No;
+            b.inlined += 1;
+            defer b.inlined -= 1;
+            try c.depend(w);
+            for (code.ops) |op| switch (op) {
+                .push => |v| try c.literal(b, v),
+                .call => |inner| try c.callOp(b, inner, false, from),
+                else => return error.No,
+            };
+            return;
+        }
         if (c.small(w.impl.code, 0)) {
             try c.depend(w);
             return c.inPlace(b, w.impl.code);
@@ -925,7 +1261,7 @@ const Compiler = struct {
             .shapes = try c.a.alloc(?Shape, ops.len + 1),
             .places = try c.a.alloc(usize, ops.len + 1),
             .nlocals = nlocals,
-            .frame = (if (root) |r| (if (r.region) 2 * nlocals + r.ncells else nlocals + r.ncells) else nlocals) * 8,
+            .frame = if (root) |r| (if (r.region) 2 * nlocals + r.ncells else nlocals + r.ncells + 2 * r.nvec) else nlocals,
             .root = root,
             .now = .{ .depth = nin, .kinds = c.jobs.items[j].in, .set = 0 },
             .max = nin,
@@ -936,6 +1272,15 @@ const Compiler = struct {
             b.local_known = r.local_set;
             b.local_flags = r.local_flags;
             b.local_box = r.local_box;
+            // the vectors among the arguments, as streams
+            var nvec: u32 = 0;
+            for (0..nin) |i| {
+                if (r.vecs >> @intCast(i) & 1 == 0) continue;
+                const at = nlocals + r.ncells + 2 * nvec;
+                const flag = r.vec_flags >> @intCast(i) & 1 != 0;
+                b.now.?.boxes[i] = try c.object(.{ .stream = .{ .source = .{ .array = .{ .ptr = at, .len = at + 1, .flag = flag } }, .stages = &.{} } });
+                nvec += 1;
+            }
         }
         @memset(b.shapes, null);
         @memset(b.places, std.math.maxInt(usize));
@@ -949,10 +1294,9 @@ const Compiler = struct {
         try c.imm32(0);
         try c.bytes(&.{ 0x4c, 0x39, 0xe0 }); // cmp rax, r12
         try c.bail(&.{ 0x0f, 0x87 }); // ja
-        if (b.frame != 0) {
-            try c.bytes(&.{ 0x48, 0x81, 0xec }); // sub rsp
-            try c.imm32(b.frame);
-        }
+        try c.bytes(&.{ 0x48, 0x81, 0xec }); // sub rsp
+        try b.sizes.append(c.a, c.out.items.len);
+        try c.imm32(0);
         const passed = extra(&b);
         for (0..passed.len) |k| {
             try c.load(nin + @as(u32, @intCast(k)));
@@ -1081,6 +1425,8 @@ const Compiler = struct {
             try c.bytes(&.{0xc3});
         }
         for (b.jumps.items) |x| c.patch(x.at, b.places[x.op]);
+        for (b.sizes.items) |at| std.mem.writeInt(i32, c.out.items[at..][0..4], @intCast(b.frame * 8), .little);
+        c.frame_words = @max(c.frame_words, b.frame);
         std.mem.writeInt(i32, c.out.items[room..][0..4], @intCast((b.max + passed.len) * 8), .little);
     }
 
@@ -1095,6 +1441,11 @@ const Compiler = struct {
     }
 
     fn setLocal(c: *Compiler, b: *Body, k: u32, v: Item) Failed!void {
+        // of the things known while compiling, only an argument's vector stays where it is
+        if (v.box >= first_object) {
+            const s = c.stream(v.box) orelse return error.No;
+            if (s.source != .array or s.stages.len != 0) return error.No;
+        }
         const bit = @as(u32, 1) << @intCast(k);
         // a local keeps one kind, and one box
         if (b.local_known & bit != 0 and ((b.local_flags & bit != 0) != v.flag or b.local_box[k] != v.box)) return error.No;
@@ -1135,7 +1486,7 @@ const Compiler = struct {
     }
 
     /// What calls the first job from outside.
-    fn unit(c: *Compiler, boxes: Kinds, cells: Kinds) Failed!?*const Unit {
+    fn unit(c: *Compiler, boxes: Kinds, cells: Kinds) Failed!?*Unit {
         const vm = c.vm;
         const memory = try c.install() orelse return null;
         try vm.jit_code.append(vm.a, memory);
@@ -1150,6 +1501,9 @@ const Compiler = struct {
             .cells = cells,
             .nout = first.nout.?,
             .out = first.out,
+            .vecs = 0,
+            .vec_flags = 0,
+            .depth = c.deepest(),
             // kept where the collector looks, so that a body compiled is not given to another
             .deps = try vm.a.dupe(Dep, c.deps.items),
             .memory = memory,
@@ -1165,6 +1519,8 @@ const Compiler = struct {
             c.out.clearRetainingCapacity();
             c.bails.clearRetainingCapacity();
             c.calls.clearRetainingCapacity();
+            c.objects.clearRetainingCapacity();
+            c.frame_words = 0;
             try c.bytes(&trampoline);
             for (c.jobs.items) |*x| x.tails.clearRetainingCapacity();
             var assumed: std.ArrayList(Kinds) = .empty;
@@ -1204,6 +1560,11 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
     for (items[items.len - nin ..], 0..) |v, i| switch (v) {
         .int => {},
         .boolean => in |= @as(u64, 1) << @intCast(i),
+        .vec => |x| {
+            root.vecs |= @as(u64, 1) << @intCast(i);
+            if (x.len != 0 and x.get(0) == .boolean) root.vec_flags |= @as(u64, 1) << @intCast(i);
+            root.nvec += 1;
+        },
         .box => |box| {
             boxes |= @as(u64, 1) << @intCast(i);
             const flag = switch (box.*) {
@@ -1218,8 +1579,11 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
         else => return null,
     };
     const job = try c.job(w, nin, in);
-    if (root.ncells != 0) c.jobs.items[job].root = &root;
+    if (root.ncells != 0 or root.nvec != 0) c.jobs.items[job].root = &root;
     try c.all();
 
-    return c.unit(boxes, root.cell_flags);
+    const made = try c.unit(boxes, root.cell_flags) orelse return null;
+    made.vecs = root.vecs;
+    made.vec_flags = root.vec_flags;
+    return made;
 }

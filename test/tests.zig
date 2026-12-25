@@ -1692,3 +1692,20 @@ test "iota, map, filter and fold run as one loop where the quotation allows" {
     try expectErr(error.DivideByZero, "200 iota '(1 swap /) map .");
     try expectOut("[1.5 2.5] ", "[ 0.5 1.5 ] '(1 +) map .");
 }
+
+test "a chain of vector words runs as one loop, across words" {
+    try expectOut("3333366666 ",
+        \\: doubled '(2 *) map ; : thirds '(3 mod 0 =) filter ;
+        \\: work 100000 iota doubled thirds sum ; work .
+    );
+    try expectOut("50 328350 ",
+        \\: a 100 iota '(1 +) map '(dup *) map '(2 mod 0 =) filter length ; a .
+        \\: c ( num -- num ) n => n iota '(x => x x *) map sum ; 100 c .
+    );
+    try expectOut("12 39800 0 ", ": d ( [num] -- num ) '(2 *) map sum ; [ 1 2 3 ] d . 200 iota d . [ ] d .");
+    try expectOut("49 ", ": k ( num -- num ) to n 101 iota '(n =) filter '(n *) map sum ; 7 k .");
+    // a vector that is kept is built as ever, and what is thrown away still fails
+    try expectOut("[0 2 4] ", ": g ( -- [num] ) 3 iota '(2 *) map ; g .");
+    try expectErr(error.DivideByZero, ": k 100 iota '(0 swap /) map drop ; k");
+    try expectErr(error.DivideByZero, ": l 100 iota '(50 - 1 swap /) map sum ; l .");
+}

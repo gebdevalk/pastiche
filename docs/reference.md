@@ -271,9 +271,18 @@ words that are the same. A `for` or `while` outside any definition is compiled t
 the same results and errors: when something is out of the ordinary, such as a number too
 large, the interpreter runs the code again from the start, and no box has been written to.
 
-`iota`, `map`, `filter` and `fold` (and so `sum`) each run as one native loop when the items
-are whole numbers or flags and the quotation is one that could be compiled. Otherwise the word
-runs as it is written in the library, to the same result.
+A chain of vector words runs as one loop that builds no vector, however long it is and
+however it is split into words:
+
+    : doubled  '(2 *) map ;
+    : thirds   '(3 mod 0 =) filter ;
+    : work     100000 iota doubled thirds sum ;
+
+It starts at `iota` or a vector argument, goes through any number of `map` and `filter`, and
+ends in `fold`, `sum` or `length`, inside a definition or a loop. The items must be whole
+numbers or flags and the quotations ones that could be compiled. Words with names of their own
+(`v =>`) or with blocks are not put into a chain. A vector that is kept, named, printed or
+returned is built step by step, each step a native loop, as is one outside a definition.
 
 Everything else is interpreted, as are tasks, the debugger and the profiler. So is a loop that
 hands a box to a word too large to be put in its place, and code where two names it uses hold
