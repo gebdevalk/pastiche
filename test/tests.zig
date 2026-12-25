@@ -93,7 +93,6 @@ test "quotations and control" {
     try expectOut("1 ", "true if 1 . end false if 2 . end");
     try expectOut("3 ", "0 <box> constant c 0 3 for _ => c @ 1 + c ! end c @ .");
     try expectOut("8 ", "5 '( 3 + ) curry call .");
-    try expectOut("14 8 ", "7 '( 1 + ) '( 2 * ) bi . .");
 }
 
 test "words" {
@@ -403,7 +402,6 @@ test "words that were never exercised" {
     try expectOut("3 2 1 ", "3 while dup 0 > => dup . 1 - end drop");
     try expectOut("", "0 while dup 0 > => dup . 1 - end drop");
     // dataflow
-    try expectOut("15 10 6 ", "5 '( 1 + ) '( 2 * ) '( 10 + ) tri . . .");
     // output words
     try expectOut("1 \n2 ", "1 . cr 2 .");
     try expectOut("A", "65 emit");
@@ -715,7 +713,7 @@ test "a definition that can never work is refused" {
 }
 
 test "what cannot be inferred still runs" {
-    try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup dip call ; type twice");
+    try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup call call ; type twice");
     try expectOut("1 ", ": f if 1 2 else 1 end ; false f .");
 }
 
@@ -1558,7 +1556,7 @@ test "a local that hides a built-in word is warned about" {
     // `to`, a quotation's header, and a word of the prelude
     try vm.eval(": g 1 to dup ;");
     try vm.eval(": h '( swap => swap ) drop ;");
-    try vm.eval(": kk 1 to keep ;");
+    try vm.eval(": kk 1 to nip ;");
     try testing.expectEqual(4, vm.warnings.items.len);
     // once a local, and not for names of one's own
     try vm.eval(": m 1 to dup 2 to dup ;");

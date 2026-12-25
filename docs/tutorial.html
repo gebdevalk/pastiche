@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 17:41</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:08</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -291,12 +291,9 @@ it was made. It cannot change them.</p>
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .</code></pre>
 <pre class="text"><code>[10 20 30] 105</code></pre>
-<p><code>curry</code> puts a value in front of a quotation, and
-<code>dip</code>, <code>keep</code> and <code>bi</code> rearrange the
-stack around one.</p>
-<pre class="forth"><code>5 &#39;( * ) curry to times5   6 times5 call .
-7 &#39;( 1 + ) &#39;( 2 * ) bi . .</code></pre>
-<pre class="text"><code>30 14 8</code></pre>
+<p><code>curry</code> puts a value in front of a quotation.</p>
+<pre class="forth"><code>5 &#39;( * ) curry to times5   6 times5 call .</code></pre>
+<pre class="text"><code>30</code></pre>
 <h2 id="text">Text</h2>
 <pre class="forth"><code>&quot;past&quot; &quot;iche&quot; concat .
 &quot;a,b,c&quot; &quot;,&quot; split .
