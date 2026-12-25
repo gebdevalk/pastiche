@@ -26,9 +26,6 @@ const table = [_]Entry{
     .{ "over", over },
     .{ "pick", pick },
     .{ "depth", depth },
-    .{ ">r", toR },
-    .{ "r>", fromR },
-    .{ "r@", fetchR },
     // arithmetic / logic
     .{ "+", add },
     .{ "-", sub },
@@ -55,7 +52,6 @@ const table = [_]Entry{
     .{ "false", pushFalse },
     // quotations / control
     .{ "call", call },
-    .{ "times", times },
     .{ "curry", curry },
     // strings
     .{ "length", length },
@@ -93,7 +89,7 @@ const table = [_]Entry{
     .{ "is-type?", isTypeP },
     // maps: they never change
     .{ ">map", toMap },
-    .{ "at", at },
+    .{ "at-or", atOr },
     .{ "keys", keys },
     // defining words
     .{ "define", define },
@@ -158,7 +154,6 @@ const immediates = [_]Entry{
     .{ "(", commentP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
-    .{ "::", colonColonP },
     .{ ";", semicolonP },
     .{ "to", localP },
     .{ "is", isP },
@@ -451,10 +446,7 @@ fn lineCommentP(vm: *Vm) Error!void {
     (vm.lex orelse return error.Syntax).skipLine();
 }
 fn colonP(vm: *Vm) Error!void {
-    try vm.startDef(false);
-}
-fn colonColonP(vm: *Vm) Error!void {
-    try vm.startDef(true);
+    try vm.startDef();
 }
 fn semicolonP(vm: *Vm) Error!void {
     try vm.endDef();
@@ -552,17 +544,6 @@ fn pick(vm: *Vm) Error!void { // ... n -- ... x   (0 pick == dup)
 }
 fn depth(vm: *Vm) Error!void {
     try vm.push(.{ .int = @intCast(vm.stack.items.len) });
-}
-fn toR(vm: *Vm) Error!void {
-    try vm.pushR(try vm.pop());
-}
-fn fromR(vm: *Vm) Error!void {
-    try vm.push(vm.rstack.pop() orelse return error.StackUnderflow);
-}
-fn fetchR(vm: *Vm) Error!void {
-    const n = vm.rstack.items.len;
-    if (n == 0) return error.StackUnderflow;
-    try vm.push(vm.rstack.items[n - 1]);
 }
 
 // ------------------------------------------------------ arithmetic/logic --
@@ -807,12 +788,6 @@ fn pushFalse(vm: *Vm) Error!void {
 
 fn call(vm: *Vm) Error!void {
     try vm.callValue(try vm.pop());
-}
-/// ( n quot -- )
-fn times(vm: *Vm) Error!void {
-    const q = try vm.popQuot();
-    const n = try vm.popInt();
-    try vm.repeat(n, q);
 }
 /// ( x quot -- quot' )   quot' pushes x, then runs quot
 fn curry(vm: *Vm) Error!void {
@@ -1209,12 +1184,11 @@ fn memP(vm: *Vm) Error!void {
     const heap = vm.heap orelse return error.Failed;
     try vm.push(.{ .int = @intCast(heap.used) });
 }
-/// ( map key -- val ? )  val is nil when the key is missing
-fn at(vm: *Vm) Error!void {
+/// ( map key default -- val )  the value under key, or default
+fn atOr(vm: *Vm) Error!void {
+    const default = try vm.pop();
     const k = try popKey(vm);
-    const found = (try popMap(vm)).get(k);
-    try vm.push(found orelse .nil);
-    try vm.push(.{ .boolean = found != null });
+    try vm.push((try popMap(vm)).get(k) orelse default);
 }
 /// ( map key -- map' )
 /// one side of every entry, as a vector

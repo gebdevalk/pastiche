@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html" aria-current="page">internals</a></nav>
-<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 17:27</p>
+<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 17:41</p>
 <h1 id="which-zig-could-be-written-in-pastiche">Which Zig could be
 written in Pastiche?</h1>
 <p>A trial, not a change: the candidates were written in
@@ -61,69 +61,62 @@ noise.</p>
 <td>1.5x</td>
 </tr>
 <tr class="even">
-<td><code>r@</code></td>
-<td></td>
-<td>21 ns</td>
-<td>36 ns</td>
-<td>1.7x</td>
-</tr>
-<tr class="odd">
 <td><code>not</code></td>
 <td>a boolean</td>
 <td>12 ns</td>
 <td>28 ns</td>
 <td>2.3x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>join</code></td>
 <td>10 short strings</td>
 <td>174 ns</td>
 <td>1.0 us</td>
 <td>6x</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>catch</code></td>
 <td>a value that is no error</td>
 <td>11 ns</td>
 <td>82 ns</td>
 <td>8x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>gcd</code></td>
 <td>1071 462</td>
 <td>21 ns</td>
 <td>238 ns</td>
 <td>11x</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>lcm</code></td>
 <td>1071 462</td>
 <td>23 ns</td>
 <td>375 ns</td>
 <td>17x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>split</code></td>
 <td>10 parts</td>
 <td>792 ns</td>
 <td>14 us</td>
 <td>17x</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>trim</code></td>
 <td>8 blanks</td>
 <td>41 ns</td>
 <td>1.9 us</td>
 <td>47x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>trim</code></td>
 <td>400 blanks</td>
 <td>1.2 us</td>
 <td>78 us</td>
 <td>64x</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>sort</code></td>
 <td>1000 numbers</td>
 <td>0.14 ms</td>
@@ -152,26 +145,21 @@ small cost, as clear or clearer</h3>
 <td>used everywhere, so 1.5x is felt</td>
 </tr>
 <tr class="even">
-<td><code>r@</code></td>
-<td><code>r&gt; dup &gt;r</code></td>
-<td></td>
-</tr>
-<tr class="odd">
 <td><code>cr</code></td>
 <td><code>10 emit</code></td>
 <td></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>ceiling</code> (math)</td>
 <td><code>negate floor negate</code></td>
 <td>not timed</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>trunc</code> (math)</td>
 <td>floor or ceiling by sign</td>
 <td>not timed</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pi</code> <code>tau</code> <code>e</code></td>
 <td>constants</td>
 <td><code>e</code> and <code>pi</code> lose nothing if written in
@@ -207,8 +195,7 @@ strings</td>
 </tr>
 <tr class="odd">
 <td><code>dup</code> <code>drop</code> <code>swap</code>
-<code>pick</code> <code>&gt;r</code> <code>call</code>
-<code>curry</code>, the blocks</td>
+<code>pick</code> <code>call</code> <code>curry</code>, the blocks</td>
 <td>the base the rest is built on</td>
 </tr>
 <tr class="even">
@@ -244,7 +231,7 @@ a quotation could not see the locals around it, and it took layers of
 <code>curry</code> to hand them in; that version was also 30 times
 slower than Zig. With loops that are part of the word, it is about as
 readable as its 12 lines of Zig:</p>
-<pre class="forth"><code>:: split* ( s sep -- v )
+<pre class="forth"><code>: split* ( s sep -- v )  s sep =&gt;
     [ ] to out   0 to start
     0  s length sep length - 1+  for i =&gt;
         i start &gt;=  s i sep length substr sep =  and
@@ -279,17 +266,16 @@ called.</li>
 </ul>
 <h2 id="recommendation">Recommendation</h2>
 <p>Keep the Zig. If the aim is more of the language in itself,
-<code>r@</code>, <code>cr</code>, <code>ceiling</code>,
-<code>trunc</code> and the constants are harmless to move, for hardly
-any gain. Closures, which this trial first recommended, are done. They
-do not change the speed verdict.</p>
+<code>cr</code>, <code>ceiling</code>, <code>trunc</code> and the
+constants are harmless to move, for hardly any gain. Closures, which
+this trial first recommended, are done. They do not change the speed
+verdict.</p>
 <h2 id="the-trial-code">The trial code</h2>
 <pre class="forth"><code>: over* ( a b -- a b a )  1 pick ;
-: r@*  ( -- x )  r&gt; dup &gt;r ;
 : cr*  ( -- )  10 emit ;
 : not* ( ? -- ? )  if false else true end ;
 : gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
-:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
+: lcm* ( a b -- l )  a b =&gt;  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
 : catch* ( x quot -- x&#39; )
     over type-of dup :error =
     if drop call else :ok = if 2drop else drop end end ;
@@ -303,7 +289,7 @@ do not change the speed verdict.</p>
     if 0 over length 1- substr trim-right end ;
 : trim* ( s -- s )  trim-left trim-right ;
 
-:: join* ( v sep -- s )
+: join* ( v sep -- s )  v sep =&gt;
     &quot;&quot; to out
     0 v length for i =&gt;
         i 0 &gt; if out sep concat to out end
@@ -311,7 +297,7 @@ do not change the speed verdict.</p>
     end
     out ;
 
-:: split* ( s sep -- v )
+: split* ( s sep -- v )  s sep =&gt;
     [ ] to out   0 to start
     0  s length sep length - 1+  for i =&gt;
         i start &gt;=  s i sep length substr sep =  and
@@ -322,11 +308,11 @@ do not change the speed verdict.</p>
     end
     out  s start  s length start -  substr  add ;
 
-:: slice ( v lo hi -- w )
+: slice ( v lo hi -- w )  v lo hi =&gt;
     [ ] to w
     lo hi for i =&gt; w v i get add to w end
     w ;
-:: merge* ( a b -- c )
+: merge* ( a b -- c )  a b =&gt;
     [ ] to out   0 to i   0 to j
     while i a length &lt;  j b length &lt;  and =&gt;
         b j get  a i get  &lt;

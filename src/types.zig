@@ -68,7 +68,6 @@ const Var = struct { parent: u32, kind: ?Kind };
 
 const State = struct {
     stack: std.ArrayList(Item) = .empty,
-    rstack: std.ArrayList(Item) = .empty,
     /// stack heights at each open `{`
     marks: std.ArrayList(usize) = .empty,
     /// how many of the inputs this path has taken
@@ -380,7 +379,6 @@ const Checker = struct {
     fn save(c: *Checker) Stop!struct { State, []Var } {
         return .{ .{
             .stack = try c.state.stack.clone(c.a),
-            .rstack = try c.state.rstack.clone(c.a),
             .marks = try c.state.marks.clone(c.a),
             .used = c.state.used,
         }, try c.a.dupe(Var, c.vars.items) };
@@ -421,7 +419,6 @@ const Checker = struct {
             c.unbind(vars);
             c.state = .{
                 .stack = try before.stack.clone(c.a),
-                .rstack = try before.rstack.clone(c.a),
                 .marks = try before.marks.clone(c.a),
                 .used = before.used,
             };
@@ -459,8 +456,8 @@ const Checker = struct {
         try c.level(&x, used);
         try c.level(&y, used);
         if (x.stack.items.len != y.stack.items.len) return c.giveUp("its branches leave different numbers of values");
-        if (x.rstack.items.len != y.rstack.items.len or x.marks.items.len != y.marks.items.len)
-            return c.giveUp("its branches leave `>r` or `{` differently");
+        if (x.marks.items.len != y.marks.items.len)
+            return c.giveUp("its branches leave `{` differently");
         // what both branches bound a variable to
         for (c.vars.items, 0..) |*v, i| {
             if ((i >= vars.len and !c.isInput(@intCast(i))) or v.parent != i or v.kind != null) continue;
@@ -519,14 +516,12 @@ const Checker = struct {
         try c.pass(body, 0);
         const after = c.state;
         const stack_kinds = try c.kinds(after.stack.items);
-        const rstack_kinds = try c.kinds(after.rstack.items);
         var local_kinds: std.ArrayList(?Kind) = .empty;
         for (locals) |x| try local_kinds.append(c.a, if (x) |item_| c.kindOf(item_.ty) else null);
         c.unbind(vars);
         c.state = before;
         try c.level(&c.state, after.used);
         try c.forget(c.state.stack.items, after.stack.items, stack_kinds);
-        try c.forget(c.state.rstack.items, after.rstack.items, rstack_kinds);
         for (locals, had, local_kinds.items) |*x, was, k| {
             const now = x.* orelse continue;
             var first = [_]Item{was orelse try c.item(null)};
@@ -570,7 +565,6 @@ const Checker = struct {
         }
         if (alone) c.state = .{ .used = before.used } else c.state = .{
             .stack = try before.stack.clone(c.a),
-            .rstack = try before.rstack.clone(c.a),
             .marks = try before.marks.clone(c.a),
             .used = before.used,
         };
@@ -630,9 +624,6 @@ const Checker = struct {
                 }
                 try c.push(held[count - 1]);
             },
-            .to_r => try c.state.rstack.append(c.a, try c.pop()),
-            .from_r => try c.push(c.state.rstack.pop() orelse return c.giveUp("`r>` without `>r`")),
-            .fetch_r => try c.push(c.state.rstack.getLastOrNull() orelse return c.giveUp("`r@` without `>r`")),
             // both sides alike
             .compare => {
                 const b = try c.pop();
@@ -651,12 +642,6 @@ const Checker = struct {
                 try c.push(.{ .ty = x.ty });
             },
             .call => try c.apply(try c.pop()),
-            .times => {
-                const body = try c.pop();
-                _ = try c.popKind(.num);
-                try c.need(body.ty, .quot);
-                try c.loop(null, .{ .quot = body });
-            },
             .curry => {
                 const q = try c.popKind(.quot);
                 const x = try c.pop();
@@ -910,15 +895,14 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, times, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
-    .{ "over", .over },        .{ "pick", .pick },           .{ ">r", .to_r },
-    .{ "r>", .from_r },        .{ "r@", .fetch_r },          .{ "<", .compare },
+    .{ "over", .over },        .{ "pick", .pick },           .{ "<", .compare },
     .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
     .{ "call", .call },
-    .{ "times", .times },         .{ "curry", .curry },
+    .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
     .{ "mark>array", .close_array }, .{ "mark>buffer", .close_buffer }, .{ "skip", .skip },
@@ -949,7 +933,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "fill!", "u n --" },        .{ "array+", "r r -- r" },   .{ "array*", "r n -- r" },
     .{ "members", "e -- v" },      .{ "intersect", "e e -- e" },  .{ "difference", "e e -- e" },
     .{ "subset?", "e e -- b" },    .{ "has?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
-    .{ "at", "m . -- . b" },       .{ "keys", "m -- v" },
+    .{ "at-or", "m . . -- ." },  .{ "keys", "m -- v" },
  .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
     .{ "write-file", "s s -- o" },   .{ "append-file", "s s -- o" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
