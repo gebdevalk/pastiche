@@ -7,6 +7,7 @@ const vm_mod = @import("vm.zig");
 const root = @import("root.zig");
 const prims = @import("prims.zig");
 const records = @import("record.zig");
+const arrays = @import("arrays.zig");
 const Heap = @import("heap.zig").Heap;
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -71,6 +72,15 @@ const Copier = struct {
                 const p = try c.a.create(vm_mod.Map);
                 p.* = out;
                 break :blk .{ .map = p };
+            },
+            .array => |x| .{ .array = try arrays.copy(c.a, x.*) },
+            // like a box: a new thread gets its own, and it is not for sending
+            .buffer => |x| blk: {
+                if (c.from == null) return error.TypeMismatch;
+                if (c.known(arrays.Array, x)) |p| break :blk .{ .buffer = p };
+                const p = try arrays.copy(c.a, x.*);
+                try c.note(x, p);
+                break :blk .{ .buffer = p };
             },
             .set => |s| blk: {
                 const members = try gpa.alloc(vm_mod.Map.Entry, s.count);

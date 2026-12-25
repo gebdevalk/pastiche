@@ -13,7 +13,7 @@ pub fn typeName(tag: anytype) []const u8 {
     return switch (tag) {
         inline else => |t| comptime blk: {
             const n = @tagName(t);
-            for ([_][]const u8{ "vec", "map", "set", "quot", "box" }) |c| {
+            for ([_][]const u8{ "vec", "map", "set", "quot", "box", "array", "buffer" }) |c| {
                 if (std.mem.eql(u8, c, n)) break :blk &[_]u8{std.ascii.toUpper(n[0])} ++ n[1..];
             }
             break :blk n;
@@ -33,6 +33,8 @@ pub const FieldKind = enum {
     set,
     quot,
     box,
+    array,
+    buffer,
     @"error",
     any,
     /// a union's variant that carries no value; not written
@@ -62,6 +64,8 @@ pub const FieldKind = enum {
             .set => v == .set,
             .quot => v == .quot,
             .box => v == .box,
+            .array => v == .array,
+            .buffer => v == .buffer,
             .@"error" => v == .@"error",
             .any => true,
             .none => false,

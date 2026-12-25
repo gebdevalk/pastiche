@@ -18,6 +18,7 @@ const prims = @import("prims.zig");
 const tasks_mod = @import("tasks.zig");
 const types = @import("types.zig");
 pub const records = @import("record.zig");
+const arrays = @import("arrays.zig");
 
 pub const Error = error{
     StackUnderflow,
@@ -63,6 +64,8 @@ pub const Value = union(enum) {
     vec: *const Vec,
     box: *Value,
     map: *const Map,
+    array: *const arrays.Array,
+    buffer: *arrays.Array,
     /// the members are the keys
     set: *const Map,
     record: *const records.Record,
@@ -170,6 +173,8 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             break :blk true;
         },
         .set => |x| b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
+        .array => |x| b == .array and x.same(b.array.*),
+        .buffer => |x| b == .buffer and b.buffer == x,
         .nil => b == .nil,
         .ok => b == .ok,
     };
@@ -298,7 +303,7 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
-pub const Brace = union(enum) { vec, map, set, record: *const records.Type };
+pub const Brace = union(enum) { vec, array: records.FieldKind, buffer: records.FieldKind, map, set, record: *const records.Type };
 
 pub const TypeSource = struct { name: []const u8, text: []const u8 };
 
@@ -1073,6 +1078,11 @@ pub const Vm = struct {
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
         // `#note{` opens a struct
+        // `#u8[` opens an array, `*u8[` a buffer
+        if (w.len > 2 and (w[0] == '#' or w[0] == '*') and w[w.len - 1] == '[') {
+            const elem = arrays.elementKind(w[1 .. w.len - 1]) orelse return error.UnknownWord;
+            return self.openBrace(if (w[0] == '#') .{ .array = elem } else .{ .buffer = elem });
+        }
         if (w.len > 2 and w[0] == '#' and w[w.len - 1] == '{') {
             const t = self.structs.get(w[1 .. w.len - 1]) orelse return error.UnknownWord;
             if (t.is_union) return error.TypeMismatch;
@@ -1138,11 +1148,15 @@ pub const Vm = struct {
         const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
         if (self.braces.items.len <= floor) return error.Syntax;
         const b = self.braces.pop().?;
-        if ((b == .vec) == curly) return error.Syntax;
+        if ((b == .vec or b == .array or b == .buffer) == curly) return error.Syntax;
         const name = switch (b) {
             .vec => "mark>vec",
             .map => "mark>map",
             .set => "mark>set",
+            inline .array, .buffer => |elem, tag| name: {
+                try self.emit(.{ .push = .{ .kw = try self.intern(@tagName(elem)) } });
+                break :name "mark>" ++ @tagName(tag);
+            },
             .record => |t| name: {
                 // the declaration goes into the code, so declaring the name again
                 // leaves what is already compiled alone
@@ -1437,6 +1451,14 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeByte('}');
         },
         .kw => |k| try w.print(":{s}", .{k}),
+        inline .array, .buffer => |x, tag| {
+            try w.print("{c}{s}[", .{ @as(u8, if (tag == .array) '#' else '*'), @tagName(x.elem) });
+            for (0..x.len) |i| {
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, x.get(i), true, depth + 1);
+            }
+            try w.writeByte(']');
+        },
         .set => |s| {
             try w.writeAll("#{");
             var first = true;

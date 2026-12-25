@@ -33,6 +33,8 @@ file's `use:` and `in:` end with it.
 | `[ 1 2 3 ]` | `:Vec` | vector |
 | `{ :pitch 60 }` | `:Map` | keys and values in turn |
 | `#{ 60 64 67 }` | `:Set` | each value once, in no order |
+| `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed |
+| `*u8[ 0 0 ]` | `:Buffer` | the same, changed in place |
 | `'( dup * )` | `:Quot` | quotation |
 | `error.name` | `:error` | an error |
 | `ok` | `:ok` | done, with nothing to give |
@@ -61,6 +63,30 @@ vectors and maps it never changes: each word gives a new one.
 | `members` | a vector of them, in no particular order |
 
 `map`, `filter` and `each` take vectors, so go through `members`: `s members sort '( . ) each`.
+
+### Arrays and buffers
+
+Both hold numbers of one size, side by side: `i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64`.
+A `u8` takes one byte, where a vector spends sixteen or more on each item. An **array** never
+changes; a **buffer** is changed in place, like a box, so fill one and `freeze` it.
+
+| Word | |
+|---|---|
+| `#u8[ ... ]`, `*u8[ ... ]` | an array, a buffer, of the values |
+| `64 buffer f32` | a buffer of 64 zeros |
+| `v >array u8`, `>vec` | a vector's items as an array, and back |
+| `nth`, `length` | an item, how many |
+| `assoc` | a copy of an array with one item changed |
+| `skip` | an array without its first n, sharing the memory |
+| `array+`, `array*` | two arrays added, an array times a number: new arrays |
+| `set!`, `fill!` | change one item of a buffer, or all |
+| `thaw`, `freeze` | a buffer copied from an array, and the other way |
+
+A value that does not fit is refused, as in a struct field, and nothing is converted:
+`#f32[ 1.0 ]`, not `#f32[ 1 ]`. Sums and products that do not fit are `out of range` too.
+`array*` takes a whole number for whole-number arrays. An `f32` item keeps only 32 bits, so
+`0.1` comes back as `0.10000000149011612`. `map`, `filter` and `each` take vectors: go
+through `>vec`. Arrays can be sent to threads; buffers, like boxes, cannot.
 
 ## Words and locals
 
@@ -91,7 +117,7 @@ with a header, and `curry` puts a value in front of what it takes:
 ## Types
 
 Built-in types of single values have lowercase names (`i64`, `ratio`, `str`). Types that
-hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
+hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
 one by name.
 
 ### Structs
@@ -110,7 +136,7 @@ A field's kind is one of:
 | `ratio` | a fraction |
 | `num` | any of the above |
 | `bool str kw error` | a value of that type |
-| `Vec Map Set Quot Box` | the same; what holds other things has a capital |
+| `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
 | `any` | anything |
 
 A value is checked when it is stored: a number too big is `out of range`, another type is a
@@ -249,7 +275,7 @@ They talk by sending copies:
 `send ( id x )` puts x in a thread's mailbox, `receive` takes the oldest message and waits
 for one, `poll ( -- x ? )` does not wait, `self` and `parent` give numbers (the first thread
 is 0) and `wait ( id )` waits for a thread to end. Anything can be sent but quotations,
-words and boxes.
+words, boxes and buffers.
 
 A program ends when the first thread does, so `wait` for threads whose work you need. An
 error ends only its own thread and is printed. Two threads that each wait for the other hang.

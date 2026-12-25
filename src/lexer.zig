@@ -2,6 +2,7 @@
 //! single-character delimiter words. It gives no meaning to any of them: the
 //! compiler looks every word up in the current vocabularies.
 const std = @import("std");
+const arrays = @import("arrays.zig");
 const Allocator = std.mem.Allocator;
 
 pub const Token = union(enum) {
@@ -52,6 +53,16 @@ pub const Lexer = struct {
             var end = self.pos + 1;
             while (end < self.src.len and !isSpace(self.src[end]) and !isDelimiter(self.src[end])) end += 1;
             if (end < self.src.len and self.src[end] == '{') {
+                const start = self.pos;
+                self.pos = end + 1;
+                return .{ .word = self.src[start..self.pos] };
+            }
+        }
+        // `#u8[` opens an array and `*u8[` a buffer
+        if (c == '#' or c == '*') {
+            var end = self.pos + 1;
+            while (end < self.src.len and !isSpace(self.src[end]) and !isDelimiter(self.src[end])) end += 1;
+            if (end < self.src.len and self.src[end] == '[' and arrays.elementKind(self.src[self.pos + 1 .. end]) != null) {
                 const start = self.pos;
                 self.pos = end + 1;
                 return .{ .word = self.src[start..self.pos] };
