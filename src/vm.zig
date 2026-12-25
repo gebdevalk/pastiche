@@ -1515,9 +1515,41 @@ pub const Vm = struct {
         return self.top.find(name) != null;
     }
 
+    /// A local may take a built-in word's name, but the word is then out of reach, and code
+    /// that means it gets the value without a mistake to show for it.
+    fn warnIfHides(self: *Vm, name: []const u8, offset: usize) Error!void {
+        // the prelude is the built-ins' own
+        if (self.lex.?.static) return;
+        const word = self.kernel.words.get(name) orelse return;
+        if (word.seq != 0) return;
+        try self.warn(offset, try std.fmt.allocPrint(self.a, "the local `{s}` hides the built-in word `{s}`", .{ name, name }));
+    }
+
+    /// Refuse a number, a keyword or an error as a name: written in a program it would no
+    /// longer mean itself.
+    pub fn checkName(self: *Vm, name: []const u8) Error!void {
+        const value = std.fmt.parseInt(i64, name, 10) != error.InvalidCharacter or
+            rational.decimal(name) != null or rational.parse(name) != null or
+            (name.len > 1 and name[0] == ':') or (name.len > 6 and std.mem.startsWith(u8, name, "error."));
+        if (!value) return;
+        self.err_token = try std.fmt.allocPrint(self.a, "{s} is a value and cannot be a name", .{name});
+        return error.Syntax;
+    }
+
+    /// Say when a definition takes a built-in word's name.
+    pub fn warnIfReplaces(self: *Vm, name: []const u8, offset: usize) Error!void {
+        const lx = self.lex orelse return;
+        if (lx.static) return;
+        const word = self.kernel.words.get(name) orelse return;
+        if (word.seq != 0) return;
+        const does = if (self.current == self.kernel) "replaces" else "hides";
+        try self.warn(offset, try std.fmt.allocPrint(self.a, "`{s}` {s} the built-in word `{s}`", .{ name, does, name }));
+    }
+
     /// `to name`: set the local from the stack, declaring it the first time.
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
+        try self.checkName(name);
         const scope = self.currentScope();
         const own = scope.find(name);
         const borrowed = if (own) |i| borrowed: {
@@ -1534,6 +1566,7 @@ pub const Vm = struct {
             self.err_token = "to at the top of a loaded file";
             return error.Syntax;
         }
+        if (own == null) try self.warnIfHides(name, self.lex.?.tok_start);
         const idx = try scope.declare(self.a, name);
         if (self.builders.items.len == 0) {
             // top-level frame grows as locals are declared
@@ -1556,12 +1589,14 @@ pub const Vm = struct {
         const lx = self.lex.?;
         const start = lx.pos;
         var names: std.ArrayList([]const u8) = .empty;
+        var offsets: std.ArrayList(usize) = .empty;
         const found = while (try lx.next(self.a)) |t| {
             switch (t) {
                 .word => |w| {
                     if (std.mem.eql(u8, w, "|")) break true;
                     if (isHeaderStop(w)) break false;
                     try names.append(self.a, w);
+                    try offsets.append(self.a, lx.tok_start);
                 },
                 else => break false,
             }
@@ -1572,7 +1607,19 @@ pub const Vm = struct {
         }
         const scope = self.currentScope();
         var slots: std.ArrayList(u32) = .empty;
-        for (names.items) |n| try slots.append(self.a, try scope.declare(self.a, n));
+        for (names.items, offsets.items) |n, offset| {
+            errdefer lx.tok_start = offset;
+            try self.checkName(n);
+            // code with a `|` after it would otherwise be taken for names
+            for (n) |c| {
+                if (std.ascii.isAlphabetic(c) or c == '_' or c >= 0x80) break;
+            } else {
+                self.err_token = try std.fmt.allocPrint(self.a, "{s} before | is no name for a local", .{n});
+                return error.Syntax;
+            }
+            try self.warnIfHides(n, offset);
+            try slots.append(self.a, try scope.declare(self.a, n));
+        }
         var i = slots.items.len;
         while (i > 0) {
             i -= 1;
@@ -1604,6 +1651,8 @@ pub const Vm = struct {
         if (self.builders.items.len != 0) return error.Syntax;
         const at = self.lex.?.tok_start;
         const name = try self.nextWordToken();
+        try self.checkName(name);
+        try self.warnIfReplaces(name, self.lex.?.tok_start);
         const new = !self.current.words.contains(name);
         const word = try self.getOrCreateWord(name);
         const doc = help.region(self.lex.?.src, at);
@@ -1633,6 +1682,8 @@ pub const Vm = struct {
                 self.lex.?.skipPast(')');
                 break;
             }
+            try self.checkName(n);
+            try self.warnIfHides(n, self.lex.?.tok_start);
             try slots.append(self.a, try scope.declare(self.a, n));
         }
         var i = slots.items.len;
