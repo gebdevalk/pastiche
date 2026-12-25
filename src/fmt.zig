@@ -56,7 +56,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.kind = if (in_data) .data_open else .open;
                 } else if (is(w, &.{ "]", "}", ")" })) {
                     p.kind = .close;
-                } else if (!in_data and is(w, &.{ ":", "::", "struct", "union" })) {
+                } else if (!in_data and is(w, &.{ ":", "struct", "union" })) {
                     p.kind = .define;
                 } else if (!in_data and is(w, &.{ "match", "cond" })) {
                     p.kind = .arms_open;

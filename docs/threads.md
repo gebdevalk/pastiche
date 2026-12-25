@@ -55,12 +55,12 @@ false nil
 
 ## What a thread starts with
 
-The new thread gets a copy of every word, type, variable and value that its quotation uses,
+The new thread gets a copy of every word, type, box and value that its quotation uses,
 and everything those use, as they are at that moment.
 
 ```forth
-variable count  5 count !
-: bump ( -- )  1 count +! ;
+0 <box> constant count  5 count !
+: bump ( -- )  count @ 1 + count ! ;
 '( bump bump  parent count @ send ) thread to t
 receive . count @ . cr
 t wait
@@ -71,12 +71,12 @@ t wait
 ```
 
 The thread changed its own `count`. This one's stayed 5. The same holds the other way:
-redefining a word or setting a variable after `thread` does not reach a running thread.
+redefining a word or setting a box after `thread` does not reach a running thread.
 
-Locals are handed over the same way. Use `::` to name a word's inputs:
+Locals are handed over the same way. Name a word's inputs before `=>`:
 
 ```forth
-:: square-in-thread ( n -- sq )
+: square-in-thread ( n -- sq )  n =>
     '( parent n n * send ) thread to t
     receive
     t wait ;
@@ -123,7 +123,7 @@ Sending copies the whole value, so a very large one takes a moment.
 A thread that loops over its mail, and stops when told:
 
 ```forth
-:: serve ( -- )
+: serve ( -- )
     true to on
     while on =>
         receive to msg
@@ -149,7 +149,7 @@ add them up, or send something that says which is which.
 ```forth
 : part ( from -- sum )  1000 iota sum + ;
 4 iota '( n => '( parent n part send ) thread ) map to workers
-0  4 '( receive + ) times  . cr
+0  0 4 for _ => receive + end  . cr
 workers 'wait each
 ```
 

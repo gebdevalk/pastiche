@@ -17,7 +17,6 @@ figures are within a few nanoseconds of noise.
 | Word | Input | Zig | Pastiche | Slower by |
 |---|---|---|---|---|
 | `over` | | 17 ns | 25 ns | 1.5x |
-| `r@` | | 21 ns | 36 ns | 1.7x |
 | `not` | a boolean | 12 ns | 28 ns | 2.3x |
 | `join` | 10 short strings | 174 ns | 1.0 us | 6x |
 | `catch` | a value that is no error | 11 ns | 82 ns | 8x |
@@ -37,7 +36,6 @@ figures are within a few nanoseconds of noise.
 | Word | In Pastiche | Catch |
 |---|---|---|
 | `over` | `1 pick` | used everywhere, so 1.5x is felt |
-| `r@` | `r> dup >r` | |
 | `cr` | `10 emit` | |
 | `ceiling` (math) | `negate floor negate` | not timed |
 | `trunc` (math) | floor or ceiling by sign | not timed |
@@ -54,7 +52,7 @@ figures are within a few nanoseconds of noise.
 |---|---|
 | `vm`, `lexer`, `heap` | it is the machine |
 | `pvec`, `pmap`, `rational`, strings | raw memory and bits |
-| `dup` `drop` `swap` `pick` `>r` `call` `curry`, the blocks | the base the rest is built on |
+| `dup` `drop` `swap` `pick` `call` `curry`, the blocks | the base the rest is built on |
 | files, time, `read-line`, `exit` | system calls |
 | `tasks` | swapping stacks |
 | `types`, `pure`, `help` | reading compiled words and listing them |
@@ -78,7 +76,7 @@ slower than Zig. With loops that are part of the word, it is about as readable a
 of Zig:
 
 ```forth
-:: split* ( s sep -- v )
+: split* ( s sep -- v )  s sep =>
     [ ] to out   0 to start
     0  s length sep length - 1+  for i =>
         i start >=  s i sep length substr sep =  and
@@ -108,7 +106,7 @@ since, for the language as it now is.
 
 ## Recommendation
 
-Keep the Zig. If the aim is more of the language in itself, `r@`, `cr`, `ceiling`, `trunc` and
+Keep the Zig. If the aim is more of the language in itself, `cr`, `ceiling`, `trunc` and
 the constants are harmless to move, for hardly any gain. Closures, which this trial first
 recommended, are done. They do not change the speed verdict.
 
@@ -116,11 +114,10 @@ recommended, are done. They do not change the speed verdict.
 
 ```forth
 : over* ( a b -- a b a )  1 pick ;
-: r@*  ( -- x )  r> dup >r ;
 : cr*  ( -- )  10 emit ;
 : not* ( ? -- ? )  if false else true end ;
 : gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
-:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
+: lcm* ( a b -- l )  a b =>  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
 : catch* ( x quot -- x' )
     over type-of dup :error =
     if drop call else :ok = if 2drop else drop end end ;
@@ -134,7 +131,7 @@ recommended, are done. They do not change the speed verdict.
     if 0 over length 1- substr trim-right end ;
 : trim* ( s -- s )  trim-left trim-right ;
 
-:: join* ( v sep -- s )
+: join* ( v sep -- s )  v sep =>
     "" to out
     0 v length for i =>
         i 0 > if out sep concat to out end
@@ -142,7 +139,7 @@ recommended, are done. They do not change the speed verdict.
     end
     out ;
 
-:: split* ( s sep -- v )
+: split* ( s sep -- v )  s sep =>
     [ ] to out   0 to start
     0  s length sep length - 1+  for i =>
         i start >=  s i sep length substr sep =  and
@@ -153,11 +150,11 @@ recommended, are done. They do not change the speed verdict.
     end
     out  s start  s length start -  substr  add ;
 
-:: slice ( v lo hi -- w )
+: slice ( v lo hi -- w )  v lo hi =>
     [ ] to w
     lo hi for i => w v i get add to w end
     w ;
-:: merge* ( a b -- c )
+: merge* ( a b -- c )  a b =>
     [ ] to out   0 to i   0 to j
     while i a length <  j b length <  and =>
         b j get  a i get  <

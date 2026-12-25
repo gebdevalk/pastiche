@@ -1,9 +1,9 @@
 \ Prelude: everything that can be written in the language itself.
 \ The Zig kernel only provides what cannot be: the core stack words, the blocks
-\ and `times`, arithmetic, `<` and `=`, and the data types' primitives.
+\ arithmetic, `<` and `=`, and the data types' primitives.
 
-\ Stack words built from the kernel's dup drop swap over >r r>
-: rot   ( a b c -- b c a )  >r swap r> swap ;
+\ Stack words built from the kernel's dup drop swap over
+: rot  ( a b c -- b c a )  a b c =>  b c a ;
 
 \ Comparisons all derive from `<`, `=` and `not`
 : >   ( a b -- ? )  swap < ;
@@ -26,9 +26,9 @@
 : 3drop drop drop drop ;
 
 \ Factor-style dataflow combinators
-: dip   ( x quot -- x )         swap >r call r> ;
+: dip  ( x quot -- x )  x quot =>         quot call x ;
 \ run quot on x, then put x back on top
-: keep  ( x quot -- x )         over >r call r> ;
+: keep ( x quot -- x )  x quot =>         x quot call x ;
 \ apply p and then q to the same x
 : bi    ( x p q -- px qx )  'keep dip call ;
 \ apply p, q and r to the same x
@@ -49,36 +49,32 @@
 \ the smaller of two
 : min 2dup < if drop else nip end ;
 
-\ Boxes are the mutable cells. `variable` makes a word that pushes its box,
-\ and `@` `!` `+!` read and write it. Boxes are shared by reference, so they
+\ Boxes are the mutable cells. `0 <box> constant name` makes a named one,
+\ and `@` `!` read and write it. Boxes are shared by reference, so they
 \ are also how a quotation mutates state it closes over.
-\ add n to what a box holds
-: +!   ( n box -- )     swap over @ + swap ! ;
 \ print what a box holds
 : ?    ( box -- )       @ . ;
 
 \ `parse-name` reads the next token and `define` makes a word from a name and
 \ a quotation, so a defining word is a few lines of the language.
 : constant  ( n "name" -- )  parse-name swap '( ) curry define ;
-\ `variable name`: a box called name, holding 0
-: variable  ( "name" -- )    parse-name 0 <box> '( ) curry define ;
 
 \ Sequence combinators.
 
 \ run quot on every item
-:: each  ( arr quot -- )
+: each  ( arr quot -- )  arr quot =>
     0 arr length for i => arr i get quot call end ;
 
 \ Vectors never change, so what builds one keeps the latest in a local.
 
 \ a new vector of quot applied to each item
-:: map  ( vec quot -- vec' )
+: map  ( vec quot -- vec' )  vec quot =>
     [ ] to out
     0 vec length for i => vec i get quot call  out swap add to out end
     out ;
 
 \ the items for which quot leaves true
-:: filter  ( vec quot -- vec' )
+: filter  ( vec quot -- vec' )  vec quot =>
     [ ] to out
     0 vec length for i =>
         vec i get to x
@@ -87,18 +83,16 @@
     out ;
 
 \ combine the items, starting from init
-:: fold  ( arr init quot -- acc )
+: fold  ( arr init quot -- acc )  arr init quot =>
     init to acc
     0 arr length for i => acc arr i get quot call to acc end
     acc ;
 
 \ run quot ( key value -- ) for every entry of a map
-:: each-pair  ( m quot -- )
-    m keys  m quot '( k m quot =>  k  m k at drop  quot call ) curry curry  each ;
+: each-pair  ( m quot -- )  m quot =>
+    m keys  m quot '( k m quot =>  k  m k get  quot call ) curry curry  each ;
 
 \ Collections
-\ the value under key, or default
-: at-or   ( map key default -- v ) >r at r> swap if drop else nip end ;
 \ the first item
 : first   ( arr -- x )             0 get ;
 \ the last item
@@ -110,46 +104,46 @@
 \ the empty set
 : <set>  ( -- set )  #{ } ;
 \ the values, in the order of `keys`
-: values ( map -- vec )  dup keys swap '( swap over swap at drop nip ) curry map ;
+: values ( map -- vec )  m => m keys  '( k => m k get ) map ;
 \ s begins with prefix
 : starts-with? ( s prefix -- ? )
     over length over length <
-    if 2drop false else dup length >r swap 0 r> substr = end ;
+    if 2drop false else tuck 0 swap length substr = end ;
 \ is it an error, `error.name`
 : error?  ( x -- ? )  type-of :error = ;
 
 \ the items added up
 : sum     ( arr -- n )             0 '+ fold ;
 \ the numbers 0 to n-1
-:: iota   ( n -- vec )
+: iota   ( n -- vec )  n =>
     [ ] to out
     0 n for i => out i add to out end
     out ;
 
 \ rounding: `floor` towards minus infinity, `nearest` to the closest whole number
-: floor-mod ( a b -- r )  dup >r mod r@ + r> mod ;
+: floor-mod ( a b -- r )  a b =>  a b mod b + b mod ;
 \ the nearest whole number
 : nearest   ( x -- n )  1 2 ratio + floor ;
 
-: chars-at  ( s c -- arr )                  \ where the character c is in s
-    >r dup length iota swap r> '( i s c => s i 1 substr c = ) curry curry filter ;
+: chars-at ( s c -- arr )  s c =>                  \ where the character c is in s
+    s length iota  '( i => s i 1 substr c = ) filter ;
 \ a when the flag is true, else b
 : pick-one  ( ? a b -- a|b )   rot if drop else nip end ;
 
 \ Looking through and reshaping vectors. None of these changes the one it is given.
 
 \ the items in the opposite order
-:: reverse  ( vec -- vec' )
+: reverse  ( vec -- vec' )  vec =>
     vec length iota  '( k => vec  vec length 1 - k -  get ) map ;
 \ the first n items, or all there are
-:: take  ( vec n -- vec' )
+: take  ( vec n -- vec' )  vec n =>
     vec length n min iota  '( k => vec k get ) map ;
 \ all but the first item; empty stays empty
 : tail  ( vec -- vec' )  1 skip ;
 \ dequeue: the vector without its first item, and that item
 : deq  ( vec -- vec' x )  dup tail swap first ;
 \ where the first item that quot says true of is, or -1
-:: find-index  ( vec quot -- i )
+: find-index  ( vec quot -- i )  vec quot =>
     0 to k
     -1 to found
     while found 0 <  k vec length <  and =>
@@ -158,23 +152,23 @@
     end
     found ;
 \ the first item that quot says true of, or nil
-:: find  ( vec quot -- x )
+: find  ( vec quot -- x )  vec quot =>
     vec quot find-index to at-index
     at-index 0 < if nil else vec at-index get end ;
 \ is quot true of some item
 : any?  ( vec quot -- ? )  find-index 0 >= ;
 \ is quot true of every item
-:: all?  ( vec quot -- ? )
+: all?  ( vec quot -- ? )  vec quot =>
     vec  '( quot call not ) any?  not ;
 \ pairs of the items of a and b, as long as the shorter
-:: zip  ( a b -- vec )
+: zip  ( a b -- vec )  a b =>
     a length b length min iota  '( k => [ a k get  b k get ] ) map ;
 
 \ one map with the entries of both; b wins where both have a key
-:: merge  ( a b -- map )
+: merge  ( a b -- map )  a b =>
     a <box> to out
     b  '( k v => out @ k v assoc out ! ) each-pair
     out @ ;
 \ the map with quot applied to the value under key, which is nil if there is none
-:: update  ( map key quot -- map' )
-    map key  map key at drop  quot call  assoc ;
+: update  ( map key quot -- map' )  map key quot =>
+    map key  map key nil at-or  quot call  assoc ;

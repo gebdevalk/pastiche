@@ -140,11 +140,11 @@ leaves.
 25
 ```
 
-When shuffling the stack gets hard to follow, name the inputs with `::`, or name a value in
+When shuffling the stack gets hard to follow, name the inputs before `=>`, or name a value in
 the middle of a word with `to`.
 
 ```forth
-:: hypot2 ( a b -- n )  a a *  b b *  + ;
+: hypot2 ( a b -- n )  a b =>  a a *  b b *  + ;
 : average ( a b -- n )  + to total  total 2 ratio ;
 3 4 hypot2 .  3 4 average .
 ```
@@ -191,10 +191,10 @@ small middling large
 ```
 
 `for` counts, from a start up to a limit that is not included, and names the number.
-`+for` also takes a step, which may be negative. `times` runs a quotation a number of times.
+`+for` also takes a step, which may be negative. `_` names a number nobody reads.
 
 ```forth
-3 '( "la " print ) times cr
+0 3 for _ => "la " print end cr
 0 4 for i => i . end cr
 10 0 -3 +for i => i . end
 ```
@@ -229,7 +229,7 @@ One loop can go inside another, each with its own name.
 Because a block is part of the code around it, adding up needs nothing but a local:
 
 ```forth
-:: total ( v -- n )
+: total ( v -- n )  v =>
     0 to sum
     0 v length for i => sum v i get + to sum end
     sum ;
@@ -286,8 +286,8 @@ A quotation reads the locals around it, with the value they had when it was made
 change them.
 
 ```forth
-:: scale ( v k -- v' )  v '( k * ) map ;
-:: adder ( n -- quot )  '( n + ) ;
+: scale ( v k -- v' )  v k =>  v '( k * ) map ;
+: adder ( n -- quot )  n =>  '( n + ) ;
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .
 ```
@@ -332,7 +332,7 @@ pastiche ["a" "b" "c"] x-y-z trimmed|
 [ 1 2 3 ] to v
 v length .  v 0 get .  v last .  v sum . cr
 { :pitch 60 :dur 1/4 } to note
-note :pitch at . .
+note :pitch has? .  note :pitch get .
 note :vel 100 at-or .
 ```
 
@@ -341,7 +341,7 @@ note :vel 100 at-or .
 true 60 100
 ```
 
-`at` leaves the value and then whether the key was there, so the flag prints first.
+`at-or` gives the default when the key is missing, and `has?` asks whether it is there.
 
 Vectors and maps **never change**. `add`, `assoc`, `remove` and `pop` give a new one and
 leave the old one as it was. The new one shares most of the old, so this is cheap.
@@ -349,7 +349,7 @@ leave the old one as it was. The new one shares most of the old, so this is chea
 ```forth
 v 4 add . v . cr
 v 0 99 assoc . v . cr
-note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
+note :pitch 62 assoc :pitch get .  note :pitch get . cr
 [ 1 2 ] [ 3 4 ] concat .
 10 iota .
 ```
@@ -373,14 +373,14 @@ note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
 
 ## State
 
-When something really has to change, put it in a box. `@` reads it, `!` writes it and `+!`
-adds to it. `variable` makes a named box, `constant` a named value.
+When something really has to change, put it in a box. `@` reads it and `!` writes it.
+`constant` gives a value a name, and a box is a value, so `0 <box> constant` makes a named box.
 
 ```forth
-variable beats
+0 <box> constant beats
 120 constant tempo
 4 beats !
-2 beats +!
+beats @ 2 + beats !
 beats @ .  tempo .
 ```
 
@@ -391,7 +391,7 @@ beats @ .  tempo .
 A quotation can share a box with the words around it, which is how a loop collects a result:
 
 ```forth
-:: total ( v -- n )  0 <box> to acc  v '( acc +! ) each  acc @ ;
+: total ( v -- n )  v =>  0 <box> to acc  v '( x => acc @ x + acc ! ) each  acc @ ;
 [ 5 6 7 ] total .
 ```
 
@@ -485,7 +485,7 @@ cat ["ann" "bob"]
 A vector never changes, so keep the shorter one if you want the item gone:
 
 ```forth
-variable waiting  [ "ann" "bob" ] waiting !
+0 <box> constant waiting  [ "ann" "bob" ] waiting !
 waiting @ deq to who waiting !
 who print cr waiting @ . cr
 ```
@@ -631,7 +631,7 @@ error.invalid-number 0 12
 In a definition, `try` leaves the word at once when the top of the stack is an error.
 
 ```forth
-:: twice-of ( str -- n )  str str>int try  2 * ;
+: twice-of ( str -- n )  str =>  str str>int try  2 * ;
 "21" twice-of .  "x" twice-of .
 ```
 
@@ -676,8 +676,8 @@ another source file, found beside the file that loads it.
 that sleeps lets the others go on, so two voices keep their own time:
 
 ```forth
-'( 2 '( "kick " print 200 sleep ) times ) spawn
-'( 4 '( "hat " print 100 sleep ) times ) spawn
+'( 0 2 for _ => "kick " print 200 sleep end ) spawn
+'( 0 4 for _ => "hat " print 100 sleep end ) spawn
 run-tasks
 ```
 

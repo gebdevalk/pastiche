@@ -10,7 +10,7 @@
   "surroundingPairs": [["{", "}"], ["[", "]"], ["'(", ")"], ["\"", "\""]],
   "wordPattern": "[^\\s]+",
   "indentationRules": {
-    "increaseIndentPattern": "^\\s*::?\\s",
+    "increaseIndentPattern": "^\\s*:\\s",
     "decreaseIndentPattern": "^\\s*;"
   }
 }

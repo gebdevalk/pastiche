@@ -20,7 +20,6 @@ const Value = vm_mod.Value;
 const Error = vm_mod.Error;
 
 const stack_size = 1024;
-const rstack_size = 256;
 const marks_size = 64;
 const locals_size = 1024;
 const max_depth = 1024;
@@ -28,11 +27,10 @@ const max_depth = 1024;
 const slice = std.time.ns_per_ms;
 
 /// the parts of the VM each task has for itself
-const own = .{ "stack", "rstack", "marks", "ls", "fp", "frames" };
+const own = .{ "stack", "marks", "ls", "fp", "frames" };
 
 pub const Task = struct {
     stack: std.ArrayList(Value) = .empty,
-    rstack: std.ArrayList(Value) = .empty,
     marks: std.ArrayList(usize) = .empty,
     ls: std.ArrayList(Value) = .empty,
     fp: usize = 0,
@@ -60,7 +58,6 @@ pub fn spawn(vm: *Vm, q: *vm_mod.Closure) Error!void {
     const t = try vm.a.create(Task);
     t.* = .{};
     try t.stack.ensureTotalCapacityPrecise(vm.a, stack_size);
-    try t.rstack.ensureTotalCapacityPrecise(vm.a, rstack_size);
     try t.marks.ensureTotalCapacityPrecise(vm.a, marks_size);
     try t.ls.ensureTotalCapacityPrecise(vm.a, locals_size);
     try t.frames.ensureTotalCapacityPrecise(vm.a, max_depth);
@@ -159,7 +156,7 @@ pub fn runAll(vm: *Vm) Error!void {
         };
         if (done) {
             _ = vm.tasks.orderedRemove(next);
-            inline for (.{ "stack", "rstack", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
+            inline for (.{ "stack", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
             vm.a.destroy(t);
         }
     }
