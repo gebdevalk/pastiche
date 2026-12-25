@@ -28,7 +28,7 @@ file's `use:` and `in:` end with it.
 | Write | Type | |
 |---|---|---|
 | `42` `-7` | `:i64` | whole number |
-| `1/4` | `:ratio` | exact fraction |
+| `1/4` | `:r128` | exact fraction |
 | `0.5` | `:f64` | decimal; arithmetic with one gives one, `exact` makes a fraction |
 | `true` `false` | `:bool` | |
 | `"text"` | `:str` | |
@@ -152,7 +152,7 @@ handed to something, as to `map`.
 
 ## Types
 
-Built-in types of single values have lowercase names (`i64`, `ratio`, `str`). Types that
+Built-in types of single values have lowercase names (`i64`, `r128`, `str`). Types that
 hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
 one by name.
 
@@ -165,7 +165,7 @@ one by name.
 A literal gives the fields by position, or by name in any order. A field may be left out of
 a named one if it has a default or is `any`, which gets `nil`:
 
-    struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+    struct Tone  pitch u7  dur r64 = 1/4  tag any ;
     #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
     #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}
 
@@ -180,7 +180,8 @@ A field's kind is one of:
 | `i8 i16 i32 i64` | a whole number that fits in that many bits, signed |
 | `u4 u7 u8 u16 u32 u64` | one that is not negative and fits; `u7` is 0 to 127 |
 | `f32` `f64` | a decimal number |
-| `ratio` | a fraction |
+| `r64` | a fraction whose numerator and denominator each fit in 32 bits |
+| `r128` | any fraction: 64 bits for each |
 | `num` | any of the above |
 | `bool str kw error` | a value of that type |
 | `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
@@ -190,7 +191,7 @@ A field's kind is one of:
 A value is checked when it is stored: a number too big is `out of range`, another type is a
 `type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
 and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted either: an
-`f64` field wants `1.0`, a `ratio` field `1/1`. For now `f32` checks only the range.
+`f64` field wants `1.0`, an `r64` field `1/1`. For now `f32` checks only the range.
 
 `x is u7` asks the same question without storing. It works with every kind above, `word nil ok` and your own types.
 
@@ -249,7 +250,7 @@ must do what it says, and every caller is checked against it:
 
 | Written | Means |
 |---|---|
-| `num` `bool` `str` `kw` `ok` `error` | one value of that kind; `u7`, `i64`, `ratio` and the like are `num` |
+| `num` `bool` `str` `kw` `ok` `error` | one value of that kind; `u7`, `i64`, `r64` and the like are `num` |
 | `[x]` `#{x}` `<x>` `{k v}` | a vector, set, box or map of those |
 | `Vec` `Map` `Set` `Box` `Quot` `Array` `Buffer` | the same, contents not said |
 | `'(a -- b)` | a quotation that takes and leaves those |

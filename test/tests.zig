@@ -305,12 +305,12 @@ test "words defined in the language can run while compiling" {
 test "rationals" {
     // literals reduce, and a whole result is an int
     try expectOut("1/2 3/4 2/1 -1/2 ", "2/4 . 3/4 . 4/2 . 1/-2 .");
-    try expectOut(":ratio :ratio :i64 ", "1/2 type-of . 4/2 type-of . 4 type-of .");
+    try expectOut(":r128 :r128 :i64 ", "1/2 type-of . 4/2 type-of . 4 type-of .");
     // exact arithmetic, mixed with ints
     try expectOut("3/4 ", "1/4 1/2 + .");
     // a whole fraction stays a fraction, and equals the int of the same value
     try expectOut("1/1 true true ", "1/4 3/4 + . 4/2 2 = . 2 4/2 = .");
-    try expectOut(":ratio :i64 ", "1/2 1/2 + type-of . 1 1 + type-of .");
+    try expectOut(":r128 :i64 ", "1/2 1/2 + type-of . 1 1 + type-of .");
     try expectOut("1/4 ", "3/4 1/2 - .");
     try expectOut("3/8 ", "3/4 1/2 * .");
     try expectOut("3/2 ", "3/4 1/2 / .");
@@ -960,7 +960,7 @@ test "a tagged union is one of its variants, and match picks by it" {
 }
 
 test "struct fields may be named, and left out if they have a default" {
-    const n = "struct N  dur ratio = 1/4  pitch u7  tag any  set Map = { :a 1 } ; ";
+    const n = "struct N  dur r128 = 1/4  pitch u7  tag any  set Map = { :a 1 } ; ";
     try expectOut("#N{1/4 60 nil {:a 1}} ", n ++ "#N{ pitch: 60 } .");
     // any order, by position as before, and inside a definition
     try expectOut("#N{1/2 61 :x {}} #N{1/8 62 nil {}} ", n ++ "#N{ set: { } tag: :x pitch: 60 1+ dur: 1/2 } . #N{ 1/8 62 nil { } } .");
@@ -1247,7 +1247,7 @@ test "threads work on copies and answer by message" {
 }
 
 test "sized fields are checked when stored" {
-    const s = "struct N pitch u7 pan i8 gain f32 dur ratio ; ";
+    const s = "struct N pitch u7 pan i8 gain f32 dur r128 ; ";
     try expectOut("127 -128 1/4 :i64 ", s ++ "#N{ 127 -128 0.5 1/4 } dup .pitch . dup .pan . dup .dur . .pitch type-of .");
     try expectErr(error.OutOfRange, s ++ "#N{ 128 0 0.5 1/4 }");
     try expectErr(error.OutOfRange, s ++ "#N{ -1 0 0.5 1/4 }");
@@ -1488,7 +1488,7 @@ test "fractions have 64-bit parts and the stacks are larger" {
 }
 
 test "structs inside unions and structs" {
-    const types = "struct Note pitch u7 dur ratio ; struct Cue at i64 note Note ; union Event note Note cue Cue rest ; ";
+    const types = "struct Note pitch u7 dur r128 ; struct Cue at i64 note Note ; union Event note Note cue Cue rest ; ";
     try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note match :note => .pitch . :cue => drop else => drop end");
     try expectOut("62 ", types ++ "#Cue{ 0 #Note{ 62 1/8 } } .note .pitch .");
     try expectOut("true ", types ++ "#Note{ 60 1/4 } Event.note is Event .");
@@ -1757,5 +1757,10 @@ test "a ratio with a part beyond 32 bits is left to the interpreter" {
         \\2147483647/1 sq . 2147483646/1 1 a . 2147483647/1 1 a .
     );
     try expectOut("4/1 [3/2 5/2] ", ": k ( [num] -- [num] num ) '(1 +) map dup sum ; [ 1/2 3/2 ] k . .");
+}
+
+test "r64 holds a ratio whose parts fit in 32 bits, r128 any" {
+    try expectOut("true true false true :r128 ", "1/2 is r64 . 1/2 is r128 . 2147483648/1 is r64 . 2147483648/1 is r128 . 1/2 type-of .");
+    try expectErr(error.OutOfRange, "struct D d r64 ; #D{ 1/2 } drop #D{ 1/2147483648 }");
 }
 

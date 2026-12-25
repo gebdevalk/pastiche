@@ -76,7 +76,7 @@ const kernel = [_]Entry{
     .{ ">kw", "( str -- kw )  a string as a keyword" },
     .{ "kw>str", "( kw -- str )  a keyword as a string" },
     .{ "str-loose", "( s -- s' )  lower case without - _ or spaces, to compare names loosely" },
-    .{ "type-of", "( x -- kw )  :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name" },
+    .{ "type-of", "( x -- kw )  :i64 :r128 :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name" },
     .{ "is", "( x -- ? )  `x is Map`: whether x is of that type, or fits it: `200 is u7`" },
     .{ "is-type?", "( x kw -- ? )  what `is name` runs" },
     .{ ">map", "( vec -- map )  keys and values in turn" },

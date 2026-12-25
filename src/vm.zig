@@ -2141,7 +2141,7 @@ pub const Vm = struct {
                 self.def_sig = kept;
             },
             .comment => |c| if (c.meant and c.word.len > 0)
-                try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` is no type, so {s} is only a comment", .{ c.word, d.text })),
+                try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` is no type{s}, so {s} is only a comment", .{ c.word, if (std.mem.eql(u8, c.word, "ratio")) " (say r64 or r128)" else "", d.text })),
         };
         try self.defHeader();
     }

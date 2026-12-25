@@ -48,7 +48,7 @@ const names: std.StaticStringMap(Kind) = .initComptime(.{
     .{ "Array", .array },   .{ "Buffer", .buffer }, .{ "i8", .num },        .{ "i16", .num },
     .{ "i32", .num },       .{ "i64", .num },       .{ "u4", .num },        .{ "u7", .num },
     .{ "u8", .num },        .{ "u16", .num },       .{ "u32", .num },       .{ "u64", .num },
-    .{ "f32", .num },       .{ "f64", .num },       .{ "ratio", .num },
+    .{ "f32", .num },       .{ "f64", .num },       .{ "r64", .num },       .{ "r128", .num },
 });
 
 const Parser = struct {
@@ -198,6 +198,8 @@ pub fn parse(
             while (rest.next()) |w| if (names.has(w) or p.structs.contains(w)) {
                 p.meant = true;
             };
+            // what the two sizes of ratio were called
+            if (std.mem.eql(u8, p.bad, "ratio")) p.meant = true;
             return .{ .comment = .{ .word = p.bad, .meant = p.meant } };
         },
     };

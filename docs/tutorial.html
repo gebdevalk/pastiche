@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:58</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 21:32</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -191,7 +191,7 @@ have lowercase types; containers, and your own types, have a
 capital.</p>
 <pre class="forth"><code>42 type-of .  1/4 type-of .  &quot;hi&quot; type-of .  :pitch type-of .
 true type-of .  [ 1 2 ] type-of .</code></pre>
-<pre class="text"><code>:i64 :ratio :str :kw :bool :Vec</code></pre>
+<pre class="text"><code>:i64 :r128 :str :kw :bool :Vec</code></pre>
 <p><code>:pitch</code> is a keyword: a name that stands for itself.
 <code>true</code> and <code>false</code> come from comparisons such as
 <code>=</code>, <code>&lt;&gt;</code>, <code>&lt;</code>,
@@ -429,7 +429,7 @@ n type-of .</code></pre>
 be left out if it has a default, written <code>= value</code> in the
 declaration, or if it is <code>any</code>, which is <code>nil</code>
 when not given. A literal is all names or all by position.</p>
-<pre class="forth"><code>struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+<pre class="forth"><code>struct Tone  pitch u7  dur r64 = 1/4  tag any ;
 #Tone{ pitch: 60 } .
 #Tone{ tag: :mf  pitch: 62  dur: 1/2 } .</code></pre>
 <pre class="text"><code>#Tone{60 1/4 nil} #Tone{62 1/2 :mf}</code></pre>

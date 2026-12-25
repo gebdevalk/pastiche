@@ -111,7 +111,7 @@ true type-of .  [ 1 2 ] type-of .
 ```
 
 ```text
-:i64 :ratio :str :kw :bool :Vec
+:i64 :r128 :str :kw :bool :Vec
 ```
 
 `:pitch` is a keyword: a name that stands for itself. `true` and `false` come from
@@ -516,7 +516,7 @@ a default, written `= value` in the declaration, or if it is `any`, which is `ni
 given. A literal is all names or all by position.
 
 ```forth
-struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+struct Tone  pitch u7  dur r64 = 1/4  tag any ;
 #Tone{ pitch: 60 } .
 #Tone{ tag: :mf  pitch: 62  dur: 1/2 } .
 ```

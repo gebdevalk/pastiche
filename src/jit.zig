@@ -1171,7 +1171,7 @@ const Compiler = struct {
     fn check(c: *Compiler, k: records.FieldKind, ty: Ty) Failed!void {
         switch (k) {
             .any => {},
-            .ratio => if (ty != .ratio) return error.No,
+            .r64, .r128 => if (ty != .ratio) return error.No,
             .num => if (ty == .flag) return error.No,
             .bool => if (ty != .flag) return error.No,
             .f64 => if (ty != .float) return error.No,

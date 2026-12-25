@@ -225,7 +225,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |
 | `tuck` |  | copy the top item below the second |
 | `type` | `( -- )` | `type name` shows the inferred types of what a word takes and leaves |
-| `type-of` | `( x -- kw )` | :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name |
+| `type-of` | `( x -- kw )` | :i64 :r128 :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name |
 | `unbreak` | `( -- )` | `unbreak name` stops doing that |
 | `union` | `( -- )` | `union Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
 | `unuse:` | `( -- )` | `unuse: name` stops searching it |

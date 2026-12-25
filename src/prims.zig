@@ -259,6 +259,8 @@ fn kindLike(vm: *Vm, word: []const u8) ?[]const u8 {
             if (!std.ascii.isDigit(c)) break;
         } else return "a number's size, as in i64, u8 or f32";
     }
+    // what the two sizes of ratio were called
+    if (std.mem.eql(u8, word, "ratio")) return "r64 or r128";
     const low = std.ascii.lowerString(&buf, word);
     for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k == .none or k == .record) continue;
@@ -1361,7 +1363,7 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( x -- kw )  :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name
+/// ( x -- kw )  :i64 :r128 :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
     try vm.push(.{ .kw = try vm.intern(typeOfName(v)) });
@@ -1371,7 +1373,7 @@ fn typeOfName(v: Value) []const u8 {
         // a struct's type is its own name
         .record => |r| r.type.name,
         .int => "i64",
-        .rat => "ratio",
+        .rat => "r128",
         .float => "f64",
         .boolean => "bool",
         else => vm_mod.records.typeName(std.meta.activeTag(v)),

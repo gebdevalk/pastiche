@@ -1251,7 +1251,7 @@ fn valueKind(v: Value) ?Kind {
 
 fn fieldKind(k: records.FieldKind) ?Kind {
     return switch (k) {
-        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .ratio => .num,
+        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .r64, .r128 => .num,
         .bool => .bool,
         .str => .str,
         .kw => .kw,

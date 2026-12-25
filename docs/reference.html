@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:27</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:32</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -69,7 +69,7 @@ it.</p>
 </tr>
 <tr class="even">
 <td><code>1/4</code></td>
-<td><code>:ratio</code></td>
+<td><code>:r128</code></td>
 <td>exact fraction</td>
 </tr>
 <tr class="odd">
@@ -363,8 +363,8 @@ is part of the code around it: it can set that code's locals and use
 as to <code>map</code>.</p>
 <h2 id="types">Types</h2>
 <p>Built-in types of single values have lowercase names
-(<code>i64</code>, <code>ratio</code>, <code>str</code>). Types that
-hold other things have a capital: <code>Vec</code>, <code>Map</code>,
+(<code>i64</code>, <code>r128</code>, <code>str</code>). Types that hold
+other things have a capital: <code>Vec</code>, <code>Map</code>,
 <code>Set</code>, <code>Quot</code>, <code>Box</code>,
 <code>Array</code>, <code>Buffer</code>, and your own
 (<code>Note</code>). <code>type-of</code> gives a value's type as a
@@ -377,7 +377,7 @@ keyword (<code>:i64</code>, <code>:Note</code>), and
 <p>A literal gives the fields by position, or by name in any order. A
 field may be left out of a named one if it has a default or is
 <code>any</code>, which gets <code>nil</code>:</p>
-<pre><code>struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+<pre><code>struct Tone  pitch u7  dur r64 = 1/4  tag any ;
 #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
 #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}</code></pre>
 <p>A default is one value, such as <code>1/4</code>, <code>:mf</code>,
@@ -406,26 +406,30 @@ names are not mixed with positions.</p>
 <td>a decimal number</td>
 </tr>
 <tr class="even">
-<td><code>ratio</code></td>
-<td>a fraction</td>
+<td><code>r64</code></td>
+<td>a fraction whose numerator and denominator each fit in 32 bits</td>
 </tr>
 <tr class="odd">
+<td><code>r128</code></td>
+<td>any fraction: 64 bits for each</td>
+</tr>
+<tr class="even">
 <td><code>num</code></td>
 <td>any of the above</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>bool str kw error</code></td>
 <td>a value of that type</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>Vec Map Set Quot Box Array Buffer</code></td>
 <td>the same; what holds other things has a capital</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>any</code></td>
 <td>anything</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
 <code>struct Cue at i64 note Note ;</code>; declaring the name again
@@ -438,7 +442,7 @@ does not change what the field takes</td>
 The sizes are for stored data only: on the stack a whole number is an
 <code>i64</code> and a decimal an <code>f64</code>, so arithmetic needs
 no conversions. Nothing is converted either: an <code>f64</code> field
-wants <code>1.0</code>, a <code>ratio</code> field <code>1/1</code>. For
+wants <code>1.0</code>, an <code>r64</code> field <code>1/1</code>. For
 now <code>f32</code> checks only the range.</p>
 <p><code>x is u7</code> asks the same question without storing. It works
 with every kind above, <code>word nil ok</code> and your own types.</p>
@@ -504,7 +508,7 @@ and every caller is checked against it:</p>
 <td><code>num</code> <code>bool</code> <code>str</code> <code>kw</code>
 <code>ok</code> <code>error</code></td>
 <td>one value of that kind; <code>u7</code>, <code>i64</code>,
-<code>ratio</code> and the like are <code>num</code></td>
+<code>r64</code> and the like are <code>num</code></td>
 </tr>
 <tr class="even">
 <td><code>[x]</code> <code>#{x}</code> <code>&lt;x&gt;</code>
