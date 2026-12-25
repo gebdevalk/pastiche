@@ -16,6 +16,17 @@ pub const Error = error{ DivideByZero, OutOfRange };
 pub fn gcd(a: i128, b: i128) i128 {
     var x = if (a < 0) -a else a;
     var y = if (b < 0) -b else b;
+    // most fractions are small: dividing 64 bits costs a fraction of dividing 128
+    if (x >= 0 and y >= 0 and x <= std.math.maxInt(u64) and y <= std.math.maxInt(u64)) {
+        var u: u64 = @intCast(x);
+        var v: u64 = @intCast(y);
+        while (v != 0) {
+            const t = u % v;
+            u = v;
+            v = t;
+        }
+        return u;
+    }
     while (y != 0) {
         const t = @mod(x, y);
         x = y;
@@ -36,8 +47,13 @@ pub fn make(n: i128, d: i128) Error!Rat {
     }
     const g = gcd(num, den);
     if (g > 1) {
-        num = @divExact(num, g);
-        den = @divExact(den, g);
+        if (std.math.cast(i64, num) != null and std.math.cast(i64, den) != null) {
+            num = @divExact(@as(i64, @intCast(num)), @as(i64, @intCast(g)));
+            den = @divExact(@as(i64, @intCast(den)), @as(i64, @intCast(g)));
+        } else {
+            num = @divExact(num, g);
+            den = @divExact(den, g);
+        }
     }
     return .{
         .num = std.math.cast(i64, num) orelse return error.OutOfRange,

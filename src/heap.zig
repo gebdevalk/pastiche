@@ -62,6 +62,14 @@ const Chunk = struct {
     }
 };
 
+/// Clear a block eight bytes at a time. `@memset` becomes a byte at a time loop here,
+/// which cost a quarter of the time of code that allocates much.
+fn zero(p: []u8) void {
+    const words = @as([*]align(1) u64, @ptrCast(p.ptr))[0 .. p.len / 8];
+    for (words) |*w| @as(*volatile align(1) u64, w).* = 0;
+    for (p[words.len * 8 ..]) |*b| b.* = 0;
+}
+
 pub const Heap = struct {
     /// free blocks of each size, each holding the address of the next
     heads: [sizes.len]usize = @splat(0),
@@ -159,7 +167,7 @@ pub const Heap = struct {
         const c = h.spare orelse return h.newChunk(chunk_len, class);
         h.spare = c.next;
         // untouched slots are zero
-        @memset(c.bytes()[0..c.len], 0);
+        zero(c.bytes()[0..c.len]);
         c.* = .{ .base = c.base, .len = c.len, .class = class, .free = .initEmpty(), .mark = .initEmpty() };
         return c;
     }
@@ -180,7 +188,7 @@ pub const Heap = struct {
             h.heads[class] = @as(*const usize, @ptrFromInt(p)).*;
             // a block starts empty: an old address left in its unused part would keep what it names
             const block: [*]u8 = @ptrFromInt(p);
-            @memset(block[0..sizes[class]], 0);
+            zero(block[0..sizes[class]]);
             return block;
         }
         const c = if (h.open[class]) |c| c else blk: {

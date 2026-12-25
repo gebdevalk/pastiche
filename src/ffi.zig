@@ -9,6 +9,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
+const signature = @import("signature.zig");
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
 
@@ -46,6 +47,10 @@ const Floats = fn (i64, i64, i64, i64, i64, i64, f64, f64, f64, f64, f64, f64, f
 fn refuse(vm: *Vm, comptime why: []const u8, args: anytype) Error {
     vm.err_token = std.fmt.allocPrint(vm.a, why, args) catch return error.OutOfMemory;
     return error.Failed;
+}
+
+fn typeOf(c: Type) signature.T {
+    return .{ .kind = if (c == .str) .str else .num };
 }
 
 /// `c-function name "library" "symbol" ( types -- type )`. An empty library name is the
@@ -104,6 +109,15 @@ fn declare(vm: *Vm) Error!void {
         code.* = .{ .ops = ops, .nslots = 0 };
         word.impl = .{ .code = code };
     } else try vm.stub(word);
+    // the C types say what the word takes and leaves
+    const sig = try vm.a.create(signature.Sig);
+    const in = try vm.a.alloc(signature.T, args.items.len);
+    for (in, args.items) |*t, c| t.* = typeOf(c);
+    const out = try vm.a.alloc(signature.T, if (result == null) 0 else 1);
+    if (result) |r| out[0] = typeOf(r);
+    sig.* = .{ .in = in, .out = out, .text = try vm.a.dupe(u8, lx.src[from..lx.pos]) };
+    if (std.mem.lastIndexOfScalar(u8, sig.text, '(')) |i| sig.text = sig.text[i..];
+    word.sig = sig;
     word.pure = false;
     vm.noteDefined(word, try vm.a.dupe(u8, lx.src[from..lx.pos]));
     vm.said = lx.pos;

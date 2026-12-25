@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html" aria-current="page">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Words &middot; rendered 2026-12-25 18:08</p>
+<p class="stamp">Words &middot; rendered 2026-12-25 21:32</p>
 <h1 id="words">Words</h1>
 <p>Written by <code>docs/gen-words.py</code> from what <code>help</code>
 says.</p>
@@ -156,12 +156,12 @@ them</td>
 </tr>
 <tr class="odd">
 <td><code>&lt;=</code></td>
-<td><code>( a b -- ? )</code></td>
+<td><code>( a a -- bool )</code></td>
 <td>a is not greater than b</td>
 </tr>
 <tr class="even">
 <td><code>&lt;&gt;</code></td>
-<td><code>( a b -- ? )</code></td>
+<td><code>( a b -- bool )</code></td>
 <td>a and b differ</td>
 </tr>
 <tr class="odd">
@@ -171,7 +171,7 @@ them</td>
 </tr>
 <tr class="even">
 <td><code>&lt;map&gt;</code></td>
-<td><code>( -- map )</code></td>
+<td><code>( -- Map )</code></td>
 <td>an empty map</td>
 </tr>
 <tr class="odd">
@@ -181,7 +181,7 @@ them</td>
 </tr>
 <tr class="even">
 <td><code>&lt;set&gt;</code></td>
-<td><code>( -- set )</code></td>
+<td><code>( -- Set )</code></td>
 <td>the empty set</td>
 </tr>
 <tr class="odd">
@@ -191,13 +191,13 @@ them</td>
 </tr>
 <tr class="even">
 <td><code>&gt;</code></td>
-<td><code>( a b -- ? )</code></td>
+<td><code>( a a -- bool )</code></td>
 <td>Comparisons all derive from <code>&lt;</code>, <code>=</code> and
 <code>not</code></td>
 </tr>
 <tr class="odd">
 <td><code>&gt;=</code></td>
-<td><code>( a b -- ? )</code></td>
+<td><code>( a a -- bool )</code></td>
 <td>a is not less than b</td>
 </tr>
 <tr class="even">
@@ -232,7 +232,7 @@ them</td>
 </tr>
 <tr class="even">
 <td><code>?</code></td>
-<td><code>( box -- )</code></td>
+<td><code>( Box -- )</code></td>
 <td>Boxes are the mutable cells.
 <code>0 &lt;box&gt; constant name</code> makes a named one, and
 <code>@</code> <code>!</code> read and write it. Boxes are shared by
@@ -272,7 +272,7 @@ with a name</td>
 </tr>
 <tr class="odd">
 <td><code>all?</code></td>
-<td><code>( vec quot -- ? )</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
 <td>is quot true of every item</td>
 </tr>
 <tr class="even">
@@ -282,7 +282,7 @@ with a name</td>
 </tr>
 <tr class="odd">
 <td><code>any?</code></td>
-<td><code>( vec quot -- ? )</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
 <td>is quot true of some item</td>
 </tr>
 <tr class="even">
@@ -375,7 +375,7 @@ a word that calls C</td>
 </tr>
 <tr class="odd">
 <td><code>chars-at</code></td>
-<td><code>( s c -- arr )</code></td>
+<td><code>( str str -- [num] )</code></td>
 <td>where the character c is in s</td>
 </tr>
 <tr class="even">
@@ -406,7 +406,7 @@ the first true test</td>
 </tr>
 <tr class="odd">
 <td><code>constant</code></td>
-<td><code>( n "name" -- )</code></td>
+<td><code>( any "name" -- )</code></td>
 <td><code>parse-name</code> reads the next token and <code>define</code>
 makes a word from a name and a quotation, so a defining word is a few
 lines of the language.</td>
@@ -474,12 +474,12 @@ stops</td>
 </tr>
 <tr class="even">
 <td><code>each</code></td>
-<td><code>( arr quot -- )</code></td>
+<td><code>( [a] '(a --)</code></td>
 <td>run quot on every item</td>
 </tr>
 <tr class="odd">
 <td><code>each-pair</code></td>
-<td><code>( m quot -- )</code></td>
+<td><code>( {k v} '(k v --)</code></td>
 <td>run quot ( key value -- ) for every entry of a map</td>
 </tr>
 <tr class="even">
@@ -500,7 +500,7 @@ you save</td>
 </tr>
 <tr class="odd">
 <td><code>error?</code></td>
-<td><code>( x -- ? )</code></td>
+<td><code>( any -- bool )</code></td>
 <td>is it an error, <code>error.name</code></td>
 </tr>
 <tr class="even">
@@ -540,22 +540,22 @@ you save</td>
 </tr>
 <tr class="odd">
 <td><code>filter</code></td>
-<td><code>( vec quot -- vec' )</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
 <td>the items for which quot leaves true</td>
 </tr>
 <tr class="even">
 <td><code>find</code></td>
-<td><code>( vec quot -- x )</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
 <td>the first item that quot says true of, or nil</td>
 </tr>
 <tr class="odd">
 <td><code>find-index</code></td>
-<td><code>( vec quot -- i )</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
 <td>where the first item that quot says true of is, or -1</td>
 </tr>
 <tr class="even">
 <td><code>first</code></td>
-<td><code>( arr -- x )</code></td>
+<td><code>( [a] -- a )</code></td>
 <td>Collections the first item</td>
 </tr>
 <tr class="odd">
@@ -570,13 +570,13 @@ you save</td>
 </tr>
 <tr class="odd">
 <td><code>floor-mod</code></td>
-<td><code>( a b -- r )</code></td>
+<td><code>( num num -- num )</code></td>
 <td>rounding: <code>floor</code> towards minus infinity,
 <code>nearest</code> to the closest whole number</td>
 </tr>
 <tr class="even">
 <td><code>fold</code></td>
-<td><code>( arr init quot -- acc )</code></td>
+<td><code>( [a] b '(b a -- b)</code></td>
 <td>combine the items, starting from init</td>
 </tr>
 <tr class="odd">
@@ -648,7 +648,7 @@ string</td>
 </tr>
 <tr class="even">
 <td><code>iota</code></td>
-<td><code>( n -- vec )</code></td>
+<td><code>( num -- [num] )</code></td>
 <td>the numbers 0 to n-1</td>
 </tr>
 <tr class="odd">
@@ -679,7 +679,7 @@ string</td>
 </tr>
 <tr class="even">
 <td><code>last</code></td>
-<td><code>( arr -- x )</code></td>
+<td><code>( [a] -- a )</code></td>
 <td>the last item</td>
 </tr>
 <tr class="odd">
@@ -694,7 +694,7 @@ string</td>
 </tr>
 <tr class="odd">
 <td><code>lines</code></td>
-<td><code>( str -- vec )</code></td>
+<td><code>( str -- [str] )</code></td>
 <td>the lines of a text; a last newline ends the last line and starts no
 other</td>
 </tr>
@@ -720,7 +720,7 @@ other</td>
 </tr>
 <tr class="even">
 <td><code>map</code></td>
-<td><code>( vec quot -- vec' )</code></td>
+<td><code>( [a] '(a -- b)</code></td>
 <td>a new vector of quot applied to each item</td>
 </tr>
 <tr class="odd">
@@ -786,7 +786,7 @@ run the arm for the variant</td>
 </tr>
 <tr class="odd">
 <td><code>merge</code></td>
-<td><code>( a b -- map )</code></td>
+<td><code>( {k v} {k v} -- {k v} )</code></td>
 <td>one map with the entries of both; b wins where both have a key</td>
 </tr>
 <tr class="even">
@@ -801,7 +801,7 @@ run the arm for the variant</td>
 </tr>
 <tr class="even">
 <td><code>nearest</code></td>
-<td><code>( x -- n )</code></td>
+<td><code>( num -- num )</code></td>
 <td>the nearest whole number</td>
 </tr>
 <tr class="odd">
@@ -882,7 +882,7 @@ drop it</td>
 </tr>
 <tr class="even">
 <td><code>pick-one</code></td>
-<td><code>( ? a b -- a|b )</code></td>
+<td><code>( bool a a -- a )</code></td>
 <td>a when the flag is true, else b</td>
 </tr>
 <tr class="odd">
@@ -974,7 +974,7 @@ x</td>
 </tr>
 <tr class="even">
 <td><code>reverse</code></td>
-<td><code>( vec -- vec' )</code></td>
+<td><code>( [a] -- [a] )</code></td>
 <td>the items in the opposite order</td>
 </tr>
 <tr class="odd">
@@ -1061,7 +1061,7 @@ order</td>
 </tr>
 <tr class="odd">
 <td><code>starts-with?</code></td>
-<td><code>( s prefix -- ? )</code></td>
+<td><code>( str str -- bool )</code></td>
 <td>s begins with prefix</td>
 </tr>
 <tr class="even">
@@ -1098,7 +1098,7 @@ error.invalid-number</td>
 </tr>
 <tr class="even">
 <td><code>sum</code></td>
-<td><code>( arr -- n )</code></td>
+<td><code>( [num] -- num )</code></td>
 <td>the items added up</td>
 </tr>
 <tr class="odd">
@@ -1113,7 +1113,7 @@ error.invalid-number</td>
 </tr>
 <tr class="odd">
 <td><code>take</code></td>
-<td><code>( vec n -- vec' )</code></td>
+<td><code>( [a] num -- [a] )</code></td>
 <td>the first n items, or all there are</td>
 </tr>
 <tr class="even">
@@ -1170,7 +1170,7 @@ and leaves</td>
 <tr class="even">
 <td><code>type-of</code></td>
 <td><code>( x -- kw )</code></td>
-<td>:i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map
+<td>:i64 :r128 :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map
 :kw :word :nil, or a struct's name</td>
 </tr>
 <tr class="odd">
@@ -1191,7 +1191,7 @@ union and <code>Name.variant</code> words</td>
 </tr>
 <tr class="even">
 <td><code>update</code></td>
-<td><code>( map key quot -- map' )</code></td>
+<td><code>( {k v} k '(v -- v)</code></td>
 <td>the map with quot applied to the value under key, which is nil if
 there is none</td>
 </tr>
@@ -1207,7 +1207,7 @@ there is none</td>
 </tr>
 <tr class="odd">
 <td><code>values</code></td>
-<td><code>( map -- vec )</code></td>
+<td><code>( {k v} -- [v] )</code></td>
 <td>the values, in the order of <code>keys</code></td>
 </tr>
 <tr class="even">
@@ -1248,7 +1248,7 @@ leaves true</td>
 </tr>
 <tr class="odd">
 <td><code>zip</code></td>
-<td><code>( a b -- vec )</code></td>
+<td><code>( [a] [b] -- [Vec] )</code></td>
 <td>pairs of the items of a and b, as long as the shorter</td>
 </tr>
 <tr class="even">

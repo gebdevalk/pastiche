@@ -76,7 +76,7 @@ redefining a word or setting a box after `thread` does not reach a running threa
 Locals are handed over the same way. Name a word's inputs before `=>`:
 
 ```forth
-: square-in-thread ( n -- sq )  n =>
+: square-in-thread ( num -- num )  n =>
     '(parent n n * send) thread to t
     receive
     t wait ;

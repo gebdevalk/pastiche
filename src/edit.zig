@@ -122,12 +122,12 @@ pub fn edit(vm: *Vm) Error!void {
         } else if (w.impl == .prim or w.impl == .immediate) {
             return fail(vm, "{s} is built in", .{name});
         } else if (w.impl == .undefined) {
-            text = try std.fmt.allocPrint(vm.a, ": {s}  ( -- )\n    \n;\n", .{name});
+            text = try std.fmt.allocPrint(vm.a, ": {s}\n    \n;\n", .{name});
         } else return fail(vm, "no source for {s}", .{name});
     } else if (std.ascii.isUpper(name[0])) {
         // a capital is how a type of one's own is written
         text = try std.fmt.allocPrint(vm.a, "struct {s}  field num ;\n", .{name});
-    } else text = try std.fmt.allocPrint(vm.a, ": {s}  ( -- )\n    \n;\n", .{name});
+    } else text = try std.fmt.allocPrint(vm.a, ": {s}\n    \n;\n", .{name});
     if (again) text = vm.edit_text;
 
     const new = try inEditor(vm, text);

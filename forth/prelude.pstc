@@ -6,13 +6,13 @@
 : rot  ( a b c -- b c a )  a b c =>  b c a ;
 
 \ Comparisons all derive from `<`, `=` and `not`
-: >   ( a b -- ? )  swap < ;
+: >   ( a a -- bool )  swap < ;
 \ a and b differ
-: <>  ( a b -- ? )  = not ;
+: <>  ( a b -- bool )  = not ;
 \ a is not greater than b
-: <=  ( a b -- ? )  > not ;
+: <=  ( a a -- bool )  > not ;
 \ a is not less than b
-: >=  ( a b -- ? )  < not ;
+: >=  ( a a -- bool )  < not ;
 
 \ remove the second item
 : nip   swap drop ;
@@ -44,28 +44,28 @@
 \ and `@` `!` read and write it. Boxes are shared by reference, so they
 \ are also how a quotation mutates state it closes over.
 \ print what a box holds
-: ?    ( box -- )       @ . ;
+: ?    ( Box -- )       @ . ;
 
 \ `parse-name` reads the next token and `define` makes a word from a name and
 \ a quotation, so a defining word is a few lines of the language.
-: constant  ( n "name" -- )  parse-name swap '() curry define ;
+: constant  ( any "name" -- )  parse-name swap '() curry define ;
 
 \ Sequence combinators.
 
 \ run quot on every item
-: each  ( arr quot -- )  arr quot =>
+: each  ( [a] '(a --) -- )  arr quot =>
     0 arr length for i => arr i get quot call end ;
 
 \ Vectors never change, so what builds one keeps the latest in a local.
 
 \ a new vector of quot applied to each item
-: map  ( vec quot -- vec' )  vec quot =>
+: map  ( [a] '(a -- b) -- [b] )  vec quot =>
     [ ] to out
     0 vec length for i => vec i get quot call  out swap add to out end
     out ;
 
 \ the items for which quot leaves true
-: filter  ( vec quot -- vec' )  vec quot =>
+: filter  ( [a] '(a -- bool) -- [a] )  vec quot =>
     [ ] to out
     0 vec length for i =>
         vec i get to x
@@ -74,67 +74,67 @@
     out ;
 
 \ combine the items, starting from init
-: fold  ( arr init quot -- acc )  arr init quot =>
+: fold  ( [a] b '(b a -- b) -- b )  arr init quot =>
     init to acc
     0 arr length for i => acc arr i get quot call to acc end
     acc ;
 
 \ run quot ( key value -- ) for every entry of a map
-: each-pair  ( m quot -- )  m quot =>
+: each-pair  ( {k v} '(k v --) -- )  m quot =>
     m keys  m quot '(k m quot =>  k  m k get  quot call) curry curry  each ;
 
 \ Collections
 \ the first item
-: first   ( arr -- x )             0 get ;
+: first   ( [a] -- a )             0 get ;
 \ the last item
-: last    ( arr -- x )             dup length 1 - get ;
+: last    ( [a] -- a )             dup length 1 - get ;
 \ the lines of a text; a last newline ends the last line and starts no other
-: lines ( str -- vec )  "\n" split dup last "" = if pop drop end ;
+: lines ( str -- [str] )  "\n" split dup last "" = if pop drop end ;
 \ an empty map
-: <map>  ( -- map )  { } ;
+: <map>  ( -- Map )  { } ;
 \ the empty set
-: <set>  ( -- set )  #{ } ;
+: <set>  ( -- Set )  #{ } ;
 \ the values, in the order of `keys`
-: values ( map -- vec )  m => m keys  '(k => m k get) map ;
+: values ( {k v} -- [v] )  m => m keys  '(k => m k get) map ;
 \ s begins with prefix
-: starts-with? ( s prefix -- ? )
+: starts-with? ( str str -- bool )
     over length over length <
     if 2drop false else tuck 0 swap length substr = end ;
 \ is it an error, `error.name`
-: error?  ( x -- ? )  type-of :error = ;
+: error?  ( any -- bool )  type-of :error = ;
 
 \ the items added up
-: sum     ( arr -- n )             0 '+ fold ;
+: sum     ( [num] -- num )             0 '+ fold ;
 \ the numbers 0 to n-1
-: iota   ( n -- vec )  n =>
+: iota   ( num -- [num] )  n =>
     [ ] to out
     0 n for i => out i add to out end
     out ;
 
 \ rounding: `floor` towards minus infinity, `nearest` to the closest whole number
-: floor-mod ( a b -- r )  a b =>  a b mod b + b mod ;
+: floor-mod ( num num -- num )  a b =>  a b mod b + b mod ;
 \ the nearest whole number
-: nearest   ( x -- n )  1 2 ratio + floor ;
+: nearest   ( num -- num )  1 2 ratio + floor ;
 
-: chars-at ( s c -- arr )  s c =>                  \ where the character c is in s
+: chars-at ( str str -- [num] )  s c =>                  \ where the character c is in s
     s length iota  '(i => s i 1 substr c =) filter ;
 \ a when the flag is true, else b
-: pick-one  ( ? a b -- a|b )   rot if drop else nip end ;
+: pick-one  ( bool a a -- a )   rot if drop else nip end ;
 
 \ Looking through and reshaping vectors. None of these changes the one it is given.
 
 \ the items in the opposite order
-: reverse  ( vec -- vec' )  vec =>
+: reverse  ( [a] -- [a] )  vec =>
     vec length iota  '(k => vec  vec length 1 - k -  get) map ;
 \ the first n items, or all there are
-: take  ( vec n -- vec' )  vec n =>
+: take  ( [a] num -- [a] )  vec n =>
     vec length n min iota  '(k => vec k get) map ;
 \ all but the first item; empty stays empty
 : tail  ( vec -- vec' )  1 skip ;
 \ dequeue: the vector without its first item, and that item
 : deq  ( vec -- vec' x )  dup tail swap first ;
 \ where the first item that quot says true of is, or -1
-: find-index  ( vec quot -- i )  vec quot =>
+: find-index  ( [a] '(a -- bool) -- num )  vec quot =>
     0 to k
     -1 to found
     while found 0 <  k vec length <  and =>
@@ -143,23 +143,23 @@
     end
     found ;
 \ the first item that quot says true of, or nil
-: find  ( vec quot -- x )  vec quot =>
+: find  ( [a] '(a -- bool) -- a )  vec quot =>
     vec quot find-index to at-index
     at-index 0 < if nil else vec at-index get end ;
 \ is quot true of some item
-: any?  ( vec quot -- ? )  find-index 0 >= ;
+: any?  ( [a] '(a -- bool) -- bool )  find-index 0 >= ;
 \ is quot true of every item
-: all?  ( vec quot -- ? )  vec quot =>
+: all?  ( [a] '(a -- bool) -- bool )  vec quot =>
     vec  '(quot call not) any?  not ;
 \ pairs of the items of a and b, as long as the shorter
-: zip  ( a b -- vec )  a b =>
+: zip  ( [a] [b] -- [Vec] )  a b =>
     a length b length min iota  '(k => [ a k get  b k get ]) map ;
 
 \ one map with the entries of both; b wins where both have a key
-: merge  ( a b -- map )  a b =>
+: merge  ( {k v} {k v} -- {k v} )  a b =>
     a <box> to out
     b  '(k v => out @ k v assoc out !) each-pair
     out @ ;
 \ the map with quot applied to the value under key, which is nil if there is none
-: update  ( map key quot -- map' )  map key quot =>
+: update  ( {k v} k '(v -- v) -- {k v} )  map key quot =>
     map key  map key nil at-or  quot call  assoc ;

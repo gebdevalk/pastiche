@@ -46,7 +46,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.end = lx.pos;
                     while (p.end > p.start and (src[p.end - 1] == '\n' or src[p.end - 1] == '\r')) p.end -= 1;
                 } else if (std.mem.eql(u8, w, "(") and !in_data) {
-                    lx.skipPast(')');
+                    lx.skipComment();
                     p.end = lx.pos;
                 } else if (std.mem.eql(u8, w, "'[")) {
                     p.kind = .data_open;

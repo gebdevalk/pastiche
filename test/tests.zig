@@ -157,7 +157,7 @@ test "boxes" {
     try expectOut("7 ", "5 <box> to b 7 b ! b @ .");
     // boxes are shared, so state a quotation mutates is passed in explicitly
     try expectOut("3 ", "0 <box> to b 0 3 for _ => b @ 1 + b ! end b @ .");
-    try expectOut("3 ", ": count-up ( n -- n ) to n 0 <box> to b 0 n for _ => b @ 1 + b ! end b @ ; 3 count-up .");
+    try expectOut("3 ", ": count-up ( num -- num ) to n 0 <box> to b 0 n for _ => b @ 1 + b ! end b @ ; 3 count-up .");
 }
 
 test "maps never change" {
@@ -305,12 +305,12 @@ test "words defined in the language can run while compiling" {
 test "rationals" {
     // literals reduce, and a whole result is an int
     try expectOut("1/2 3/4 2/1 -1/2 ", "2/4 . 3/4 . 4/2 . 1/-2 .");
-    try expectOut(":ratio :ratio :i64 ", "1/2 type-of . 4/2 type-of . 4 type-of .");
+    try expectOut(":r128 :r128 :i64 ", "1/2 type-of . 4/2 type-of . 4 type-of .");
     // exact arithmetic, mixed with ints
     try expectOut("3/4 ", "1/4 1/2 + .");
     // a whole fraction stays a fraction, and equals the int of the same value
     try expectOut("1/1 true true ", "1/4 3/4 + . 4/2 2 = . 2 4/2 = .");
-    try expectOut(":ratio :i64 ", "1/2 1/2 + type-of . 1 1 + type-of .");
+    try expectOut(":r128 :i64 ", "1/2 1/2 + type-of . 1 1 + type-of .");
     try expectOut("1/4 ", "3/4 1/2 - .");
     try expectOut("3/8 ", "3/4 1/2 * .");
     try expectOut("3/2 ", "3/4 1/2 / .");
@@ -634,7 +634,7 @@ test "a quotation names its inputs before =>" {
     try expectOut("0 1 ", "2 '( 0 swap for i => i . end ) call");
     try expectOut("8 ", "1 '( while dup 5 < => 2 * end ) call .");
     try expectOut("3 ", "union U n num none ; 3 U.n '( match :n v => v :none => 0 end ) call .");
-    try expectOut(":big :small ", ": f ( n -- ) '( n => cond when n 9 > => :big else => :small end ) call . ; 10 f 1 f");
+    try expectOut(":big :small ", ": f ( num -- ) '( n => cond when n 9 > => :big else => :small end ) call . ; 10 f 1 f");
     try expectErr(error.Syntax, "[ 1 ] '( x | x ) map");
     try expectErr(error.Syntax, "'( 1 => 2 )");
 }
@@ -665,7 +665,8 @@ test "if, cond and while are blocks in the code around them" {
     // they change the locals of the word they are in, and nest
     try expectOut("pos zero neg ", ": s ( x -- s ) to x cond when x 0 > => \"pos\" when x 0 = => \"zero\" else => \"neg\" end ; " ++
         "3 s print \" \" print 0 s print \" \" print -3 s print \" \" print");
-    try expectOut("9 ", ": s ( x -- s ) to x cond when x 0 > => 1 end ; 9 -1 s .");
+    // a case that leaves a value needs an `else` that leaves one too
+    try expectErr(error.TypeMismatch, ": s ( x -- s ) to x cond when x 0 > => 1 end ;");
     try expectOut("10 ", ": f ( -- n ) 0 to t 0 to n while n 5 < => n t + to t n 1+ to n end t ; f .");
     try expectOut("8 ", "1 to v while v 5 < => v 2 * to v end v .");
     // inside a quotation and brackets, where its `=>` names no inputs
@@ -712,9 +713,18 @@ test "a definition that can never work is refused" {
     try expectErr(error.TypeMismatch, ": bad 0 3 for _ => \"a\" 1 + drop end ;");
 }
 
-test "what cannot be inferred still runs" {
-    try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup call call ; type twice");
-    try expectOut("1 ", ": f if 1 2 else 1 end ; false f .");
+test "what cannot be followed is refused, unless `any` says so" {
+    for ([_][]const u8{
+        ": twice dup call call ;",
+        ": f if 1 2 else 1 end ;",
+        ": f ( n -- ) pick drop ;",
+        ": f '( call ) spawn ;",
+        ": g ( Quot -- ) call ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    try expectOut("1 ", ": f ( any -- any ) if 1 2 else 1 end ; false f .");
+    try expectOut("7 ", ": g ( any -- ) call ; '(7 .) g");
+    // at the prompt nothing is checked
+    try expectOut("1 ", "true if 1 2 else 1 end drop .");
 }
 
 
@@ -936,7 +946,7 @@ test "load runs a file, and files it loads are found from where it is" {
 
 test "a tagged union is one of its variants, and match picks by it" {
     const shape = "union Shape circle num label str none ; " ++
-        ": show ( s -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
+        ": show ( Shape -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
     try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
     try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
         "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
@@ -950,7 +960,7 @@ test "a tagged union is one of its variants, and match picks by it" {
 }
 
 test "struct fields may be named, and left out if they have a default" {
-    const n = "struct N  dur ratio = 1/4  pitch u7  tag any  set Map = { :a 1 } ; ";
+    const n = "struct N  dur r128 = 1/4  pitch u7  tag any  set Map = { :a 1 } ; ";
     try expectOut("#N{1/4 60 nil {:a 1}} ", n ++ "#N{ pitch: 60 } .");
     // any order, by position as before, and inside a definition
     try expectOut("#N{1/2 61 :x {}} #N{1/8 62 nil {}} ", n ++ "#N{ set: { } tag: :x pitch: 60 1+ dur: 1/2 } . #N{ 1/8 62 nil { } } .");
@@ -979,7 +989,7 @@ test "match arms are code in the body around them" {
     // an arm may name the value, and change a local of the definition
     try expectOut("6 0 ", u ++ ": f ( u -- n ) 0 to t match :n x => x 1+ to t :none => end t ; 5 U.n f . U.none f .");
     // a keyword that no `=>` follows is a value; `else` is given the union
-    try expectOut(":a U.none ", u ++ ": f ( u -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
+    try expectOut(":a U.none ", u ++ ": f ( U -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
     // nested, in a quotation that reads a local from around it, and at the top
     try expectOut("8 ", u ++ ": f ( a u -- x ) to u to a '( u match :n => a + :none => a end ) call ; 3 5 U.n f .");
     try expectOut("3 ", u ++ "1 U.n match :n => 2 U.n match :n => + :none => end :none => 0 end .");
@@ -987,8 +997,8 @@ test "match arms are code in the body around them" {
     // `try` leaves the word from inside an arm
     try expectOut("error.no 1 ", u ++ ": f ( u -- x ) match :n => drop error.no try 2 :none => 1 end ; 0 U.n f . U.none f .");
     // the last call of an arm is the last call of the word
-    try expectOut("done", u ++ ": f ( u -- ) match :n => dup 0 = if drop \"done\" print else 1- U.n f end :none => end ; " ++
-        ": g ( u -- ) match :n => dup 0 = if drop U.none else 1- U.n end g :none => \"done\" print end ; 1000000 U.n g");
+    try expectOut("done", u ++ ": f ( U -- ) match :n => dup 0 = if drop \"done\" print else 1- U.n f end :none => end ; " ++
+        ": g ( U -- ) match :n => dup 0 = if drop U.none else 1- U.n end g :none => \"done\" print end ; 1000000 U.n g");
     try expectErr(error.Syntax, u ++ ": f match :n => ;");
     try expectErr(error.Syntax, u ++ ": f match 1 :n => end ;");
     try expectErr(error.Syntax, u ++ ": f match end ;");
@@ -1023,7 +1033,7 @@ test "pure refuses a word that has an effect" {
     try expectErr(error.Failed, ": f '( . ) call ; pure");
     try expectErr(error.Failed, ": say . ; : f say ; pure");
     try expectErr(error.Failed, "0 <box> constant n : f n @ ; pure");
-    try expectErr(error.Failed, ": f [ 1 ] '( cr ) each ; pure");
+    try expectErr(error.Failed, ": f [ 1 ] '( drop cr ) each ; pure");
 }
 
 test "words written in the language, and the names types may not take" {
@@ -1139,7 +1149,7 @@ test "an error inside words says which called which, and what was on the stack" 
         "  in / \u{2190} inner \u{2190} outer\n  stack: 1 2",
         ": inner 0 / ; : outer inner 1 + ; 1 2 5 outer",
     );
-    try expectOutAndError("  in / \u{2190} q\n  stack: 3", ": q dup 0 = if 0 / else drop end ; 3 0 q");
+    try expectOutAndError("  in / \u{2190} q\n  stack: 3", ": q dup 0 = if 0 / end ; 3 0 q");
     // nothing to add outside a definition
     try expectOutAndError("", "1 0 /");
 }
@@ -1189,7 +1199,7 @@ test "files, the environment and programs" {
     const d = try std.fmt.bufPrint(&src, ".zig-cache/tmp/{s}/d", .{tmp.sub_path});
     var buf: [2048]u8 = undefined;
     try expectFileOut("false ok true ok [\"f\"] ok error.file-not-found ", try std.fmt.bufPrint(&buf,
-        \\: t ( d -- )  d => d "/f" concat to f
+        \\: t ( str -- )  d => d "/f" concat to f
         \\    d exists? . d make-dir . d exists? . "x" f write-file . d list-dir . f delete-file . f delete-file . ;
         \\"{s}" t
     , .{d}));
@@ -1237,7 +1247,7 @@ test "threads work on copies and answer by message" {
 }
 
 test "sized fields are checked when stored" {
-    const s = "struct N pitch u7 pan i8 gain f32 dur ratio ; ";
+    const s = "struct N pitch u7 pan i8 gain f32 dur r128 ; ";
     try expectOut("127 -128 1/4 :i64 ", s ++ "#N{ 127 -128 0.5 1/4 } dup .pitch . dup .pan . dup .dur . .pitch type-of .");
     try expectErr(error.OutOfRange, s ++ "#N{ 128 0 0.5 1/4 }");
     try expectErr(error.OutOfRange, s ++ "#N{ -1 0 0.5 1/4 }");
@@ -1283,7 +1293,9 @@ test "an array holds sized numbers and never changes" {
     try expectOut("#u64[5] 9223372036854775807 ", "#u64[ 5 ] . #i64[ 9223372036854775807 ] 0 get .");
     // as long as inference can see it, in a definition
     try expectOut("2 9 ", ": f #u8[ 1 2 3 ] 1 skip ; f length . : g #u8[ 9 ] 0 get ; g .");
-    try expectOut("#u8[3] ", ": h ( n -- a ) #u8[ rot ] ; : k #u8[ 1 2 + ] ; k .");
+    try expectOut("#u8[3] ", ": k #u8[ 1 2 + ] ; k .");
+    // a bracket that reaches below itself cannot be followed
+    try expectErr(error.TypeMismatch, ": h ( n -- a ) #u8[ rot ] ;");
     try expectErr(error.OutOfRange, "#u8[ 256 ]");
     try expectErr(error.OutOfRange, "#u7[ 1 ] 0 200 assoc");
     try expectErr(error.OutOfRange, "#u8[ 200 ] #u8[ 100 ] array+");
@@ -1472,11 +1484,11 @@ test "fractions have 64-bit parts and the stacks are larger" {
     try expectOut("20000000001/2 ", "10000000000 1/2 + .");
     try expectErr(error.OutOfRange, "1 4000000000000 ratio 1 4000000000001 ratio *");
     try expectOut("20000 ", ": down ( n -- n ) dup 0 = not if 1- down 1+ end ; 20000 down .");
-    try expectOut("5000 ", ": fill 0 5000 for i => i end ; fill depth .");
+    try expectOut("5000 ", "0 5000 for i => i end depth .");
 }
 
 test "structs inside unions and structs" {
-    const types = "struct Note pitch u7 dur ratio ; struct Cue at i64 note Note ; union Event note Note cue Cue rest ; ";
+    const types = "struct Note pitch u7 dur r128 ; struct Cue at i64 note Note ; union Event note Note cue Cue rest ; ";
     try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note match :note => .pitch . :cue => drop else => drop end");
     try expectOut("62 ", types ++ "#Cue{ 0 #Note{ 62 1/8 } } .note .pitch .");
     try expectOut("true ", types ++ "#Note{ 60 1/4 } Event.note is Event .");
@@ -1566,7 +1578,7 @@ test "a local that hides a built-in word is warned about" {
 }
 
 test "a definition names its inputs before =>" {
-    try expectOut("2 1 ", ": f ( a b -- b a ) a b => b . a . ; 1 2 f");
+    try expectOut("2 1 ", ": f ( num num -- ) a b => b . a . ; 1 2 f");
     try expectOut("2 1 ", ": f a b => b . a . ; 1 2 f");
     try expectOut("8 ", ": h ( n -- ) \\ a note\n  ( more )\n  n => n . ; 8 h");
     // without names the body is read as it stands, comments too
@@ -1582,14 +1594,31 @@ test "a stack comment that does not match the code is warned about" {
     try root.loadPrelude(&vm);
     // right, passing through, no comment, open counts, prose, and code that cannot be followed
     try vm.eval(": a ( x y -- z ) + ; : b ( x y -- x z ) 1 + ; : c 1 ; : d ( ... -- n ) 1 ;");
-    try vm.eval(": e ( not an effect ) 1 ; : f ( q -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
+    try vm.eval(": e ( not an effect ) 1 ; : f ( '(--) -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
     try testing.expectEqual(0, vm.warnings.items.len);
     try vm.eval(": h ( a -- b ) + ;");
     try testing.expectEqual(1, vm.warnings.items.len);
     try testing.expectEqual(5, vm.warnings.items[0].column);
     try testing.expectEqualStrings("`h` says ( a -- b ) but the code does ( num num -- num )", vm.warnings.items[0].message);
-    try vm.eval(": i ( a b -- c ) a b => a b ; : j ( x -- ) drop 1 ; : k \\ note\n ( -- ) 1 ;");
+    try vm.eval(": i ( a b -- c ) a b => a b ; : j ( item -- ) drop 1 ; : k \\ note\n ( item -- ) 1 ;");
     try testing.expectEqual(4, vm.warnings.items.len);
+}
+
+test "a signature of types binds the word and its callers" {
+    try expectOut("true ", ": between ( num num num -- bool )  x lo hi => x lo >= x hi <= and ; 5 1 9 between .");
+    try expectOut("63 ", "struct Note pitch u7 ; : up ( Note num -- Note )  n by => n :pitch n .pitch by + assoc ; #Note{ 60 } 3 up .pitch .");
+    try expectOut("[\"1\" \"2\"] 3 ", ": s ( [num] -- [str] ) '(>str) map ; [ 1 2 ] s . : t ( num '(num -- num) -- num ) call ; 1 '(2 +) t .");
+    for ([_][]const u8{
+        ": bad ( num -- str ) 1 + ;",
+        ": bad ( a -- a ) 1 + ;",
+        ": bad ( num -- num ) + ;",
+        ": bad ( num -- num num ) ;",
+        ": g ( [num] -- num ) 0 get ; : h ( -- num ) [ \"a\" ] g ;",
+        ": s ( [str] -- [num] ) '(1 +) map ;",
+        ": sq ( num -- num ) dup * ; : k \"a\" sq ;",
+        "union E a num b ; : u ( E -- num ) match :a x => x end ;",
+        "union E a num b ; : u ( E -- num ) match :a x => x :b => \"no\" end ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
 }
 
 test "a value cannot be a name" {
@@ -1621,3 +1650,135 @@ test "a definition that takes a built-in word's name is warned about" {
     try testing.expectEqual(3, vm.warnings.items.len);
     try testing.expect(std.mem.indexOf(u8, vm.warnings.items[1].message, "hides") != null);
 }
+
+test "a word of whole numbers runs as machine code, to the same results and errors" {
+    try expectOut("6765 ", ": fib  dup 2 kernel/< not if dup 1 - fib swap 2 - fib + end ; 20 fib .");
+    try expectOut("499500 -3 3 ", ": s ( num -- num ) n => 0 to t 0 n for i => t i + to t end t ; 1000 s . -7 2 / . 7 2 / .");
+    try expectOut("10000000 ", ": up ( num num -- num ) i n => i n < if i 1 + n up else i end ; 0 10000000 up .");
+    // what is out of the ordinary is left to the interpreter
+    try expectErr(error.OutOfRange, ": sq dup * ; 4000000000 sq .");
+    try expectErr(error.DivideByZero, ": q ( num num -- num ) / ; 1 0 q .");
+    try expectErr(error.CallDepth, ": deep ( num -- num ) n => n 0 = if 0 else n 1 - deep 1 + end ; 100000 deep .");
+    try expectOut("6.25 true ", ": sq dup * ; 2.5 sq . : n ( bool -- bool ) not ; false n .");
+    // a word redefined is compiled again
+    try expectOut("3 21 ", ": r 1 + ; : twice r r ; 1 twice . : r 10 + ; 1 twice .");
+}
+
+test "a loop outside a definition runs as machine code, boxes and all" {
+    try expectOut("512198 ", "0 <box> to acc 0 100 for _ => acc @ 3 + 7 * 1000003 mod acc ! end acc @ .");
+    // two names for one box, which no copy of each would do for
+    try expectOut("55 55 ", "0 <box> to a a to b 0 5 for i => a @ 1 + a ! b @ 10 + b ! end a @ . b @ .");
+    try expectOut("4974 ",
+        \\: bump ( <num> -- ) b => b @ 1 + b ! ; 0 <box> to c
+        \\: many ( <num> num -- ) b m => 0 m for i => b @ i + b ! end ; c 100 many
+        \\0 24 for _ => c bump end c @ .
+    );
+    // given up part of the way, nothing has been done twice
+    try expectErr(error.OutOfRange, "1 <box> to p 0 100 for _ => p @ 2 * p ! end");
+}
+
+test "native code gives a flag as a flag, however the word ends" {
+    try expectOut("true false ", ": t ( num -- bool ) 2 <= ; 1 t . 5 t .");
+    try expectOut("true false ", ": e 2 mod 0 = ; : f e ; 4 f . 3 f .");
+    try expectOut("false true ", ": g ( num num -- bool ) a b => a b <= if a b = else true end ; 1 2 g . 3 2 g .");
+}
+
+test "iota, map, filter and fold run as one loop where the quotation allows" {
+    try expectOut("3333366666 ", "100000 iota '(2 *) map '(3 mod 0 =) filter 0 '(+) fold .");
+    try expectOut("[true true false] 4950 ", "100 iota '(2 <) map 3 take . 100 iota sum .");
+    try expectOut("[10 11 12] ", "10 to k 100 iota '(k +) map 3 take .");
+    // what the loop cannot do is left to the words as they are written
+    try expectErr(error.TypeMismatch, "200 iota '(2 <=) map 0 '+ fold .");
+    try expectErr(error.DivideByZero, "200 iota '(1 swap /) map .");
+    try expectOut("[1.5 2.5] ", "[ 0.5 1.5 ] '(1 +) map .");
+}
+
+test "a chain of vector words runs as one loop, across words" {
+    try expectOut("3333366666 ",
+        \\: doubled '(2 *) map ; : thirds '(3 mod 0 =) filter ;
+        \\: work 100000 iota doubled thirds sum ; work .
+    );
+    try expectOut("50 328350 ",
+        \\: a 100 iota '(1 +) map '(dup *) map '(2 mod 0 =) filter length ; a .
+        \\: c ( num -- num ) n => n iota '(x => x x *) map sum ; 100 c .
+    );
+    try expectOut("12 39800 0 ", ": d ( [num] -- num ) '(2 *) map sum ; [ 1 2 3 ] d . 200 iota d . [ ] d .");
+    try expectOut("49 ", ": k ( num -- num ) to n 101 iota '(n =) filter '(n *) map sum ; 7 k .");
+    // a vector that is kept is built as ever, and what is thrown away still fails
+    try expectOut("[0 2 4] ", ": g ( -- [num] ) 3 iota '(2 *) map ; g .");
+    try expectErr(error.DivideByZero, ": k 100 iota '(0 swap /) map drop ; k");
+    try expectErr(error.DivideByZero, ": l 100 iota '(50 - 1 swap /) map sum ; l .");
+}
+
+test "decimals run as machine code, to the same results and errors" {
+    try expectOut("1498.4999999998852 ",
+        \\: work ( num -- num )  n => 0.0 to a 0 n for i => a 1.5 + 0.999 * to a end a ;
+        \\3000000 work .
+    );
+    try expectOut("3.5 3 ", ": s ( num num -- num ) + ; 1.5 2 s . 1 2 s .");
+    try expectOut("false false false ", ": n ( num -- bool bool bool ) x => x x = x 1.0 < 1.0 x < ; 1000000000000000000000.0 to h 0 20 for i => h h * to h end h h - n . . .");
+    // a whole number and a decimal are compared exactly
+    try expectOut("false ", ": e ( num num -- bool ) = ; 9007199254740993 9007199254740992.0 e .");
+    try expectOut("2475.0 0 ", ": t ( [num] -- num ) 0 '+ fold ; 100 iota '(0.5 *) map t . [ ] t .");
+    try expectErr(error.DivideByZero, ": d ( num num -- num ) / ; 1.0 0.0 d .");
+}
+
+test "a struct that is only read is never built" {
+    try expectOut("2000003000000 ",
+        \\struct P x num y num ;
+        \\: work ( num -- num )  n => 0 to a 0 n for i => #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;
+        \\2000000 work .
+    );
+    // what a name holds is its own, whatever is read before it is given another
+    try expectOut("12 ",
+        \\struct P x num y num = 10 ;
+        \\: k ( num -- num ) to v #P{ x: v } to p p .x #P{ x: 2 y: 0 } to p p .x + p .y + ;
+        \\10 k .
+    );
+    try expectErr(error.OutOfRange, "struct B x u8 ; : m ( num -- num ) to v #B{ x: v } .x ; 7 m . 300 m .");
+}
+
+test "ratios run as machine code, to the same results and errors" {
+    try expectOut("18452437/63 ",
+        \\: work ( num -- num )  n => 0 1 ratio to a 1 n for i => a 1 i 10 mod 1 + ratio + to a end a ;
+        \\1000000 work .
+    );
+    try expectOut("2/1 7/4 true false true true ",
+        \\: c ( num num -- bool ) = ; : l ( num num -- bool ) < ; : d ( num num -- num ) / ; : a ( num num -- num ) + ;
+        \\1/2 3/2 a . 7/2 2 d . 2/1 2 c . 1/2 2/3 c . 1/3 1/2 l . 1/2 2/4 c .
+    );
+    try expectErr(error.DivideByZero, ": m ( num num -- num ) ratio ; 1 2 m . 1 0 m .");
+    try expectErr(error.OutOfRange, ": sq ( num -- num ) dup * ; 1/3 sq . 1/9223372036854775807 sq .");
+}
+
+test "a ratio with a part beyond 32 bits is left to the interpreter" {
+    try expectOut("4611686014132420609/1 2147483647/1 2147483648/1 ",
+        \\: a ( num num -- num ) + ; : sq ( num -- num ) dup * ;
+        \\2147483647/1 sq . 2147483646/1 1 a . 2147483647/1 1 a .
+    );
+    try expectOut("4/1 [3/2 5/2] ", ": k ( [num] -- [num] num ) '(1 +) map dup sum ; [ 1/2 3/2 ] k . .");
+}
+
+test "r64 holds a ratio whose parts fit in 32 bits, r128 any" {
+    try expectOut("true true false true :r128 ", "1/2 is r64 . 1/2 is r128 . 2147483648/1 is r64 . 2147483648/1 is r128 . 1/2 type-of .");
+    try expectErr(error.OutOfRange, "struct D d r64 ; #D{ 1/2 } drop #D{ 1/2147483648 }");
+}
+
+test "buffers are read and written by machine code, to the same results and errors" {
+    try expectOut("348513 ",
+        \\: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < => b j 1 set! j i + to j end end end c ;
+        \\5000000 work .
+    );
+    // a word that gives up has not written: the interpreter does it once, from the start
+    try expectOut("*u8[11 21 31] ",
+        \\: inc ( Buffer -- ) to b 0 b length for i => b i b i get 1 + set! end ;
+        \\*u8[ 10 20 30 ] to g g inc g .
+    );
+    // given up deep down, after it had written
+    try expectOut("30000 *u8[1] ",
+        \\: down ( num -- num ) dup 0 = not if 1 - down 1 + end ;
+        \\: go ( Buffer -- num ) to b b 0 b 0 get 1 + set! 30000 down ;
+        \\*u8[ 0 ] to g g go . g .
+    );
+}
+

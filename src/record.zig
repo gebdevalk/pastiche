@@ -1,4 +1,4 @@
-//! Structs: named fields of declared kinds, never changed. `struct Note pitch u7 dur ratio ;`
+//! Structs: named fields of declared kinds, never changed. `struct Note pitch u7 dur r64 ;`
 //! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
 //!
@@ -53,7 +53,10 @@ pub const FieldKind = enum {
     u64,
     f32,
     f64,
-    ratio,
+    /// a ratio whose parts each fit in 32 bits
+    r64,
+    /// any ratio: its parts have 64 bits each
+    r128,
 
     pub fn check(k: FieldKind, v: Value) error{ TypeMismatch, OutOfRange }!void {
         const ok = switch (k) {
@@ -72,7 +75,12 @@ pub const FieldKind = enum {
             .any => true,
             .none => false,
             .record => v == .record,
-            .ratio => v == .rat,
+            .r64 => blk: {
+                if (v != .rat) break :blk false;
+                if (std.math.cast(i32, v.rat.num) == null or std.math.cast(i32, v.rat.den) == null) return error.OutOfRange;
+                break :blk true;
+            },
+            .r128 => v == .rat,
             .f64 => v == .float,
             .f32 => blk: {
                 if (v != .float) break :blk false;

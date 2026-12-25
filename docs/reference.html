@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:50</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -69,7 +69,7 @@ it.</p>
 </tr>
 <tr class="even">
 <td><code>1/4</code></td>
-<td><code>:ratio</code></td>
+<td><code>:r128</code></td>
 <td>exact fraction</td>
 </tr>
 <tr class="odd">
@@ -323,13 +323,13 @@ strings of a vector.</p>
 <code>assoc</code> replaces an item, and for sets <code>concat</code>
 goes with <code>intersect</code> and <code>difference</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
-<pre><code>: square ( x -- y )  dup * ;
-: between ( x lo hi -- ? )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
+<pre><code>: square ( num -- num )  dup * ;
+: between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
 : twice  dup + to d  d ;
-: count  ( -- n )  0 to n  n 1 + to n  n ;</code></pre>
+: count  ( -- num )  0 to n  n 1 + to n  n ;</code></pre>
 <p>As in a quotation, the names before <code>=&gt;</code> take the
-inputs: <code>: name ( a b -- c ) a b =&gt; ... ;</code>. The stack
-comment is only a comment. And <code>x to name</code> sets a local
+inputs: <code>: name ( num num -- num ) a b =&gt; ... ;</code>. The
+stack comment is only a comment. And <code>x to name</code> sets a local
 inside a word, making it the first time. A quotation reads the locals
 around it but cannot set them; share a box for that.</p>
 <p>A number, a keyword or an <code>error.name</code> cannot be a name,
@@ -346,7 +346,7 @@ the locals around it, with the value they had when it was made, and
 cannot set them. Names before <code>=&gt;</code> take its inputs from
 the stack, and <code>curry</code> puts a value in front of what it
 takes:</p>
-<pre><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;(k *) map ;
+<pre><code>: scale ( [num] num -- [num] )  v k =&gt;  v &#39;(k *) map ;
 [ 1 2 3 ] &#39;(x =&gt; x x *) map .
 
 5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
@@ -363,8 +363,8 @@ is part of the code around it: it can set that code's locals and use
 as to <code>map</code>.</p>
 <h2 id="types">Types</h2>
 <p>Built-in types of single values have lowercase names
-(<code>i64</code>, <code>ratio</code>, <code>str</code>). Types that
-hold other things have a capital: <code>Vec</code>, <code>Map</code>,
+(<code>i64</code>, <code>r128</code>, <code>str</code>). Types that hold
+other things have a capital: <code>Vec</code>, <code>Map</code>,
 <code>Set</code>, <code>Quot</code>, <code>Box</code>,
 <code>Array</code>, <code>Buffer</code>, and your own
 (<code>Note</code>). <code>type-of</code> gives a value's type as a
@@ -377,7 +377,7 @@ keyword (<code>:i64</code>, <code>:Note</code>), and
 <p>A literal gives the fields by position, or by name in any order. A
 field may be left out of a named one if it has a default or is
 <code>any</code>, which gets <code>nil</code>:</p>
-<pre><code>struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+<pre><code>struct Tone  pitch u7  dur r64 = 1/4  tag any ;
 #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
 #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}</code></pre>
 <p>A default is one value, such as <code>1/4</code>, <code>:mf</code>,
@@ -406,26 +406,30 @@ names are not mixed with positions.</p>
 <td>a decimal number</td>
 </tr>
 <tr class="even">
-<td><code>ratio</code></td>
-<td>a fraction</td>
+<td><code>r64</code></td>
+<td>a fraction whose numerator and denominator each fit in 32 bits</td>
 </tr>
 <tr class="odd">
+<td><code>r128</code></td>
+<td>any fraction: 64 bits for each</td>
+</tr>
+<tr class="even">
 <td><code>num</code></td>
 <td>any of the above</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>bool str kw error</code></td>
 <td>a value of that type</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>Vec Map Set Quot Box Array Buffer</code></td>
 <td>the same; what holds other things has a capital</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>any</code></td>
 <td>anything</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
 <code>struct Cue at i64 note Note ;</code>; declaring the name again
@@ -438,7 +442,7 @@ does not change what the field takes</td>
 The sizes are for stored data only: on the stack a whole number is an
 <code>i64</code> and a decimal an <code>f64</code>, so arithmetic needs
 no conversions. Nothing is converted either: an <code>f64</code> field
-wants <code>1.0</code>, a <code>ratio</code> field <code>1/1</code>. For
+wants <code>1.0</code>, an <code>r64</code> field <code>1/1</code>. For
 now <code>f32</code> checks only the range.</p>
 <p><code>x is u7</code> asks the same question without storing. It works
 with every kind above, <code>word nil ok</code> and your own types.</p>
@@ -452,7 +456,7 @@ variant that looks like a misspelled kind of the one before it
 <p>A variant has a value of a kind, or none. <code>Name.variant</code>
 makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match ... end</code> runs the arm for the value's variant:</p>
-<pre><code>: area ( shape -- n )
+<pre><code>: area ( Shape -- num )
     match
         :circle r =&gt; r r * 3 *
         :square   =&gt; dup *
@@ -471,21 +475,126 @@ variant, stops the program, whichever variant was matched.</p>
 <p>A definition's types are inferred as it is made;
 <code>type name</code> shows them:</p>
 <pre><code>: square dup * ;  type square          \ square ( num -- num )</code></pre>
-<p>A definition that can never work is refused:
-<code>: bad "a" 1 + ;</code>. That covers struct fields, variants, the
-items of a vector when they are all of one kind, and quotations handed
-to <code>spawn</code> and <code>catch</code>. It is gradual: what cannot
-be followed is left unchecked, and <code>type</code> says why. Not
-checked: what boxes and maps hold, <code>match</code>, and code at the
-prompt.</p>
-<p>The <code>( a -- b )</code> that starts a definition is checked too.
-When the code takes or leaves a different number of values, the
-definition still stands and you get a warning:</p>
-<pre><code>: h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )</code></pre>
-<p>Only the numbers are compared, not the names or kinds, and a value
-that only passes through is not seen. A comment with <code>...</code> or
-without <code>--</code> is not checked, nor is a word the checker cannot
-follow.</p>
+<p>A definition is <strong>refused</strong> when it can never work, as
+<code>: bad "a" 1 + ;</code>, and also when the checker cannot follow
+it. That happens when a word</p>
+<ul>
+<li>runs a quotation it was handed without saying what the quotation
+takes and leaves,</li>
+<li>leaves a different number of values on different ways through it, or
+on each pass of a loop,</li>
+<li>takes a <code>pick</code> or a field name that is computed, or
+reaches below an open bracket.</li>
+</ul>
+<p>A signature settles the first. An <code>any</code> anywhere in the
+signature lets the body go unchecked: such a word is checked while it
+runs, and its callers still take the signature at its word.</p>
+<pre><code>: twice ( &#39;(--) -- )  q =&gt;  q call q call ;
+: run   ( any -- )  call ;</code></pre>
+<p>A <code>( ... -- ... )</code> that starts a definition and holds only
+types is its <strong>signature</strong>. The body must do what it says,
+and every caller is checked against it:</p>
+<pre><code>: between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
+: up      ( Note num -- Note )  n by =&gt;  n :pitch  n .pitch by +  assoc ;</code></pre>
+<table>
+<thead>
+<tr class="header">
+<th>Written</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>num</code> <code>bool</code> <code>str</code> <code>kw</code>
+<code>ok</code> <code>error</code></td>
+<td>one value of that kind; <code>u7</code>, <code>i64</code>,
+<code>r64</code> and the like are <code>num</code></td>
+</tr>
+<tr class="even">
+<td><code>[x]</code> <code>#{x}</code> <code>&lt;x&gt;</code>
+<code>{k v}</code></td>
+<td>a vector, set, box or map of those</td>
+</tr>
+<tr class="odd">
+<td><code>Vec</code> <code>Map</code> <code>Set</code> <code>Box</code>
+<code>Quot</code> <code>Array</code> <code>Buffer</code></td>
+<td>the same, contents not said</td>
+</tr>
+<tr class="even">
+<td><code>'(a -- b)</code></td>
+<td>a quotation that takes and leaves those</td>
+</tr>
+<tr class="odd">
+<td><code>Note</code></td>
+<td>that struct or union</td>
+</tr>
+<tr class="even">
+<td><code>a</code> ... <code>z</code></td>
+<td>any type, the same wherever the letter stands</td>
+</tr>
+<tr class="odd">
+<td><code>any</code></td>
+<td>anything, checked while running</td>
+</tr>
+</tbody>
+</table>
+<p>A comment with other words in it, or with a letter only on the output
+side, stays a comment. Then only the numbers of values are compared,
+with a warning when they differ. Not yet checked: what a box or map
+holds unless a signature says it, so such a value is accepted wherever
+it goes, and code at the prompt or at the top of a file.</p>
+<h2 id="machine-code">Machine code</h2>
+<p>On x86-64 Linux, a word that only computes with whole numbers,
+decimals, ratios and flags is compiled to machine code the first time it
+is called: arithmetic, comparisons, <code>dup drop swap over</code>,
+locals, <code>@</code> and <code>!</code> on boxes of numbers or flags,
+<code>if</code>, <code>cond</code>, <code>while</code>,
+<code>for</code>, and calls of words that are the same. A
+<code>for</code> or <code>while</code> outside any definition is
+compiled too. It gives the same results and errors: when something is
+out of the ordinary, such as a number too large, the interpreter runs
+the code again from the start, and no box has been written to.</p>
+<p>A word is compiled for the kinds of the first values it is given.
+Given others later, such as decimals where it first had whole numbers,
+it is interpreted. A ratio is compiled while its numerator and
+denominator each fit in 32 bits. A larger one, or a result that grows
+larger, is left to the interpreter, which has 64 bits for each: the
+results are the same, only slower. So is a ratio mixed with a
+decimal.</p>
+<p>A struct that is built, read with <code>.field</code> and dropped is
+never made: its fields are held as locals are, and checked as the struct
+checks them.</p>
+<pre><code>struct P  x num  y num ;
+: work ( num -- num )  n =&gt; 0 to a 0 n for i =&gt; #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;</code></pre>
+<p>This holds inside a definition, for fields that are numbers or flags.
+A struct that is returned, stored, printed or compared is built as ever,
+and the word that does it is interpreted. So is one that hands a struct
+to a word with names of its own.</p>
+<p>Buffers are compiled too: <code>get</code>, <code>set!</code>,
+<code>length</code> and <code>n buffer u8</code>, on a buffer made in
+the word or given to it, and <code>get</code> and <code>length</code> on
+an array. When such a word gives up, what it wrote is put back before
+the interpreter starts over. A word that hands a buffer to one with
+names of its own is interpreted, as are <code>fill!</code>, buffer
+literals and buffers named outside a definition.</p>
+<p>A chain of vector words runs as one loop that builds no vector,
+however long it is and however it is split into words:</p>
+<pre><code>: doubled  &#39;(2 *) map ;
+: thirds   &#39;(3 mod 0 =) filter ;
+: work     100000 iota doubled thirds sum ;</code></pre>
+<p>It starts at <code>iota</code> or a vector argument, goes through any
+number of <code>map</code> and <code>filter</code>, and ends in
+<code>fold</code>, <code>sum</code> or <code>length</code>, inside a
+definition or a loop. The items must be whole numbers, decimals or
+flags, all of one kind, and the quotations ones that could be compiled.
+Words with names of their own (<code>v =&gt;</code>) or with blocks are
+not put into a chain. A vector that is kept, named, printed or returned
+is built step by step, each step a native loop, as is one outside a
+definition.</p>
+<p>Everything else is interpreted, as are tasks, the debugger and the
+profiler. So is a loop that hands a box to a word too large to be put in
+its place, and code where two names it uses hold one box.
+<code>PASTICHE_JIT=0</code> turns it off.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs
@@ -498,7 +607,7 @@ made once; redefining a word it calls does not repeat it.</p>
 <code>error.no-note</code>, and there are no exceptions. A word that can
 fail leaves its result or an error; with nothing to give it leaves
 <code>ok</code>.</p>
-<pre><code>: announce ( path -- ok )  path =&gt;  path read-file try  print  ok ;
+<pre><code>: announce ( str -- ok )  path =&gt;  path read-file try  print  ok ;
 &quot;no-such-file&quot; announce  &#39;(drop &quot;nothing to read\n&quot; print) catch</code></pre>
 <p><code>try</code> leaves the word at once when the top is an error,
 keeping the stack as it is, and drops an <code>ok</code>. It stands

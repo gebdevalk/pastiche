@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 18:58</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -76,7 +76,7 @@ The same holds the other way: redefining a word or setting a box after
 <code>thread</code> does not reach a running thread.</p>
 <p>Locals are handed over the same way. Name a word's inputs before
 <code>=&gt;</code>:</p>
-<pre class="forth"><code>: square-in-thread ( n -- sq )  n =&gt;
+<pre class="forth"><code>: square-in-thread ( num -- num )  n =&gt;
     &#39;(parent n n * send) thread to t
     receive
     t wait ;

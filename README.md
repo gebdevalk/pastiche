@@ -89,7 +89,7 @@ As in Zig, an error is a value with a name and nothing more, `error.no-note`, an
 exceptions: a word that can fail returns either its result or an error. `try` passes an error
 on by leaving the word, and `catch` puts a value in its place:
 
-    : slurp ( path -- text )  path => path read-file try  "loaded\n" print ;
+    : slurp ( str -- str )  path => path read-file try  "loaded\n" print ;
     "song.txt" slurp  '(drop "") catch
 
 `try` goes directly in a definition, not inside `'()` or `[ ]`, and leaves the stack as it is,
@@ -119,15 +119,12 @@ A definition's types are inferred as it is made, and `type name` shows them:
 
     : square dup * ;  type square      square ( num -- num )
 
-A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
-gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
+A definition that can never work (`: bad "a" 1 + ;`) is refused, and so is one the checker
+cannot follow, unless its signature says `any`.
 
-- A word that runs a quotation it is handed (`call`, `map`) has no type of its own; it is
-  checked wherever it is used with a known quotation.
-- The kinds are `num bool str kw Vec Box Map Set record word Quot error ok`. Of a vector only a
-  kind all its items share is tracked; what boxes and maps hold is not, and `match` is not checked.
-- A mistake in one branch of an `if` is not reported if the other works.
-- The `( a -- b )` you write is not compared with what is inferred.
+- A signature holds types, as in `( [a] '(a -- b) -- [b] )`; the body and every caller are held to it.
+- What a box or map holds is only known where a signature says it, and is otherwise accepted as is.
+- A comment that is not a signature of types is only compared by the number of values.
 - Code at the prompt is not checked, only definitions; redefining a word does not recheck its callers.
 
 ## Layout

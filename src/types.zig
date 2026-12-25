@@ -14,6 +14,11 @@ const Value = vm_mod.Value;
 const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
+const sg = @import("signature.zig");
+const T = sg.T;
+
+/// what each letter of a signature stands for
+const Bindings = [26]?Item;
 
 pub const Kind = enum { num, bool, str, kw, vec, box, map, set, array, buffer, record, word, quot, @"error", ok };
 
@@ -48,6 +53,8 @@ const Item = struct {
     order: []const Value = &.{},
     /// what every item of a vector is, when that is known
     elem: ?Kind = null,
+    /// what a signature said it is
+    decl: ?*const T = null,
 };
 
 /// Part of a body: what one side of a branch or one pass of a loop runs.
@@ -64,7 +71,9 @@ fn localsOf(p: Path) []?Item {
 }
 
 /// a type variable: bound to another one, or possibly to a kind
-const Var = struct { parent: u32, kind: ?Kind };
+/// `rigid` is the letter of a signature this stands for: it may be anything, so nothing
+/// may be asked of it.
+const Var = struct { parent: u32, kind: ?Kind, rigid: u8 = 0 };
 
 const State = struct {
     stack: std.ArrayList(Item) = .empty,
@@ -110,6 +119,10 @@ pub const Result = union(enum) {
     unknown: []const u8,
     /// why it cannot work
     clash: []const u8,
+    /// it has a signature, and keeps it
+    declared: *const sg.Sig,
+    /// it never comes back, as one that only fails
+    diverges,
 };
 
 const Checker = struct {
@@ -124,6 +137,10 @@ const Checker = struct {
     why: []const u8 = "",
     /// a loop or a branch ran between brackets, so how much lies there is not known
     loose: bool = false,
+    /// the stack holds all there is, as in a body checked against its signature
+    closed: bool = false,
+    /// what the letters stand for in the word being checked
+    own: Bindings = @splat(null),
 
     // ---- types ----
 
@@ -154,6 +171,10 @@ const Checker = struct {
 
     fn need(c: *Checker, v: u32, kind: Kind) Stop!void {
         const r = c.find(v);
+        if (c.vars.items[r].rigid != 0) {
+            c.why = try std.fmt.allocPrint(c.a, "`{c}` may be anything, but the code needs a {s}", .{ c.vars.items[r].rigid, records.typeName(kind) });
+            return error.Clash;
+        }
         if (c.vars.items[r].kind) |k| {
             if (k != kind) return c.clash(kind, k);
         } else c.vars.items[r].kind = kind;
@@ -184,6 +205,18 @@ const Checker = struct {
         const a = c.find(x);
         const b = c.find(y);
         if (a == b) return;
+        const ra = c.vars.items[a].rigid;
+        const rb = c.vars.items[b].rigid;
+        if (ra != 0 and rb != 0 and ra != rb) {
+            c.why = try std.fmt.allocPrint(c.a, "`{c}` and `{c}` need not be alike", .{ ra, rb });
+            return error.Clash;
+        }
+        // the one that stands for a letter stays on top
+        if (rb != 0) {
+            if (c.vars.items[a].kind) |k| try c.need(b, k);
+            c.vars.items[a].parent = b;
+            return;
+        }
         if (c.vars.items[b].kind) |k| try c.need(a, k);
         c.vars.items[b].parent = a;
     }
@@ -203,6 +236,10 @@ const Checker = struct {
     fn pop(c: *Checker) Stop!Item {
         if (c.state.stack.pop()) |x| return x;
         if (c.state.marks.items.len != 0) return c.giveUp("an array takes from below its `{`");
+        if (c.closed) {
+            c.why = "it takes more than its signature says";
+            return error.Clash;
+        }
         if (c.state.used == c.inputs.items.len) {
             if (c.inputs.items.len == 64) return c.giveUp("too many inputs");
             try c.inputs.append(c.a, try c.item(null));
@@ -228,6 +265,323 @@ const Checker = struct {
             if (kindLetter(sig[i])) |k| try c.need(x.ty, k);
         }
         for (sig[mid + 2 ..]) |ch| if (ch != ' ') try c.push(try c.item(kindLetter(ch)));
+    }
+
+    // ---- signatures ----
+
+    fn kindOfT(t: *const T) ?Kind {
+        return switch (t.*) {
+            .any, .variable => null,
+            .kind => |k| k,
+            .vec => .vec,
+            .set => .set,
+            .box => .box,
+            .map => .map,
+            .quot => .quot,
+            .record => .record,
+        };
+    }
+
+    fn shaped(c: *Checker, t: *const T) Stop!Item {
+        var x = try c.item(kindOfT(t));
+        x.decl = t;
+        switch (t.*) {
+            .record => |r| x.of = r,
+            .vec, .set => |e| x.elem = kindOfT(e),
+            else => {},
+        }
+        return x;
+    }
+
+    /// A value of type `t` in the word being checked, whose letters are fixed.
+    fn itemOf(c: *Checker, t: *const T) Stop!Item {
+        if (t.* != .variable) return c.shaped(t);
+        const i = t.variable - 'a';
+        if (c.own[i]) |x| return x;
+        var x = try c.item(null);
+        c.vars.items[x.ty].rigid = t.variable;
+        x.decl = t;
+        c.own[i] = x;
+        return x;
+    }
+
+    /// What is in a vector, set or box, if that is known.
+    fn elemOf(c: *Checker, x: Item) Stop!?Item {
+        if (x.decl) |d| switch (d.*) {
+            .vec, .set, .box => |e| return try c.itemOf(e),
+            else => {},
+        };
+        return if (x.elem) |k| try c.item(k) else null;
+    }
+
+    fn typeOfItem(c: *Checker, x: Item) Stop!*const T {
+        if (x.decl) |d| return d;
+        const out = try c.a.create(T);
+        out.* = .any;
+        if (c.kindOf(x.ty)) |k| out.* = .{ .kind = k };
+        if (x.of) |r| out.* = .{ .record = r };
+        if (c.kindOf(x.ty) == .vec) if (x.elem) |e| {
+            const of = try c.a.create(T);
+            of.* = .{ .kind = e };
+            out.* = .{ .vec = of };
+        };
+        return out;
+    }
+
+    /// `t` with each letter replaced by what it stands for in `b`.
+    fn subst(c: *Checker, t: *const T, b: *const Bindings) Stop!*const T {
+        const out = try c.a.create(T);
+        switch (t.*) {
+            .any, .kind, .record => return t,
+            .variable => |v| {
+                if (b[v - 'a']) |x| return c.typeOfItem(x);
+                out.* = .any;
+            },
+            .vec => |e| out.* = .{ .vec = try c.subst(e, b) },
+            .set => |e| out.* = .{ .set = try c.subst(e, b) },
+            .box => |e| out.* = .{ .box = try c.subst(e, b) },
+            .map => |kv| out.* = .{ .map = .{ try c.subst(kv[0], b), try c.subst(kv[1], b) } },
+            .quot => |s| {
+                const sig = try c.a.create(sg.Sig);
+                const in = try c.a.alloc(T, s.in.len);
+                for (in, s.in) |*n, *o| n.* = (try c.subst(o, b)).*;
+                const ret = try c.a.alloc(T, s.out.len);
+                for (ret, s.out) |*n, *o| n.* = (try c.subst(o, b)).*;
+                sig.* = .{ .in = in, .out = ret };
+                out.* = .{ .quot = sig };
+            },
+        }
+        return out;
+    }
+
+    /// A value a called word hands over: its letters stand for what `b` says.
+    fn give(c: *Checker, t: *const T, b: *Bindings) Stop!Item {
+        if (t.* == .variable) {
+            const i = t.variable - 'a';
+            if (b[i] == null) b[i] = try c.item(null);
+            return b[i].?;
+        }
+        return c.shaped(try c.subst(t, b));
+    }
+
+    /// May `x` be handed over where a `t` is wanted?
+    fn accept(c: *Checker, x: Item, t: *const T, b: *Bindings) Stop!void {
+        switch (t.*) {
+            .any => {},
+            .variable => |v| {
+                const i = v - 'a';
+                if (b[i]) |y| {
+                    try c.unify(y.ty, x.ty);
+                    if (y.decl == null and x.decl != null) b[i] = x;
+                } else b[i] = x;
+            },
+            .kind => |k| try c.need(x.ty, k),
+            .record => |r| {
+                try c.need(x.ty, .record);
+                if (x.of) |of| if (!of.same(r)) {
+                    c.why = try std.fmt.allocPrint(c.a, "expected {s}, found {s}", .{ r.name, of.name });
+                    return error.Clash;
+                };
+            },
+            .vec => |e| {
+                // an array is read as a vector of numbers
+                const k = c.kindOf(x.ty);
+                if (k == .array or k == .buffer) return c.accept(try c.item(.num), e, b);
+                try c.need(x.ty, .vec);
+                if (try c.elemOf(x)) |el| try c.accept(el, e, b);
+            },
+            .set, .box => |e| {
+                try c.need(x.ty, kindOfT(t).?);
+                if (try c.elemOf(x)) |el| try c.accept(el, e, b);
+            },
+            .map => |kv| {
+                try c.need(x.ty, .map);
+                if (x.decl) |d| if (d.* == .map) for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
+            },
+            .quot => |s| {
+                try c.need(x.ty, .quot);
+                if (x.quot != null) return c.checkQuot(x, s, b);
+                if (x.decl) |d| if (d.* == .quot) {
+                    const have = d.quot;
+                    if (have.in.len != s.in.len or have.out.len != s.out.len) {
+                        c.why = "the quotation handed over has another signature";
+                        return error.Clash;
+                    }
+                    for (have.in, s.in) |*h, *w| if (h.* != .any) try c.accept(try c.give(w, b), h, b);
+                    for (have.out, s.out) |*h, *w| try c.accept(try c.itemOf(h), w, b);
+                };
+            },
+        }
+    }
+
+    /// Run the quotation `q` on what `s` says it gets, and hold it to what it must leave.
+    fn checkQuot(c: *Checker, q: Item, s: *const sg.Sig, b: *Bindings) Stop!void {
+        const before = c.state;
+        const closed = c.closed;
+        defer {
+            c.state = before;
+            c.closed = closed;
+        }
+        c.state = .{};
+        c.closed = true;
+        for (s.in) |*t| try c.push(try c.give(t, b));
+        c.apply(q) catch |e| switch (e) {
+            error.Clash => {
+                c.why = try std.fmt.allocPrint(c.a, "in a quotation: {s}", .{c.why});
+                return e;
+            },
+            error.OutOfMemory, error.Unknown => return e,
+            error.Diverge => return,
+        };
+        if (c.state.stack.items.len != s.out.len) {
+            c.why = try std.fmt.allocPrint(c.a, "the quotation should leave {d} values, and leaves {d}", .{ s.out.len, c.state.stack.items.len });
+            return error.Clash;
+        }
+        for (c.state.stack.items, s.out) |x, *t| try c.accept(x, t, b);
+    }
+
+    /// Call a word by its signature.
+    fn applySig(c: *Checker, s: *const sg.Sig, b: *Bindings) Stop!void {
+        const taken = try c.a.alloc(Item, s.in.len);
+        var i = taken.len;
+        while (i > 0) {
+            i -= 1;
+            taken[i] = try c.pop();
+        }
+        for (taken, s.in) |x, *t| try c.accept(x, t, b);
+        for (s.out) |*t| try c.push(try c.give(t, b));
+    }
+
+    /// Does the body of `w` do what its signature says?
+    fn checkDeclared(c: *Checker, w: *Word, s: *const sg.Sig) Stop!void {
+        c.closed = true;
+        for (s.in) |*t| try c.push(try c.itemOf(t));
+        // an output's letter must be the input's
+        for (s.out) |*t| if (t.* == .variable) {
+            _ = try c.itemOf(t);
+        };
+        switch (w.impl) {
+            .code => |code| try c.runCode(code),
+            else => return,
+        }
+        if (c.state.stack.items.len != s.out.len) {
+            c.why = try std.fmt.allocPrint(c.a, "{s} says {d} values are left, and there are {d}", .{ s.text, s.out.len, c.state.stack.items.len });
+            return error.Clash;
+        }
+        var b = c.own;
+        for (c.state.stack.items, s.out) |x, *t| try c.accept(x, t, &b);
+    }
+
+    /// Under a signature, two ways through may not leave values of two kinds. An error or
+    /// `ok` beside a value is how a word that can fail is written.
+    fn alike(c: *Checker, x: ?Kind, y: ?Kind) Stop!void {
+        const a = x orelse return;
+        const b = y orelse return;
+        if (!c.closed or a == b or a == .@"error" or b == .@"error" or a == .ok or b == .ok) return;
+        c.why = try std.fmt.allocPrint(c.a, "one way leaves {s}, another {s}", .{ records.typeName(a), records.typeName(b) });
+        return error.Clash;
+    }
+
+    // ---- `match` ----
+
+    /// The union whose variants the arms name, when the value itself does not say.
+    fn unionOf(c: *Checker, m: *const vm_mod.Match) ?*const records.Type {
+        var found: ?*const records.Type = null;
+        var it = c.vm.structs.valueIterator();
+        next: while (it.next()) |t| {
+            if (!t.*.is_union) continue;
+            for (m.arms) |a| if (t.*.find(a.name) == null) continue :next;
+            if (found != null) return null;
+            found = t.*;
+        }
+        return found;
+    }
+
+    /// Each arm is a way through; they must end alike.
+    fn match(c: *Checker, m: *const vm_mod.Match, code: *const Code, at: usize, locals: []?Item) Stop!void {
+        const x = try c.popKind(.record);
+        const t = x.of orelse c.unionOf(m) orelse return c.giveUp("`match` on a union that is not known");
+        if (!t.is_union) {
+            c.why = try std.fmt.allocPrint(c.a, "match: {s} is no union", .{t.name});
+            return error.Clash;
+        }
+        for (m.arms) |a| if (t.find(a.name) == null) {
+            c.why = try std.fmt.allocPrint(c.a, "match: {s} has no variant {s}", .{ t.name, a.name });
+            return error.Clash;
+        };
+        if (m.other == null) for (t.fields) |f| {
+            for (m.arms) |a| {
+                if (a.name.ptr == f.ptr) break;
+            } else {
+                c.why = try std.fmt.allocPrint(c.a, "match: no arm for {s}.{s}", .{ t.name, f });
+                return error.Clash;
+            }
+        };
+
+        // where each way starts; the variant it is for, or none for `else`
+        const Way = struct { at: usize, variant: ?usize, bound: bool };
+        var ways: std.ArrayList(Way) = .empty;
+        for (m.arms) |a| try ways.append(c.a, .{ .at = a.at, .variant = t.find(a.name), .bound = a.bound });
+        if (m.other) |o| try ways.append(c.a, .{ .at = o, .variant = null, .bound = false });
+
+        const before, const vars = try c.save();
+        const had = try c.a.dupe(?Item, locals);
+        var ends: std.ArrayList(State) = .empty;
+        for (ways.items) |way| {
+            c.unbind(vars);
+            c.state = .{
+                .stack = try before.stack.clone(c.a),
+                .marks = try before.marks.clone(c.a),
+                .used = before.used,
+            };
+            @memcpy(locals, had);
+            // an arm runs up to the jump before the next one
+            var end: usize = m.end;
+            for (ways.items) |o| if (o.at > way.at and o.at - 1 < end) {
+                end = o.at - 1;
+            };
+            if (way.variant) |v| {
+                const kind = t.kinds[v];
+                if (way.bound and kind == .none) {
+                    c.why = try std.fmt.allocPrint(c.a, "match: {s}.{s} has no value to name", .{ t.name, t.fields[v] });
+                    return error.Clash;
+                }
+                if (kind != .none) {
+                    var value = try c.item(fieldKind(kind));
+                    if (kind == .record) value.of = t.of[v] orelse t;
+                    try c.push(value);
+                }
+            } else try c.push(x);
+            c.runRange(.{ .code = code, .from = at + way.at, .to = at + end, .locals = locals }) catch |e| switch (e) {
+                error.Diverge => continue,
+                else => return e,
+            };
+            for (locals) |l| try c.push(l orelse try c.item(null));
+            try ends.append(c.a, c.state);
+        }
+        c.unbind(vars);
+        if (ends.items.len == 0) return error.Diverge;
+        var used: usize = 0;
+        for (ends.items) |e| used = @max(used, e.used);
+        for (ends.items) |*e| try c.level(e, used);
+        const out = ends.items[0];
+        for (ends.items[1..]) |e| {
+            if (e.stack.items.len != out.stack.items.len) {
+                c.why = "match: its arms leave different numbers of values";
+                return error.Clash;
+            }
+            for (out.stack.items, e.stack.items) |*p, q| {
+                if (c.find(p.ty) == c.find(q.ty)) continue;
+                const k = c.kindOf(q.ty);
+                try c.alike(c.kindOf(p.ty), k);
+                p.* = .{
+                    .ty = try c.fresh(if (c.kindOf(p.ty) == k) k else null),
+                    .of = if (p.of == q.of) p.of else null,
+                };
+            }
+        }
+        c.state = out;
+        c.takeLocals(locals);
     }
 
     // ---- running code ----
@@ -303,8 +657,10 @@ const Checker = struct {
                     locals[i] = try c.pop();
                 },
                 .call => |w| try c.callWord(w),
-                // which arm runs is only known when it does
-                .match => return c.giveUp("`match` is not checked"),
+                .match => |m| {
+                    try c.match(m, code, at, locals);
+                    at += m.end;
+                },
                 // over what the other side of a branch does, which has its own stretch
                 .jump, .back, .for_back => {},
                 .branch => |x| {
@@ -350,12 +706,22 @@ const Checker = struct {
 
     fn apply(c: *Checker, q: Item) Stop!void {
         try c.need(q.ty, .quot);
-        const known = q.quot orelse return c.giveUp("it runs a quotation that is not known here");
+        const known = q.quot orelse {
+            if (q.decl) |d| if (d.* == .quot) {
+                var b = c.own;
+                return c.applySig(d.quot, &b);
+            };
+            return c.giveUp("it runs a quotation that is not known here");
+        };
         for (known.curried) |x| try c.push(x);
         try c.runCode(known.code);
     }
 
     fn callWord(c: *Checker, w: *Word) Stop!void {
+        if (w.sig) |s| {
+            var b: Bindings = @splat(null);
+            return c.applySig(s, &b);
+        }
         for (c.active.items) |x| if (x == w) return error.Diverge;
         switch (w.impl) {
             .prim => return c.primitive(w),
@@ -470,10 +836,12 @@ const Checker = struct {
             if (same and sameQuot(p.*, q)) continue;
             const kp = kindIn(bound[0], p.ty);
             const kq = kindIn(bound[1], q.ty);
+            try c.alike(kp, kq);
             p.* = .{
                 .ty = if (same) p.ty else try c.fresh(if (kp == kq) kp else null),
                 .quot = if (sameQuot(p.*, q)) p.quot else null,
                 .elem = p.elem,
+                .decl = if (same) p.decl else null,
             };
         }
         c.state = x;
@@ -570,8 +938,8 @@ const Checker = struct {
         };
         if (top) |x| try c.push(x);
         c.apply(q) catch |e| switch (e) {
-            error.Clash, error.OutOfMemory => return e,
-            error.Unknown, error.Diverge => return null,
+            error.Clash, error.Unknown, error.OutOfMemory => return e,
+            error.Diverge => return null,
         };
         if (alone and c.state.used != before.used) {
             c.why = "a task starts with an empty stack";
@@ -589,6 +957,11 @@ const Checker = struct {
                 return c.signature(math_sigs.get(name) orelse "n -- n");
             return c.giveUp("it calls a primitive with no known type");
         }
+        // a box that a signature described
+        if (std.mem.eql(u8, name, "@")) if (c.state.stack.getLastOrNull()) |top| if (top.decl) |d| if (d.* == .box) {
+            _ = try c.pop();
+            return c.push(try c.itemOf(d.box));
+        };
         if (sigs.get(name)) |s| return c.signature(s);
         const op = ops.get(name) orelse return c.giveUp(try std.fmt.allocPrint(c.a, "`{s}` cannot be typed", .{name}));
         switch (op) {
@@ -675,6 +1048,18 @@ const Checker = struct {
                 const key = try c.pop();
                 const coll = try c.pop();
                 try c.among(coll.ty, &.{ .vec, .array, .buffer, .map, .record });
+                if (coll.decl) |d| switch (d.*) {
+                    .vec => |e| {
+                        try c.need(key.ty, .num);
+                        return c.push(try c.itemOf(e));
+                    },
+                    .map => |kv| {
+                        var b = c.own;
+                        try c.accept(key, kv[0], &b);
+                        return c.push(try c.itemOf(kv[1]));
+                    },
+                    else => {},
+                };
                 var kind: ?Kind = null;
                 if (c.kindOf(coll.ty)) |k| switch (k) {
                     .vec, .array, .buffer => {
@@ -694,7 +1079,7 @@ const Checker = struct {
                 const coll = try c.pop();
                 try c.among(coll.ty, &.{ .vec, .set, .map });
                 _ = x;
-                try c.push(.{ .ty = coll.ty, .elem = coll.elem });
+                try c.push(.{ .ty = coll.ty, .elem = coll.elem, .decl = coll.decl });
             },
             .concat => {
                 const b = try c.pop();
@@ -702,13 +1087,13 @@ const Checker = struct {
                 // two of a kind
                 try c.unify(a.ty, b.ty);
                 try c.among(a.ty, &.{ .str, .vec, .array, .map, .set });
-                try c.push(.{ .ty = a.ty, .elem = if (a.elem == b.elem) a.elem else null });
+                try c.push(.{ .ty = a.ty, .elem = if (a.elem == b.elem) a.elem else null, .decl = a.decl });
             },
             .skip => {
                 _ = try c.popKind(.num);
                 const v = try c.pop();
                 try c.among(v.ty, &.{ .vec, .array });
-                try c.push(.{ .ty = v.ty, .elem = v.elem });
+                try c.push(.{ .ty = v.ty, .elem = v.elem, .decl = v.decl });
             },
             .close, .close_map, .close_set => {
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
@@ -748,7 +1133,7 @@ const Checker = struct {
                 };
                 if (c.kindOf(coll.ty) == .vec or c.kindOf(coll.ty) == .array) try c.need(key.ty, .num);
                 // the same kind as the one it was made from
-                try c.push(.{ .ty = coll.ty, .of = coll.of });
+                try c.push(.{ .ty = coll.ty, .of = coll.of, .decl = coll.decl });
             },
             .make => {
                 const template = try c.pop();
@@ -794,20 +1179,39 @@ const Checker = struct {
                 const task = try c.popKind(.quot);
                 if (task.quot != null) _ = try c.trial(task, null, true);
             },
+            .thread => {
+                const task = try c.popKind(.quot);
+                if (task.quot != null) _ = try c.trial(task, null, true);
+                try c.push(try c.item(.num));
+            },
             .add => {
                 const x = try c.pop();
                 // a vector or a set; which one is left open if it is not known
                 const v = try c.pop();
                 try c.oneOf(v.ty, .vec, .set);
+                if (v.decl) |d| switch (d.*) {
+                    .vec, .set => |e| {
+                        var b = c.own;
+                        try c.accept(x, e, &b);
+                        return c.push(v);
+                    },
+                    else => {},
+                };
                 if (c.kindOf(v.ty) != .vec) return c.push(.{ .ty = v.ty });
                 // an empty literal takes the kind of what is put in it
                 const k = c.kindOf(x.ty);
-                try c.push(.{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null });
+                var out: Item = .{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null };
+                if (v.lit == 0) if (x.decl) |d| {
+                    const t = try c.a.create(T);
+                    t.* = .{ .vec = d };
+                    out.decl = t;
+                };
+                try c.push(out);
             },
             .pop_last => {
                 const v = try c.popKind(.vec);
-                try c.push(.{ .ty = v.ty, .elem = v.elem });
-                try c.push(try c.item(v.elem));
+                try c.push(.{ .ty = v.ty, .elem = v.elem, .decl = v.decl });
+                try c.push((try c.elemOf(v)) orelse try c.item(null));
             },
             .variant => {
                 const of = try c.pop();
@@ -847,7 +1251,7 @@ fn valueKind(v: Value) ?Kind {
 
 fn fieldKind(k: records.FieldKind) ?Kind {
     return switch (k) {
-        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .ratio => .num,
+        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .r64, .r128 => .num,
         .bool => .bool,
         .str => .str,
         .kw => .kw,
@@ -895,13 +1299,15 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
     .{ "over", .over },        .{ "pick", .pick },           .{ "<", .compare },
     .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
     .{ "call", .call },
+    .{ "time", .call },         .{ "profile", .call },        .{ "debug", .call },
+    .{ "thread", .thread },
     .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
@@ -943,6 +1349,15 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "upper", "s -- s" },       .{ "lower", "s -- s" },      .{ "replace", "s s s -- s" },
     .{ "pad-left", "s n -- s" },  .{ "pad-right", "s n -- s" },
     .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
+    .{ "assert", "b --" },         .{ "assert=", ". . --" },     .{ "bye", "--" },
+    .{ "define", ". . --" },       .{ "parse-name", "-- ." },    .{ "peek-name", "-- ." },
+    .{ "compile-literal", ". --" }, .{ "compile-word", ". --" }, .{ "date-time", "-- m" },
+    .{ "delete-file", "s -- ." },  .{ "make-dir", "s -- ." },    .{ "list-dir", "s -- ." },
+    .{ "env", "s -- ." },          .{ "exists?", "s -- b" },     .{ "fixed", "n n -- s" },
+    .{ "index-of", ". . -- n" },   .{ "load", "s --" },          .{ "require", "s --" },
+    .{ "poll", "-- . b" },         .{ "self", "-- n" },          .{ "parent", "-- n" },
+    .{ "send", "n . --" },         .{ "receive", "-- ." },       .{ "wait", "n --" },
+    .{ "run-program", "v -- ." },  .{ "str>num", "s -- ." },
 });
 
 /// those of `math` that are not `n -- n`
@@ -952,14 +1367,40 @@ const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "e", "-- n" },
 });
 
+/// Is there an `any` in the signature, which lets the body go unchecked?
+pub fn hasAny(s: *const sg.Sig) bool {
+    for ([_][]const T{ s.in, s.out }) |side| for (side) |t| if (holdsAny(t)) return true;
+    return false;
+}
+
+fn holdsAny(t: T) bool {
+    return switch (t) {
+        .any => true,
+        .vec, .set, .box => |e| holdsAny(e.*),
+        .map => |kv| holdsAny(kv[0].*) or holdsAny(kv[1].*),
+        .quot => |s| hasAny(s),
+        .variable, .kind, .record => false,
+    };
+}
+
 /// Infer what `word` does to the stack. What the result points to lives in `arena`.
 pub fn infer(vm: *Vm, arena: std.mem.Allocator, word: *Word) error{OutOfMemory}!Result {
     var c: Checker = .{ .vm = vm, .a = arena };
+    if (word.sig) |s| {
+        c.checkDeclared(word, s) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.Clash => return .{ .clash = c.why },
+            // not all of it could be followed: only `any` lets that pass
+            error.Unknown => return if (hasAny(s)) .{ .declared = s } else .{ .unknown = c.why },
+            error.Diverge => {},
+        };
+        return .{ .declared = s };
+    }
     c.callWord(word) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,
         error.Clash => .{ .clash = c.why },
         error.Unknown => .{ .unknown = c.why },
-        error.Diverge => .{ .unknown = "it never comes back" },
+        error.Diverge => .diverges,
     };
     const n = c.state.used;
     const out = c.state.stack.items;

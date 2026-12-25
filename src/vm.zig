@@ -19,6 +19,8 @@ const prims = @import("prims.zig");
 const tasks_mod = @import("tasks.zig");
 const basics = @import("basics.zig");
 const types = @import("types.zig");
+const signature = @import("signature.zig");
+const jit = @import("jit.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
 
@@ -307,6 +309,8 @@ pub const Match = struct {
     arms: []const Arm,
     /// where `else` starts, if it has one
     other: ?u32,
+    /// where `end` is
+    end: u32 = 0,
 
     pub const Arm = struct {
         /// the variant, interned
@@ -372,6 +376,10 @@ pub const Word = struct {
     doc: []const u8 = "",
     /// How often it ran, when built for coverage.
     hits: coverage.Hits = undefined,
+    /// the signature it was defined with, which binds it and its callers
+    sig: ?*const signature.Sig = null,
+    /// its machine code, made when it is first called (jit.zig)
+    jit: jit.State = .untried,
     impl: union(enum) {
         undefined,
         prim: Prim,
@@ -488,6 +496,12 @@ pub const Vm = struct {
     /// spawned and not yet at their end (tasks.zig)
     tasks: std.ArrayList(*tasks_mod.Task) = .empty,
     running: ?*tasks_mod.Task = null,
+    /// compile what can be to machine code; `PASTICHE_JIT=0` leaves it all interpreted
+    native: bool = true,
+    /// the slots native code works on
+    jit_stack: []i64 = &.{},
+    jit_quotes: jit.Quotes = .empty,
+    jit_code: std.ArrayList([]align(std.heap.page_size_min) u8) = .empty,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
     /// what the program was started with, and how it is to end
@@ -567,6 +581,8 @@ pub const Vm = struct {
     structs: std.StringHashMapUnmanaged(*const records.Type) = .empty,
     top: *Scope,
     def_word: ?*Word = null,
+    /// the signature of the definition being compiled, if its comment is one
+    def_sig: ?*const signature.Sig = null,
     /// what its stack comment says it takes and leaves
     def_effect: ?Declared = null,
     /// what that word had before, put back if the definition is refused
@@ -628,6 +644,7 @@ pub const Vm = struct {
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
+        if (std.c.getenv("PASTICHE_JIT")) |v| vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
         try @import("prims.zig").register(&vm);
         return vm;
     }
@@ -1135,7 +1152,7 @@ pub const Vm = struct {
         switch (open.kind) {
             .match => {
                 if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `:variant => ...`");
-                open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other };
+                open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other, .end = @intCast(ops.items.len - open.at - 1) };
             },
             .cond => {
                 if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: a case is `when test => ...`");
@@ -1165,7 +1182,7 @@ pub const Vm = struct {
             code.* = .{ .ops = ops.items, .nslots = if (b.scope == self.top) 0 else @intCast(b.scope.names.items.len) };
             _ = self.builders.pop();
             // only read, so nothing of it runs
-            if (!self.dry) try self.runCode(code);
+            if (!self.dry and !jit.block(self, code)) try self.runCode(code);
         }
     }
 
@@ -1404,7 +1421,11 @@ pub const Vm = struct {
                 self.err_token = w.name;
                 return error.Syntax;
             },
-            .code => |c| try self.enter(c),
+            .code => |c| {
+                // a debugger, coverage and tasks all need to see each op go by
+                if (self.native and !coverage.enabled and self.watch == null and self.running == null and jit.call(self, w)) return;
+                try self.enter(c);
+            },
             .closure => |c| try self.callClosure(c),
         }
     }
@@ -2112,6 +2133,16 @@ pub const Vm = struct {
         self.def_word = word;
         self.def_old = .{ .doc = old_doc, .imm = old_imm, .new = new, .vocab = self.current };
         self.def_effect = self.declared();
+        self.def_sig = null;
+        if (self.def_effect) |d| switch (try signature.parse(self.a, &self.structs, d.text)) {
+            .sig => |s| {
+                const kept = try self.a.create(signature.Sig);
+                kept.* = s;
+                self.def_sig = kept;
+            },
+            .comment => |c| if (c.meant and c.word.len > 0)
+                try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` is no type{s}, so {s} is only a comment", .{ c.word, if (std.mem.eql(u8, c.word, "ratio")) " (say r64 or r128)" else "", d.text })),
+        };
         try self.defHeader();
     }
 
@@ -2129,7 +2160,7 @@ pub const Vm = struct {
             i = std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
         }
         if (i + 1 >= src.len or src[i] != '(' or !std.ascii.isWhitespace(src[i + 1])) return null;
-        const end = std.mem.indexOfScalarPos(u8, src, i, ')') orelse return null;
+        const end = Lexer.commentEnd(src, i + 1) orelse return null;
         var d: Declared = .{ .offset = i, .text = src[i .. end + 1], .in = 0, .out = 0 };
         var after = false;
         var words = std.mem.tokenizeAny(u8, src[i + 1 .. end], " \t\r\n");
@@ -2155,7 +2186,7 @@ pub const Vm = struct {
             const at = lx.pos;
             const t = (try lx.next(self.a)) orelse break;
             if (t == .word and std.mem.eql(u8, t.word, "(")) {
-                lx.skipPast(')');
+                lx.skipComment();
             } else if (t == .word and std.mem.eql(u8, t.word, "\\")) {
                 lx.skipLine();
             } else {
@@ -2176,9 +2207,12 @@ pub const Vm = struct {
         const word = self.def_word.?;
         self.def_word = null;
         const old = word.impl;
+        const old_sig = word.sig;
         word.impl = .{ .code = code };
+        word.sig = self.def_sig;
         errdefer {
             word.impl = old;
+            word.sig = old_sig;
             self.restoreDef(word);
         }
         try self.checkTypes(word);
@@ -2217,7 +2251,14 @@ pub const Vm = struct {
                     try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` says {s} but the code does {s}", .{ word.name, d.text, said.written() }));
                 }
             },
-            .unknown => {},
+            .declared, .diverges => {},
+            // what cannot be followed is refused; `any` in the signature lets it through
+            .unknown => |why| {
+                if (self.def_sig) |s| if (types.hasAny(s)) return;
+                self.err_token = word.name;
+                self.type_note = try std.fmt.allocPrint(self.a, "cannot be checked: {s}; give it a signature, or one with `any`", .{why});
+                return error.TypeMismatch;
+            },
         }
     }
 };

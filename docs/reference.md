@@ -28,7 +28,7 @@ file's `use:` and `in:` end with it.
 | Write | Type | |
 |---|---|---|
 | `42` `-7` | `:i64` | whole number |
-| `1/4` | `:ratio` | exact fraction |
+| `1/4` | `:r128` | exact fraction |
 | `0.5` | `:f64` | decimal; arithmetic with one gives one, `exact` makes a fraction |
 | `true` `false` | `:bool` | |
 | `"text"` | `:str` | |
@@ -113,12 +113,12 @@ goes with `intersect` and `difference`.
 
 ## Words and locals
 
-    : square ( x -- y )  dup * ;
-    : between ( x lo hi -- ? )  x lo hi =>  x lo >=  x hi <=  and ;
+    : square ( num -- num )  dup * ;
+    : between ( num num num -- bool )  x lo hi =>  x lo >=  x hi <=  and ;
     : twice  dup + to d  d ;
-    : count  ( -- n )  0 to n  n 1 + to n  n ;
+    : count  ( -- num )  0 to n  n 1 + to n  n ;
 
-As in a quotation, the names before `=>` take the inputs: `: name ( a b -- c ) a b => ... ;`.
+As in a quotation, the names before `=>` take the inputs: `: name ( num num -- num ) a b => ... ;`.
 The stack comment is only a comment. And `x to name` sets a local inside a word, making it the
 first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
@@ -135,7 +135,7 @@ is, and Pastiche warns where the local is made.
 value they had when it was made, and cannot set them. Names before `=>` take
 its inputs from the stack, and `curry` puts a value in front of what it takes:
 
-    : scale ( v k -- v' )  v k =>  v '(k *) map ;
+    : scale ( [num] num -- [num] )  v k =>  v '(k *) map ;
     [ 1 2 3 ] '(x => x x *) map .
 
     5 0 > if "yes" else "no" end print
@@ -152,7 +152,7 @@ handed to something, as to `map`.
 
 ## Types
 
-Built-in types of single values have lowercase names (`i64`, `ratio`, `str`). Types that
+Built-in types of single values have lowercase names (`i64`, `r128`, `str`). Types that
 hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
 one by name.
 
@@ -165,7 +165,7 @@ one by name.
 A literal gives the fields by position, or by name in any order. A field may be left out of
 a named one if it has a default or is `any`, which gets `nil`:
 
-    struct Tone  pitch u7  dur ratio = 1/4  tag any ;
+    struct Tone  pitch u7  dur r64 = 1/4  tag any ;
     #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
     #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}
 
@@ -180,7 +180,8 @@ A field's kind is one of:
 | `i8 i16 i32 i64` | a whole number that fits in that many bits, signed |
 | `u4 u7 u8 u16 u32 u64` | one that is not negative and fits; `u7` is 0 to 127 |
 | `f32` `f64` | a decimal number |
-| `ratio` | a fraction |
+| `r64` | a fraction whose numerator and denominator each fit in 32 bits |
+| `r128` | any fraction: 64 bits for each |
 | `num` | any of the above |
 | `bool str kw error` | a value of that type |
 | `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
@@ -190,7 +191,7 @@ A field's kind is one of:
 A value is checked when it is stored: a number too big is `out of range`, another type is a
 `type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
 and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted either: an
-`f64` field wants `1.0`, a `ratio` field `1/1`. For now `f32` checks only the range.
+`f64` field wants `1.0`, an `r64` field `1/1`. For now `f32` checks only the range.
 
 `x is u7` asks the same question without storing. It works with every kind above, `word nil ok` and your own types.
 
@@ -206,7 +207,7 @@ a warning that says where.
 A variant has a value of a kind, or none. `Name.variant` makes one:
 `2 Shape.circle`, `Shape.none`. `match ... end` runs the arm for the value's variant:
 
-    : area ( shape -- n )
+    : area ( Shape -- num )
         match
             :circle r => r r * 3 *
             :square   => dup *
@@ -228,19 +229,87 @@ A definition's types are inferred as it is made; `type name` shows them:
 
     : square dup * ;  type square          \ square ( num -- num )
 
-A definition that can never work is refused: `: bad "a" 1 + ;`. That covers struct fields,
-variants, the items of a vector when they are all of one kind, and quotations handed to
-`spawn` and `catch`. It is gradual: what cannot be followed is left unchecked, and `type`
-says why. Not checked: what boxes and maps hold, `match`, and code at the prompt.
+A definition is **refused** when it can never work, as `: bad "a" 1 + ;`, and also when the
+checker cannot follow it. That happens when a word
 
-The `( a -- b )` that starts a definition is checked too. When the code takes or leaves a
-different number of values, the definition still stands and you get a warning:
+- runs a quotation it was handed without saying what the quotation takes and leaves,
+- leaves a different number of values on different ways through it, or on each pass of a loop,
+- takes a `pick` or a field name that is computed, or reaches below an open bracket.
 
-    : h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )
+A signature settles the first. An `any` anywhere in the signature lets the body go unchecked:
+such a word is checked while it runs, and its callers still take the signature at its word.
 
-Only the numbers are compared, not the names or kinds, and a value that only passes through is
-not seen. A comment with `...` or without `--` is not checked, nor is a word the checker cannot
-follow.
+    : twice ( '(--) -- )  q =>  q call q call ;
+    : run   ( any -- )  call ;
+
+A `( ... -- ... )` that starts a definition and holds only types is its **signature**. The body
+must do what it says, and every caller is checked against it:
+
+    : between ( num num num -- bool )  x lo hi =>  x lo >=  x hi <=  and ;
+    : up      ( Note num -- Note )  n by =>  n :pitch  n .pitch by +  assoc ;
+
+| Written | Means |
+|---|---|
+| `num` `bool` `str` `kw` `ok` `error` | one value of that kind; `u7`, `i64`, `r64` and the like are `num` |
+| `[x]` `#{x}` `<x>` `{k v}` | a vector, set, box or map of those |
+| `Vec` `Map` `Set` `Box` `Quot` `Array` `Buffer` | the same, contents not said |
+| `'(a -- b)` | a quotation that takes and leaves those |
+| `Note` | that struct or union |
+| `a` ... `z` | any type, the same wherever the letter stands |
+| `any` | anything, checked while running |
+
+A comment with other words in it, or with a letter only on the output side, stays a comment.
+Then only the numbers of values are compared, with a warning when they differ. Not yet
+checked: what a box or map holds unless a signature says it, so such a value is accepted
+wherever it goes, and code at the prompt or at the top of a file.
+
+## Machine code
+
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios and flags is compiled to
+machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
+locals, `@` and `!` on boxes of numbers or flags, `if`, `cond`, `while`, `for`, and calls of
+words that are the same. A `for` or `while` outside any definition is compiled too. It gives
+the same results and errors: when something is out of the ordinary, such as a number too
+large, the interpreter runs the code again from the start, and no box has been written to.
+
+A word is compiled for the kinds of the first values it is given. Given others later, such as
+decimals where it first had whole numbers, it is interpreted.
+A ratio is compiled while its numerator and denominator each fit in 32 bits. A larger one,
+or a result that grows larger, is left to the interpreter, which has 64 bits for each: the
+results are the same, only slower. So is a ratio mixed with a decimal.
+
+A struct that is built, read with `.field` and dropped is never made: its fields are held as
+locals are, and checked as the struct checks them.
+
+    struct P  x num  y num ;
+    : work ( num -- num )  n => 0 to a 0 n for i => #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;
+
+This holds inside a definition, for fields that are numbers or flags. A struct that is
+returned, stored, printed or compared is built as ever, and the word that does it is
+interpreted. So is one that hands a struct to a word with names of its own.
+
+Buffers are compiled too: `get`, `set!`, `length` and `n buffer u8`, on a buffer made in the
+word or given to it, and `get` and `length` on an array. When such a word gives up, what it
+wrote is put back before the interpreter starts over. A word that hands a buffer to one with
+names of its own is interpreted, as are `fill!`, buffer literals and buffers named outside a
+definition.
+
+A chain of vector words runs as one loop that builds no vector, however long it is and
+however it is split into words:
+
+    : doubled  '(2 *) map ;
+    : thirds   '(3 mod 0 =) filter ;
+    : work     100000 iota doubled thirds sum ;
+
+It starts at `iota` or a vector argument, goes through any number of `map` and `filter`, and
+ends in `fold`, `sum` or `length`, inside a definition or a loop. The items must be whole
+numbers, decimals or flags, all of one kind, and the quotations ones that could be compiled. Words with names of their own
+(`v =>`) or with blocks are not put into a chain. A vector that is kept, named, printed or
+returned is built step by step, each step a native loop, as is one outside a definition.
+
+Everything else is interpreted, as are tasks, the debugger and the profiler. So is a loop that
+hands a box to a word too large to be put in its place, and code where two names it uses hold
+one box. `PASTICHE_JIT=0` turns it off.
 
 ## Pure words
 
@@ -256,7 +325,7 @@ made once; redefining a word it calls does not repeat it.
 As in Zig, an error is a value with a name, `error.no-note`, and there are no exceptions. A
 word that can fail leaves its result or an error; with nothing to give it leaves `ok`.
 
-    : announce ( path -- ok )  path =>  path read-file try  print  ok ;
+    : announce ( str -- ok )  path =>  path read-file try  print  ok ;
     "no-such-file" announce  '(drop "nothing to read\n" print) catch
 
 `try` leaves the word at once when the top is an error, keeping the stack as it is, and
