@@ -271,6 +271,10 @@ words that are the same. A `for` or `while` outside any definition is compiled t
 the same results and errors: when something is out of the ordinary, such as a number too
 large, the interpreter runs the code again from the start, and no box has been written to.
 
+`iota`, `map`, `filter` and `fold` (and so `sum`) each run as one native loop when the items
+are whole numbers or flags and the quotation is one that could be compiled. Otherwise the word
+runs as it is written in the library, to the same result.
+
 Everything else is interpreted, as are tasks, the debugger and the profiler. So is a loop that
 hands a box to a word too large to be put in its place, and code where two names it uses hold
 one box. `PASTICHE_JIT=0` turns it off.

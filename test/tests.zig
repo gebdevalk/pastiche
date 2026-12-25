@@ -1676,3 +1676,19 @@ test "a loop outside a definition runs as machine code, boxes and all" {
     // given up part of the way, nothing has been done twice
     try expectErr(error.OutOfRange, "1 <box> to p 0 100 for _ => p @ 2 * p ! end");
 }
+
+test "native code gives a flag as a flag, however the word ends" {
+    try expectOut("true false ", ": t ( num -- bool ) 2 <= ; 1 t . 5 t .");
+    try expectOut("true false ", ": e 2 mod 0 = ; : f e ; 4 f . 3 f .");
+    try expectOut("false true ", ": g ( num num -- bool ) a b => a b <= if a b = else true end ; 1 2 g . 3 2 g .");
+}
+
+test "iota, map, filter and fold run as one loop where the quotation allows" {
+    try expectOut("3333366666 ", "100000 iota '(2 *) map '(3 mod 0 =) filter 0 '(+) fold .");
+    try expectOut("[true true false] 4950 ", "100 iota '(2 <) map 3 take . 100 iota sum .");
+    try expectOut("[10 11 12] ", "10 to k 100 iota '(k +) map 3 take .");
+    // what the loop cannot do is left to the words as they are written
+    try expectErr(error.TypeMismatch, "200 iota '(2 <=) map 0 '+ fold .");
+    try expectErr(error.DivideByZero, "200 iota '(1 swap /) map .");
+    try expectOut("[1.5 2.5] ", "[ 0.5 1.5 ] '(1 +) map .");
+}

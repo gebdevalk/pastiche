@@ -53,7 +53,25 @@ pub const State = union(enum) {
     /// this body cannot be compiled
     never: *const Code,
     unit: *const Unit,
+    /// a word of the library that can walk a vector in one go, when its quotation can
+    /// be compiled; and the body it has, which does the same
+    bulk: struct { kind: Bulk, code: *const Code },
 };
+
+const Bulk = enum { iota, map, filter, fold };
+/// quotations compiled for the words above, by their body and the kinds they are given
+pub const Quotes = std.AutoHashMapUnmanaged(struct { code: *const Code, nin: u32, in: Kinds }, ?*const Unit);
+/// fewer items than this, and compiling is not worth it the first time
+const worth = 64;
+const max_items = 1 << 24;
+
+/// Say which words of the library are which, once it has been read.
+pub fn mark(vm: *Vm) void {
+    for ([_]Bulk{ .iota, .map, .filter, .fold }) |kind| {
+        const w = vm.kernel.words.get(@tagName(kind)) orelse continue;
+        if (w.impl == .code) w.jit = .{ .bulk = .{ .kind = kind, .code = w.impl.code } };
+    }
+}
 
 /// A word as it was when compiled; a redefinition makes the machine code stale.
 const Dep = struct { word: *const Word, impl: usize };
@@ -86,6 +104,13 @@ pub fn call(vm: *Vm, w: *Word) bool {
     const code = w.impl.code;
     var unit: *const Unit = undefined;
     switch (w.jit) {
+        .bulk => |b| {
+            if (b.code != code) {
+                w.jit = .untried;
+                return call(vm, w);
+            }
+            return bulk(vm, b.kind) catch false;
+        },
         .never => |c| {
             if (c == code) return false;
             w.jit = .untried;
@@ -151,6 +176,154 @@ fn raw(v: Value, flag: bool) ?i64 {
 
 fn value(x: i64, flag: bool) Value {
     return if (flag) .{ .boolean = x != 0 } else .{ .int = x };
+}
+
+// ---- words that walk a vector ----
+
+/// The compiled form of a quotation that takes `nin` values and leaves one.
+fn quote(vm: *Vm, code: *const Code, nin: u32, in: Kinds, items: usize) Failed!?*const Unit {
+    if (vm.jit_quotes.get(.{ .code = code, .nin = nin, .in = in })) |found| {
+        const u = found orelse return null;
+        for (u.deps) |d| if (implOf(d.word) != d.impl) {
+            unmap(vm, u.memory);
+            _ = vm.jit_quotes.remove(.{ .code = code, .nin = nin, .in = in });
+            return quote(vm, code, nin, in, items);
+        };
+        return u;
+    }
+    if (items < worth) return null;
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator() };
+    try c.jobs.append(c.a, .{ .word = null, .code = code, .nin = nin, .in = in, .nout = 1 });
+    const unit: ?*const Unit = if (c.all()) |_| try c.unit(0, 0) else |e| switch (e) {
+        error.No => null,
+        error.OutOfMemory => return e,
+    };
+    try vm.jit_quotes.put(vm.a, .{ .code = code, .nin = nin, .in = in }, unit);
+    return unit;
+}
+
+/// A quotation ready to be run on one or two values at a time.
+const Each = struct {
+    unit: *const Unit,
+    slots: []i64,
+    /// its captured values, which follow the items it is given
+    captured: []const Value,
+    given: u32,
+
+    fn init(vm: *Vm, q: Value, given: u32, flags: Kinds, items: usize) Failed!?Each {
+        if (q != .quot) return null;
+        const captured = q.quot.curried;
+        const nin = given + captured.len;
+        if (nin > max_slots) return null;
+        var in = flags;
+        for (captured, given..) |v, i| switch (v) {
+            .int => {},
+            .boolean => in |= @as(u64, 1) << @intCast(i),
+            else => return null,
+        };
+        const unit = try quote(vm, q.quot.code, @intCast(nin), in, items) orelse return null;
+        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
+        return .{ .unit = unit, .slots = vm.jit_stack, .captured = captured, .given = given };
+    }
+
+    /// Run it on what has been put in the first slots; null if it gave up.
+    fn run(e: Each) ?i64 {
+        for (e.captured, e.given..) |v, i| e.slots[i] = raw(v, v == .boolean).?;
+        if (e.unit.enter(e.slots.ptr, e.slots.ptr + e.slots.len, max_depth, e.unit.entry) != 0) return null;
+        return e.slots[0];
+    }
+
+    fn flag(e: Each) bool {
+        return e.unit.out & 1 != 0;
+    }
+};
+
+/// The items of a vector as native code holds them, all of one kind.
+fn unpack(a: std.mem.Allocator, v: *const vm_mod.Vec, flags: *bool) Failed!?[]i64 {
+    if (v.len > max_items) return null;
+    const out = try a.alloc(i64, v.len);
+    for (out, 0..) |*x, i| {
+        const item = v.get(i);
+        if (i == 0) flags.* = item == .boolean;
+        x.* = raw(item, flags.*) orelse return null;
+    }
+    return out;
+}
+
+/// Do what the library word would, if every item and the quotation allow it. Nothing is
+/// changed before that is known: a false leaves the word to run as it is written.
+fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const items = vm.stack.items;
+    const args: usize = switch (kind) {
+        .iota => 1,
+        .map, .filter => 2,
+        .fold => 3,
+    };
+    if (items.len < args) return false;
+    const top = items[items.len - args ..];
+    var result: Value = undefined;
+    switch (kind) {
+        .iota => {
+            if (top[0] != .int or top[0].int > max_items) return false;
+            const n: usize = @intCast(@max(0, top[0].int));
+            const out = try a.alloc(Value, n);
+            for (out, 0..) |*x, i| x.* = .{ .int = @intCast(i) };
+            result = try vector(vm, out);
+        },
+        .map, .filter => {
+            if (top[0] != .vec) return false;
+            var flags = false;
+            const in = try unpack(a, top[0].vec, &flags) orelse return false;
+            const each = try Each.init(vm, top[1], 1, @intFromBool(flags), in.len) orelse return false;
+            if (kind == .filter and !each.flag()) return false;
+            const out = try a.alloc(Value, in.len);
+            var n: usize = 0;
+            for (in) |x| {
+                each.slots[0] = x;
+                const y = each.run() orelse return false;
+                if (kind == .map) {
+                    out[n] = value(y, each.flag());
+                    n += 1;
+                } else if (y != 0) {
+                    out[n] = value(x, flags);
+                    n += 1;
+                }
+            }
+            result = try vector(vm, out[0..n]);
+        },
+        .fold => {
+            if (top[0] != .vec) return false;
+            var flags = false;
+            const in = try unpack(a, top[0].vec, &flags) orelse return false;
+            if (top[1] != .int and top[1] != .boolean) return false;
+            const start_flag = top[1] == .boolean;
+            var acc = raw(top[1], start_flag).?;
+            const kinds: Kinds = @as(u64, @intFromBool(start_flag)) | @as(u64, @intFromBool(flags)) << 1;
+            const each = try Each.init(vm, top[2], 2, kinds, in.len) orelse return false;
+            // what it leaves is what it is given next
+            if (each.flag() != start_flag) return false;
+            for (in) |x| {
+                each.slots[0] = acc;
+                each.slots[1] = x;
+                acc = each.run() orelse return false;
+            }
+            result = value(acc, start_flag);
+        },
+    }
+    vm.stack.items.len -= args;
+    try vm.push(result);
+    return true;
+}
+
+fn vector(vm: *Vm, items: []const Value) (Failed || vm_mod.Error)!Value {
+    const v = try vm.a.create(vm_mod.Vec);
+    v.* = try vm_mod.Vec.fromSlice(vm.a, items);
+    return .{ .vec = v };
 }
 
 // ---- running a block outside any definition ----
@@ -330,6 +503,8 @@ const Job = struct {
     /// assumed until the body has been gone through
     out: Kinds = 0,
     at: usize = 0,
+    /// jobs this one ends by jumping to: what they leave is what it leaves
+    tails: std.ArrayList(usize) = .empty,
 };
 
 /// What the code called from outside has that a word it calls has not: boxes, and for a
@@ -420,7 +595,11 @@ const Compiler = struct {
         const effect = try c.arity(w);
         if (effect.in != nin) return error.No;
         try c.depend(w);
-        try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out });
+        var guess: Kinds = 0;
+        if (w.sig) |s| for (s.out, 0..) |t, i| {
+            if (t == .kind and t.kind == .bool) guess |= @as(u64, 1) << @intCast(i);
+        };
+        try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out, .out = guess });
         return c.jobs.items.len - 1;
     }
 
@@ -632,15 +811,27 @@ const Compiler = struct {
         }
     }
 
-    /// Is the body nothing but primitives we know, few enough to put in place of a call?
-    fn small(c: *Compiler, code: *const Code) bool {
-        if (code.nslots != 0 or code.ops.len > 12) return false;
+    /// Is the body short and made of primitives and words like itself, so that it can be
+    /// put in place of a call?
+    fn small(c: *Compiler, code: *const Code, deep: u32) bool {
+        if (code.nslots != 0 or code.ops.len > 12 or deep == 4) return false;
         for (code.ops) |op| switch (op) {
-            .call => |w| if (c.primOf(w) == null) return false,
+            .call => |w| if (c.primOf(w) == null and (w.impl != .code or !c.small(w.impl.code, deep + 1))) return false,
             .push => |v| if (v != .int and v != .boolean) return false,
             else => return false,
         };
         return true;
+    }
+
+    fn inPlace(c: *Compiler, b: *Body, code: *const Code) Failed!void {
+        for (code.ops) |op| switch (op) {
+            .push => |v| try c.literal(b, v),
+            .call => |w| {
+                try c.depend(w);
+                if (c.primOf(w)) |p| try c.prim(b, p) else try c.inPlace(b, w.impl.code);
+            },
+            else => unreachable,
+        };
     }
 
     fn literal(c: *Compiler, b: *Body, v: Value) Failed!void {
@@ -678,23 +869,15 @@ const Compiler = struct {
         try c.bytes(&.{ 0x49, 0xff, 0xc5 }); // inc r13
     }
 
-    fn callOp(c: *Compiler, b: *Body, w: *Word, tail: bool) Failed!void {
+    fn callOp(c: *Compiler, b: *Body, w: *Word, tail: bool, from: usize) Failed!void {
         if (c.primOf(w)) |p| {
             try c.depend(w);
             return c.prim(b, p);
         }
         if (w.impl != .code) return error.No;
-        if (c.small(w.impl.code)) {
+        if (c.small(w.impl.code, 0)) {
             try c.depend(w);
-            for (w.impl.code.ops) |op| switch (op) {
-                .push => |v| try c.literal(b, v),
-                .call => |inner| {
-                    try c.depend(inner);
-                    try c.prim(b, c.primOf(inner).?);
-                },
-                else => unreachable,
-            };
-            return;
+            return c.inPlace(b, w.impl.code);
         }
         const nin = (try c.arity(w)).in;
         const s = b.now.?;
@@ -711,6 +894,7 @@ const Compiler = struct {
         // word that ends by calling itself runs in constant depth
         if (tail and first == 0 and b.root == null) {
             try c.leave(b, 0);
+            try c.jobs.items[from].tails.append(c.a, i);
             try c.calls.append(c.a, .{ .at = try c.jump(&.{0xe9}), .job = i });
             b.now = null;
             return;
@@ -789,8 +973,8 @@ const Compiler = struct {
                 .call => |w| {
                     const tail = i + 1 == ops.len or (ops[i + 1] == .jump and i + 2 + ops[i + 1].jump == ops.len);
                     // a tail call has to leave what this word leaves
-                    const same = tail and w.impl == .code and !c.small(w.impl.code) and root == null and (try c.arity(w)).out == c.jobs.items[j].nout.?;
-                    try c.callOp(&b, w, same);
+                    const same = tail and w.impl == .code and !c.small(w.impl.code, 0) and root == null and (try c.arity(w)).out == c.jobs.items[j].nout.?;
+                    try c.callOp(&b, w, same, j);
                 },
                 .local_get => |from| {
                     const k = try local(&b, from);
@@ -880,6 +1064,10 @@ const Compiler = struct {
             }
         }
 
+        // a body that only ever ends in a jump leaves what is at the other end of it
+        if (b.now == null) for (c.jobs.items[j].tails.items) |t| {
+            if (t != j) c.jobs.items[j].out = c.jobs.items[t].out;
+        };
         if (b.now) |end| {
             if (c.jobs.items[j].nout) |nout| {
                 if (end.depth != nout) return error.No;
@@ -946,14 +1134,39 @@ const Compiler = struct {
         return memory;
     }
 
+    /// What calls the first job from outside.
+    fn unit(c: *Compiler, boxes: Kinds, cells: Kinds) Failed!?*const Unit {
+        const vm = c.vm;
+        const memory = try c.install() orelse return null;
+        try vm.jit_code.append(vm.a, memory);
+        const first = c.jobs.items[0];
+        const u = try vm.a.create(Unit);
+        u.* = .{
+            .enter = @ptrCast(memory.ptr),
+            .entry = memory.ptr + first.at,
+            .nin = first.nin,
+            .in = first.in,
+            .boxes = boxes,
+            .cells = cells,
+            .nout = first.nout.?,
+            .out = first.out,
+            // kept where the collector looks, so that a body compiled is not given to another
+            .deps = try vm.a.dupe(Dep, c.deps.items),
+            .memory = memory,
+        };
+        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
+        return u;
+    }
+
     /// Compile the first job and all it calls. The kinds a word leaves are found by
     /// assuming them, and going again if the assumption was wrong.
     fn all(c: *Compiler) Failed!void {
-        for (0..4) |_| {
+        for (0..16) |_| {
             c.out.clearRetainingCapacity();
             c.bails.clearRetainingCapacity();
             c.calls.clearRetainingCapacity();
             try c.bytes(&trampoline);
+            for (c.jobs.items) |*x| x.tails.clearRetainingCapacity();
             var assumed: std.ArrayList(Kinds) = .empty;
             var j: usize = 0;
             while (j < c.jobs.items.len) : (j += 1) {
@@ -963,6 +1176,10 @@ const Compiler = struct {
             while (assumed.items.len < c.jobs.items.len) try assumed.append(c.a, c.jobs.items[assumed.items.len].out);
             const right = for (c.jobs.items, assumed.items) |x, was| {
                 if (x.out != was) break false;
+                for (x.tails.items) |t| {
+                    if (c.jobs.items[t].out != x.out) break;
+                } else continue;
+                break false;
             } else true;
             if (!right) continue;
             for (c.calls.items) |x| c.patch(x.at, c.jobs.items[x.job].at);
@@ -1004,23 +1221,5 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
     if (root.ncells != 0) c.jobs.items[job].root = &root;
     try c.all();
 
-    const memory = try c.install() orelse return null;
-    try vm.jit_code.append(vm.a, memory);
-    const first = c.jobs.items[0];
-    const unit = try vm.a.create(Unit);
-    unit.* = .{
-        .enter = @ptrCast(memory.ptr),
-        .entry = memory.ptr + first.at,
-        .nin = first.nin,
-        .in = first.in,
-        .boxes = boxes,
-        .cells = root.cell_flags,
-        .nout = first.nout.?,
-        .out = first.out,
-        // kept where the collector looks, so that a body compiled is not given to another
-        .deps = try vm.a.dupe(Dep, c.deps.items),
-        .memory = memory,
-    };
-    if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
-    return unit;
+    return c.unit(boxes, root.cell_flags);
 }

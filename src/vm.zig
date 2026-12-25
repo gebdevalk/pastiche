@@ -500,6 +500,7 @@ pub const Vm = struct {
     native: bool = true,
     /// the slots native code works on
     jit_stack: []i64 = &.{},
+    jit_quotes: jit.Quotes = .empty,
     jit_code: std.ArrayList([]align(std.heap.page_size_min) u8) = .empty,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
