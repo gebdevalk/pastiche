@@ -1277,6 +1277,8 @@ fn keys(vm: *Vm) Error!void {
 fn define(vm: *Vm) Error!void {
     const q = try vm.popQuot();
     const name = try vm.popStr();
+    try vm.checkName(name);
+    if (vm.lex) |lx| try vm.warnIfReplaces(name, lx.tok_start);
     const w = try vm.getOrCreateWord(name);
     w.impl = .{ .closure = q };
     // what `constant` and `variable` make is described by the comment on their line, or above

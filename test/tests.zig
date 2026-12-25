@@ -1425,3 +1425,58 @@ test "a union variant that looks like a misspelled kind is warned about" {
     try vm.eval("union: F none some num ; union: G strr stop go rest ; union: H x num strr num ; union: I on off ;");
     try testing.expectEqual(had, vm.warnings.items.len);
 }
+
+test "a local that hides a built-in word is warned about" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try testing.expectEqual(0, vm.warnings.items.len);
+    try vm.eval(":: f ( word times -- )\n  times drop ;");
+    try testing.expectEqual(1, vm.warnings.items.len);
+    try testing.expectEqual(1, vm.warnings.items[0].line);
+    try testing.expectEqual(13, vm.warnings.items[0].column);
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "`times`") != null);
+    // `to`, a quotation's header, and a word of the prelude
+    try vm.eval(": g 1 to dup ;");
+    try vm.eval(": h '( swap | swap ) drop ;");
+    try vm.eval(": kk 1 to keep ;");
+    try testing.expectEqual(4, vm.warnings.items.len);
+    // once a local, and not for names of one's own
+    try vm.eval(": m 1 to dup 2 to dup ;");
+    try testing.expectEqual(5, vm.warnings.items.len);
+    try vm.eval(": shout ; : n 1 to shout 2 to mine ;");
+    try testing.expectEqual(5, vm.warnings.items.len);
+}
+
+test "a value cannot be a name" {
+    for ([_][]const u8{
+        ": 5 6 ;",                ": 1/2 6 ;",            ": -0.5 6 ;",        ": :k 6 ;",
+        ": error.x 6 ;",          "1 to 5",                ":: f ( 5 -- ) ;",   "'( 1 | ) drop",
+        "1 constant 7",           "variable 7",            "\"9\" '( ) define", "'( 1 + | ) drop",
+        "'( x [ ] | ) drop",      "c-function 3 \"\" \"abs\" ( i32 -- i32 )",
+    }) |src| try expectErr(error.Syntax, src);
+    // names with digits and marks in them are names
+    try expectOut("1 2 3 ", ": 2nd 1 ; : x5 2 ; 3 to 1+x 2nd . x5 . 1+x .");
+    try expectOut("[3 7] ", "[ [ 1 2 ] [ 3 4 ] ] '( pair_1 | pair_1 sum ) map .");
+}
+
+test "a definition that takes a built-in word's name is warned about" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try vm.eval(": mine 1 ; : mine 2 ;");
+    try testing.expectEqual(0, vm.warnings.items.len);
+    try vm.eval(": dup 1 ;");
+    try testing.expectEqual(1, vm.warnings.items.len);
+    try testing.expectEqual(3, vm.warnings.items[0].column);
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "replaces the built-in word `dup`") != null);
+    try vm.eval("in: own : print 1 ; in: kernel 5 constant drop");
+    try testing.expectEqual(3, vm.warnings.items.len);
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[1].message, "hides") != null);
+}
