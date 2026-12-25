@@ -567,6 +567,8 @@ pub const Vm = struct {
     structs: std.StringHashMapUnmanaged(*const records.Type) = .empty,
     top: *Scope,
     def_word: ?*Word = null,
+    /// what its stack comment says it takes and leaves
+    def_effect: ?Declared = null,
     /// what that word had before, put back if the definition is refused
     def_old: struct { doc: []const u8, imm: bool, new: bool, vocab: *Vocab } = undefined,
     /// The word most recently finished by `;`, for `immediate`.
@@ -2109,7 +2111,38 @@ pub const Vm = struct {
         word.imm = false;
         self.def_word = word;
         self.def_old = .{ .doc = old_doc, .imm = old_imm, .new = new, .vocab = self.current };
+        self.def_effect = self.declared();
         try self.defHeader();
+    }
+
+    const Declared = struct { offset: usize, text: []const u8, in: usize, out: usize };
+
+    /// The `( a -- b )` that starts a definition, read without taking it. None when there is
+    /// no `--`, or `...` leaves the count open. A `"name"` is read from the source, not taken
+    /// from the stack.
+    fn declared(self: *Vm) ?Declared {
+        const src = self.lex.?.src;
+        var i = self.lex.?.pos;
+        while (true) {
+            while (i < src.len and std.ascii.isWhitespace(src[i])) i += 1;
+            if (i >= src.len or src[i] != '\\') break;
+            i = std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
+        }
+        if (i + 1 >= src.len or src[i] != '(' or !std.ascii.isWhitespace(src[i + 1])) return null;
+        const end = std.mem.indexOfScalarPos(u8, src, i, ')') orelse return null;
+        var d: Declared = .{ .offset = i, .text = src[i .. end + 1], .in = 0, .out = 0 };
+        var after = false;
+        var words = std.mem.tokenizeAny(u8, src[i + 1 .. end], " \t\r\n");
+        while (words.next()) |w| {
+            if (std.mem.eql(u8, w, "--")) {
+                after = true;
+            } else if (std.mem.indexOf(u8, w, "..") != null) {
+                return null;
+            } else if (w[0] != '"') {
+                if (after) d.out += 1 else d.in += 1;
+            }
+        }
+        return if (after) d else null;
     }
 
     /// `: name ( a b -- c ) a b => ...`: names before `=>` take the inputs, as in a
@@ -2174,7 +2207,17 @@ pub const Vm = struct {
                 self.type_note = try self.a.dupe(u8, why);
                 return error.TypeMismatch;
             },
-            else => {},
+            .effect => |e| if (self.def_effect) |d| {
+                // what only passes through is not seen, so the comment may take more
+                const net = @as(isize, @intCast(d.out)) - @as(isize, @intCast(d.in));
+                const real = @as(isize, @intCast(e.out.len)) - @as(isize, @intCast(e.in.len));
+                if (net != real or d.in < e.in.len) {
+                    var said: Io.Writer.Allocating = .init(self.a);
+                    e.write(&said.writer) catch return error.OutOfMemory;
+                    try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` says {s} but the code does {s}", .{ word.name, d.text, said.written() }));
+                }
+            },
+            .unknown => {},
         }
     }
 };
@@ -2197,7 +2240,7 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
         },
         .boolean => |b| try w.writeAll(if (b) "true" else "false"),
         .str => |s| if (repr) try w.print("\"{s}\"", .{s}) else try w.writeAll(s),
-        .quot => try w.writeAll("'( ... )"),
+        .quot => try w.writeAll("'(...)"),
         // as it is written: the value, then the variant's word
         .record => |r| if (r.type.is_union) {
             for (r.values) |x| {

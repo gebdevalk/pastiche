@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 18:08</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 18:21</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -50,7 +50,7 @@ href="docs/reference.html">language reference</a> says how it works, and
 <h2 id="the-language">The language</h2>
 <p>Stack words, <code>: name ... ;</code> with named inputs
 (<code>: name a b =&gt; ... ;</code>) and locals
-(<code>x to name</code>), quotations <code>'( x =&gt; ... )</code>,
+(<code>x to name</code>), quotations <code>'(x =&gt; ...)</code>,
 rationals (<code>1/4</code>, exact), decimals (<code>0.5</code>;
 arithmetic with one gives one, and <code>exact</code> makes a fraction
 of it), keywords (<code>:name</code>), maps, vectors, boxes,
@@ -95,7 +95,7 @@ part of the word around it, so it can set that word's locals.</p>
 <td>struct, after <code>struct Note pitch num dur num ;</code></td>
 </tr>
 <tr class="even">
-<td><code>'( dup * )</code></td>
+<td><code>'(dup *)</code></td>
 <td>quotation: code held back</td>
 </tr>
 <tr class="odd">
@@ -152,8 +152,8 @@ turns at <code>yield</code>, <code>sleep</code> and
 <code>sleep-until</code>. In a task <code>sleep</code> holds up only
 that task, and counts from when the task last meant to wake, so voices
 keep their own time without drifting:</p>
-<pre><code>&#39;( 0 4 for _ =&gt; &quot;kick &quot; print 500 sleep end ) spawn
-&#39;( 0 8 for _ =&gt; &quot;hat &quot; print 250 sleep end ) spawn
+<pre><code>&#39;(0 4 for _ =&gt; &quot;kick &quot; print 500 sleep end) spawn
+&#39;(0 8 for _ =&gt; &quot;hat &quot; print 250 sleep end) spawn
 run-tasks</code></pre>
 <p>A task starts with an empty stack (<code>curry</code> hands it
 values) and tasks share what they find in a <code>box</code>. One that
@@ -170,9 +170,9 @@ fail returns either its result or an error. <code>try</code> passes an
 error on by leaving the word, and <code>catch</code> puts a value in its
 place:</p>
 <pre><code>: slurp ( path -- text )  path =&gt; path read-file try  &quot;loaded\n&quot; print ;
-&quot;song.txt&quot; slurp  &#39;( drop &quot;&quot; ) catch</code></pre>
+&quot;song.txt&quot; slurp  &#39;(drop &quot;&quot;) catch</code></pre>
 <p><code>try</code> goes directly in a definition, not inside
-<code>'( )</code> or <code>[ ]</code>, and leaves the stack as it is, so
+<code>'()</code> or <code>[ ]</code>, and leaves the stack as it is, so
 keep what you still need in locals. <code>error?</code> asks whether a
 value is an error.</p>
 <p><code>read-file</code>, <code>write-file</code>,

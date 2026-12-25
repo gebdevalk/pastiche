@@ -107,10 +107,10 @@ An error says where it was, with the file and line of each step:
 
     in / ← inner (src/main.pstc:4) ← outer (src/main.pstc:7)
 
-`break name` stops whenever that word is called, and `'( ... ) debug` steps through a
+`break name` stops whenever that word is called, and `'(...) debug` steps through a
 quotation: Enter or `s` for the next step, `n` over a call, `c` to go on, `q` to stop.
-`unbreak name` takes a break away. `'( ... ) profile` lists the words that took the time,
-`'( ... ) time` says how long it took.
+`unbreak name` takes a break away. `'(...) profile` lists the words that took the time,
+`'(...) time` says how long it took.
 
 ## In an editor
 

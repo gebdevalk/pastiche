@@ -38,7 +38,7 @@ file's `use:` and `in:` end with it.
 | `#{ 60 64 67 }` | `:Set` | each value once, in no order |
 | `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed |
 | `*u8[ 0 0 ]` | `:Buffer` | the same, changed in place |
-| `'( dup * )` | `:Quot` | quotation |
+| `'(dup *)` | `:Quot` | quotation |
 | `error.name` | `:error` | an error |
 | `ok` | `:ok` | done, with nothing to give |
 | `nil` | `:nil` | no value |
@@ -131,12 +131,12 @@ is, and Pastiche warns where the local is made.
 
 ## Quotations and control
 
-`'( ... )` holds code back; `call` runs it, and `'word` is short for `'( word )`. A quotation reads the locals around it, with the
+`'(...)` holds code back; `call` runs it, and `'word` is short for `'(word)`. A quotation reads the locals around it, with the
 value they had when it was made, and cannot set them. Names before `=>` take
 its inputs from the stack, and `curry` puts a value in front of what it takes:
 
-    : scale ( v k -- v' )  v k =>  v '( k * ) map ;
-    [ 1 2 3 ] '( x => x x * ) map .
+    : scale ( v k -- v' )  v k =>  v '(k *) map ;
+    [ 1 2 3 ] '(x => x x *) map .
 
     5 0 > if "yes" else "no" end print
     cond when x 0 > => "+" when x 0 < => "-" else => "0" end
@@ -144,7 +144,7 @@ its inputs from the stack, and `curry` puts a value in front of what it takes:
     5 0 -1 +for i => i . end                  \ 5 4 3 2 1
     1 while dup 100 < => 2 * end
     0 3 for _ => "la " print end
-    [ 1 2 3 ] '( 2 * ) map .              \ also filter, fold, each
+    [ 1 2 3 ] '(2 *) map .              \ also filter, fold, each
 
 `if`, `cond`, `while` and `for` are blocks closed by `end`. What is in one is part of the code
 around it: it can set that code's locals and use `try`. A quotation is for code that is
@@ -231,8 +231,16 @@ A definition's types are inferred as it is made; `type name` shows them:
 A definition that can never work is refused: `: bad "a" 1 + ;`. That covers struct fields,
 variants, the items of a vector when they are all of one kind, and quotations handed to
 `spawn` and `catch`. It is gradual: what cannot be followed is left unchecked, and `type`
-says why. Not checked: what boxes and maps hold, `match`, code at the prompt, and the
-`( a -- b )` you write.
+says why. Not checked: what boxes and maps hold, `match`, and code at the prompt.
+
+The `( a -- b )` that starts a definition is checked too. When the code takes or leaves a
+different number of values, the definition still stands and you get a warning:
+
+    : h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )
+
+Only the numbers are compared, not the names or kinds, and a value that only passes through is
+not seen. A comment with `...` or without `--` is not checked, nor is a word the checker cannot
+follow.
 
 ## Pure words
 
@@ -249,10 +257,10 @@ As in Zig, an error is a value with a name, `error.no-note`, and there are no ex
 word that can fail leaves its result or an error; with nothing to give it leaves `ok`.
 
     : announce ( path -- ok )  path =>  path read-file try  print  ok ;
-    "no-such-file" announce  '( drop "nothing to read\n" print ) catch
+    "no-such-file" announce  '(drop "nothing to read\n" print) catch
 
 `try` leaves the word at once when the top is an error, keeping the stack as it is, and
-drops an `ok`. It stands directly in a definition, not in `'( )` or `[ ]`. `catch` replaces
+drops an `ok`. It stands directly in a definition, not in `'()` or `[ ]`. `catch` replaces
 an error by what its quotation gives, drops an `ok`, and leaves other values alone.
 
 Values nested more than 10000 deep cannot be compared, used as keys or sent, and files
@@ -312,8 +320,8 @@ failed; name other files or folders after `test`. It ends with status 1 if any f
 
 `spawn` makes a task of a quotation and `run-tasks` runs the tasks until each has ended:
 
-    '( 0 4 for _ => "kick " print 500 sleep end ) spawn
-    '( 0 8 for _ => "hat " print 250 sleep end ) spawn
+    '(0 4 for _ => "kick " print 500 sleep end) spawn
+    '(0 8 for _ => "hat " print 250 sleep end) spawn
     run-tasks
 
 A task starts with an empty stack (`curry` hands it values); tasks share through boxes. They
@@ -326,12 +334,12 @@ A word whose last act is to call a word takes no extra depth, so it may call its
 
 ## Threads
 
-`'( ... ) thread` runs a quotation at the same time, on another core, and leaves the
+`'(...) thread` runs a quotation at the same time, on another core, and leaves the
 thread's number. Each thread has its own memory and shares nothing: it starts with copies of
 the words, types, variables and values it uses, and changing them there changes nothing here.
 They talk by sending copies:
 
-    '( parent receive dup * send ) thread      \\ a worker: number -> its square
+    '(parent receive dup * send) thread      \\ a worker: number -> its square
     dup 7 send  receive .                       \\ 49
     wait
 
@@ -385,14 +393,14 @@ stack:
       in / ← inner ← outer
       stack: 1 2
 
-`'( ) in q` is a quotation written in `q`. A word that ends by calling another is gone from
+`'() in q` is a quotation written in `q`. A word that ends by calling another is gone from
 the chain, as its frame is dropped before the call. The stack is still emptied after the
 report.
 
-`break name`, `unbreak name` and `'( ... ) debug` step through a program, and
-`'( ... ) profile` lists the words that took the time.
+`break name`, `unbreak name` and `'(...) debug` step through a program, and
+`'(...) profile` lists the words that took the time.
 
-`'( ... ) time` runs a quotation and prints how long it took. `.s` shows the stack, `see`
+`'(...) time` runs a quotation and prints how long it took. `.s` shows the stack, `see`
 the source of a word.
 
 ## Memory

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 17:41</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 18:21</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -39,7 +39,7 @@ the output shown is what you get.</p>
 thread's number. <code>wait</code> waits until that thread has
 ended.</p>
 <pre class="forth"><code>&quot;before &quot; print
-&#39;( &quot;inside &quot; print ) thread wait
+&#39;(&quot;inside &quot; print) thread wait
 &quot;after&quot; print cr</code></pre>
 <pre class="text"><code>before inside after</code></pre>
 <p>The new thread starts with an empty stack. What it needs, it reads
@@ -50,7 +50,7 @@ mailbox of thread <code>id</code>. <code>receive</code> takes the oldest
 message and waits if there is none. Inside a thread, <code>parent</code>
 is the number of the thread that started it, and <code>self</code> its
 own. The first thread is 0.</p>
-<pre class="forth"><code>&#39;( parent  receive dup *  send ) thread to worker
+<pre class="forth"><code>&#39;(parent  receive dup *  send) thread to worker
 worker 7 send
 receive . cr
 worker wait</code></pre>
@@ -67,7 +67,7 @@ its quotation uses, and everything those use, as they are at that
 moment.</p>
 <pre class="forth"><code>0 &lt;box&gt; constant count  5 count !
 : bump ( -- )  count @ 1 + count ! ;
-&#39;( bump bump  parent count @ send ) thread to t
+&#39;(bump bump  parent count @ send) thread to t
 receive . count @ . cr
 t wait</code></pre>
 <pre class="text"><code>7 5</code></pre>
@@ -77,7 +77,7 @@ The same holds the other way: redefining a word or setting a box after
 <p>Locals are handed over the same way. Name a word's inputs before
 <code>=&gt;</code>:</p>
 <pre class="forth"><code>: square-in-thread ( n -- sq )  n =&gt;
-    &#39;( parent n n * send ) thread to t
+    &#39;(parent n n * send) thread to t
     receive
     t wait ;
 9 square-in-thread . cr</code></pre>
@@ -90,24 +90,24 @@ there.</p>
 and tagged unions. Quotations, words, boxes and buffers cannot: they
 belong to one program.</p>
 <pre class="forth"><code>struct Note pitch num dur num ;
-&#39;( parent #Note{ 60 1/4 } send  parent [ :a { :b &quot;c&quot; } ] send ) thread to t
+&#39;(parent #Note{ 60 1/4 } send  parent [ :a { :b &quot;c&quot; } ] send) thread to t
 receive .pitch . receive . cr
 t wait</code></pre>
 <pre class="text"><code>60 [:a {:b &quot;c&quot;}]</code></pre>
-<pre class="forth"><code>0 &#39;( 1 ) send</code></pre>
+<pre class="forth"><code>0 &#39;(1) send</code></pre>
 <pre class="text"><code>type mismatch (near &#39;send&#39;)</code></pre>
 <p>Sending copies the whole value, so a very large one takes a
 moment.</p>
 <h2 id="patterns">Patterns</h2>
 <h3 id="a-worker-that-stays">A worker that stays</h3>
 <p>A thread that loops over its mail, and stops when told:</p>
-<pre class="forth"><code>: serve (  -- )
+<pre class="forth"><code>: serve ( -- )
     true to on
     while on =&gt;
         receive to msg
         msg :stop =  if false to on else  parent msg msg * send end
     end ;
-&#39;( serve ) thread to w
+&#39;(serve) thread to w
 w 3 send  w 4 send
 receive . receive . cr
 w :stop send  w wait</code></pre>
@@ -118,19 +118,19 @@ w :stop send  w wait</code></pre>
 the threads finish, so add them up, or send something that says which is
 which.</p>
 <pre class="forth"><code>: part ( from -- sum )  1000 iota sum + ;
-4 iota &#39;( n =&gt; &#39;( parent n part send ) thread ) map to workers
+4 iota &#39;(n =&gt; &#39;(parent n part send) thread) map to workers
 0  0 4 for _ =&gt; receive + end  . cr
 workers &#39;wait each</code></pre>
 <pre class="text"><code>1998006</code></pre>
 <p>Sorting by a tag puts the answers back in order:</p>
-<pre class="forth"><code>3 iota &#39;( n =&gt; &#39;( parent [ n n n * ] send ) thread drop ) each
-3 iota &#39;( drop receive ) map  dup &#39;( 0 get ) map  sort-by  . cr</code></pre>
+<pre class="forth"><code>3 iota &#39;(n =&gt; &#39;(parent [ n n n * ] send) thread drop) each
+3 iota &#39;(drop receive) map  dup &#39;(0 get) map  sort-by  . cr</code></pre>
 <pre class="text"><code>[[0 0] [1 1] [2 4]]</code></pre>
 <h3 id="a-chain">A chain</h3>
 <p>Each thread passes its result on. A thread learns who comes next from
 its first message.</p>
-<pre class="forth"><code>&#39;( receive to next  next receive 1 + send ) thread to first
-&#39;( receive to next  next receive 10 * send ) thread to second
+<pre class="forth"><code>&#39;(receive to next  next receive 1 + send) thread to first
+&#39;(receive to next  next receive 10 * send) thread to second
 first second send
 second 0 send
 first 4 send

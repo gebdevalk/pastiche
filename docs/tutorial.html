@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:08</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 18:21</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -201,7 +201,9 @@ true type-of .  [ 1 2 ] type-of .</code></pre>
 <pre class="text"><code>true false true false</code></pre>
 <h2 id="words">Words</h2>
 <p><code>: name ... ;</code> defines a word. The comment
-<code>( before -- after )</code> says what it takes and leaves.</p>
+<code>( before -- after )</code> says what it takes and leaves. A
+warning tells you when the code takes or leaves a different number of
+values than the comment says.</p>
 <pre class="forth"><code>: square ( n -- n*n )  dup * ;
 : sum-of-squares ( a b -- n )  square swap square + ;
 3 4 sum-of-squares .</code></pre>
@@ -272,27 +274,27 @@ takes no extra room, so it can go on as long as you like.</p>
 words such as <code>map</code>, <code>filter</code>, <code>fold</code>
 and <code>each</code> take one.</p>
 <p>A quotation of one word can be written with a tick: <code>'+</code>
-is <code>'( + )</code>.</p>
+is <code>'(+)</code>.</p>
 <pre class="forth"><code>3 4 &#39;+ call .
-[ 1 2 3 4 ] &#39;( dup * ) map . cr
-[ 1 2 3 4 ] &#39;( 2 mod 0 = ) filter . cr
+[ 1 2 3 4 ] &#39;(dup *) map . cr
+[ 1 2 3 4 ] &#39;(2 mod 0 =) filter . cr
 [ 1 2 3 4 ] 0 &#39;+ fold .</code></pre>
 <pre class="text"><code>7 [1 4 9 16]
 [2 4]
 10</code></pre>
 <p>Names before <code>=&gt;</code> take what the quotation gets from the
 stack, as they do in <code>for</code> and <code>match</code>:</p>
-<pre class="forth"><code>[ 1 2 3 ] &#39;( x =&gt; x x * 1 + ) map .</code></pre>
+<pre class="forth"><code>[ 1 2 3 ] &#39;(x =&gt; x x * 1 +) map .</code></pre>
 <pre class="text"><code>[2 5 10]</code></pre>
 <p>A quotation reads the locals around it, with the value they had when
 it was made. It cannot change them.</p>
-<pre class="forth"><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;( k * ) map ;
-: adder ( n -- quot )  n =&gt;  &#39;( n + ) ;
+<pre class="forth"><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;(k *) map ;
+: adder ( n -- quot )  n =&gt;  &#39;(n +) ;
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .</code></pre>
 <pre class="text"><code>[10 20 30] 105</code></pre>
 <p><code>curry</code> puts a value in front of a quotation.</p>
-<pre class="forth"><code>5 &#39;( * ) curry to times5   6 times5 call .</code></pre>
+<pre class="forth"><code>5 &#39;(*) curry to times5   6 times5 call .</code></pre>
 <pre class="text"><code>30</code></pre>
 <h2 id="text">Text</h2>
 <pre class="forth"><code>&quot;past&quot; &quot;iche&quot; concat .
@@ -344,7 +346,7 @@ beats @ .  tempo .</code></pre>
 <pre class="text"><code>6 120</code></pre>
 <p>A quotation can share a box with the words around it, which is how a
 loop collects a result:</p>
-<pre class="forth"><code>: total ( v -- n )  v =&gt;  0 &lt;box&gt; to acc  v &#39;( x =&gt; acc @ x + acc ! ) each  acc @ ;
+<pre class="forth"><code>: total ( v -- n )  v =&gt;  0 &lt;box&gt; to acc  v &#39;(x =&gt; acc @ x + acc !) each  acc @ ;
 [ 5 6 7 ] total .</code></pre>
 <pre class="text"><code>18</code></pre>
 <h2 id="sets">Sets</h2>
@@ -481,8 +483,8 @@ if something does.</p>
 are no exceptions: a word that can fail leaves a result or an error, and
 you decide what to do.</p>
 <pre class="forth"><code>&quot;abc&quot; str&gt;int .
-&quot;abc&quot; str&gt;int &#39;( drop 0 ) catch .
-&quot;12&quot; str&gt;int &#39;( drop 0 ) catch .</code></pre>
+&quot;abc&quot; str&gt;int &#39;(drop 0) catch .
+&quot;12&quot; str&gt;int &#39;(drop 0) catch .</code></pre>
 <pre class="text"><code>error.invalid-number 0 12</code></pre>
 <p>In a definition, <code>try</code> leaves the word at once when the
 top of the stack is an error.</p>
@@ -508,8 +510,8 @@ another source file, found beside the file that loads it.</p>
 <p><code>spawn</code> makes a task from a quotation and
 <code>run-tasks</code> runs all tasks until they end. A task that sleeps
 lets the others go on, so two voices keep their own time:</p>
-<pre class="forth"><code>&#39;( 0 2 for _ =&gt; &quot;kick &quot; print 200 sleep end ) spawn
-&#39;( 0 4 for _ =&gt; &quot;hat &quot; print 100 sleep end ) spawn
+<pre class="forth"><code>&#39;(0 2 for _ =&gt; &quot;kick &quot; print 200 sleep end) spawn
+&#39;(0 4 for _ =&gt; &quot;hat &quot; print 100 sleep end) spawn
 run-tasks</code></pre>
 <pre class="text"><code>kick hat hat kick hat hat</code></pre>
 <p>A task starts with an empty stack. It can read the locals around its
@@ -518,7 +520,7 @@ quotation, and tasks share through boxes.</p>
 <p>A task takes turns; a thread runs at the same time, on another core,
 with memory of its own. <code>thread</code> starts one from a quotation,
 and they talk by sending copies:</p>
-<pre class="forth"><code>&#39;( parent  receive dup *  send ) thread to worker
+<pre class="forth"><code>&#39;(parent  receive dup *  send) thread to worker
 worker 7 send
 receive . cr
 worker wait</code></pre>
@@ -553,7 +555,7 @@ for <code>load</code> or for the command line.</p>
 <code>args</code> gives its arguments and <code>exit</code> ends it with
 a status.</p>
 <pre><code>#!/usr/bin/env pastiche
-args &#39;( &quot;hello &quot; print print cr ) each
+args &#39;(&quot;hello &quot; print print cr) each
 0 exit</code></pre>
 <h2 id="where-next">Where next</h2>
 <ul>
