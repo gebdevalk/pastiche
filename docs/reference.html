@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 13:47</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:21</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -332,6 +332,13 @@ strings of a vector.</p>
 <code>x to name</code> sets a local inside a word, making it the first
 time. A quotation reads the locals around it but cannot set them; share
 a box for that.</p>
+<p>A number, a keyword or an <code>error.name</code> cannot be a name,
+and what stands before the <code>|</code> of a quotation must be names.
+A definition that takes a built-in word's name is allowed, with a
+warning.</p>
+<p>A local may have the name of a built-in word; the word is then out of
+reach where the local is, and Pastiche warns where the local is
+made.</p>
 <h2 id="quotations-and-control">Quotations and control</h2>
 <p><code>'( ... )</code> holds code back; <code>call</code> runs it. A
 quotation reads the locals around it, with the value they had when it

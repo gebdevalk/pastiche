@@ -120,6 +120,13 @@ The narrower words remain: `nth`, `at`, `assoc`, `conj`, `disj`, `dissoc`, `unio
 `:: name ( a b -- c )` names the inputs, and `x to name` sets a local inside a word, making it the
 first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
+A number, a keyword or an `error.name` cannot be a name, and what stands before the `|` of a
+quotation must be names. A definition that takes a built-in word's name is allowed, with a
+warning.
+
+A local may have the name of a built-in word; the word is then out of reach where the local
+is, and Pastiche warns where the local is made.
+
 ## Quotations and control
 
 `'( ... )` holds code back; `call` runs it. A quotation reads the locals around it, with the

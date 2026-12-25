@@ -55,6 +55,8 @@ fn declare(vm: *Vm) Error!void {
     const lx = vm.lex orelse return error.Syntax;
     const from = lx.tok_start;
     const name = try vm.nextWordToken();
+    try vm.checkName(name);
+    try vm.warnIfReplaces(name, lx.tok_start);
     const library = try string(vm);
     const symbol = try string(vm);
     if (!std.mem.eql(u8, try vm.nextWordToken(), "(")) return error.Syntax;
