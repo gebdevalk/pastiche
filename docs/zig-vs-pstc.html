@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html" aria-current="page">internals</a></nav>
-<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 13:11</p>
+<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 15:29</p>
 <h1 id="which-zig-could-be-written-in-pastiche">Which Zig could be
 written in Pastiche?</h1>
 <p>A trial, not a change: the candidates were written in
@@ -249,10 +249,10 @@ about as readable as its 12 lines of Zig:</p>
     [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
     s length sep length - 1+  0
     &#39;( i start @ &gt;=  s i sep length substr sep =  and
-       &#39;( out @  s start @  i start @ -  substr  conj out !
+       &#39;( out @  s start @  i start @ -  substr  add out !
           i sep length + start ! ) when )
     loop
-    out @  s start @ s length start @ - substr  conj ;</code></pre>
+    out @  s start @ s length start @ - substr  add ;</code></pre>
 <p><code>merge</code> and <code>join*</code> in the trial code below
 were written before that and still use <code>curry</code>.</p>
 <h2 id="what-else-would-change">What else would change</h2>
@@ -303,27 +303,27 @@ do not change the speed verdict.</p>
 : trim* ( s -- s )  trim-left trim-right ;
 
 :: join-rest ( v sep -- s )
-    v 0 nth  v length 1  sep v &#39;( sep v | sep concat v i nth concat ) curry curry loop ;
+    v 0 get  v length 1  sep v &#39;( sep v | sep concat v i get concat ) curry curry loop ;
 : join* ( v sep -- s )  over length 0 = &#39;( 2drop &quot;&quot; ) &#39;( join-rest ) if ;
 
-:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  conj  out ! ;
+:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  add  out ! ;
 :: split* ( s sep -- v )
     [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
     s length sep length - 1+  0
     &#39;( i start @ &gt;=  s i sep length substr sep =  and
-       &#39;( out @  s start @  i start @ -  substr  conj out !
+       &#39;( out @  s start @  i start @ -  substr  add out !
           i sep length + start ! ) when )
     loop
-    out @  s start @ s length start @ - substr  conj ;
+    out @  s start @ s length start @ - substr  add ;
 
-:: slice ( v lo hi -- w )  [ ]  hi lo  v &#39;( v | v i nth conj ) curry  loop ;
-:: take ( v i out -- )  out @  v i @ nth  conj out !  1 i +! ;
-:: rest-of ( v i out -- )  out @  v i @ v length slice  append  out ! ;
+:: slice ( v lo hi -- w )  [ ]  hi lo  v &#39;( v | v i get add ) curry  loop ;
+:: take ( v i out -- )  out @  v i @ get  add out !  1 i +! ;
+:: rest-of ( v i out -- )  out @  v i @ v length slice  concat  out ! ;
 :: merge ( a b -- c )
     [ ] &lt;box&gt; to out   0 &lt;box&gt; to i   0 &lt;box&gt; to j
     a i b j &#39;( a i b j | i @ a length &lt;  j @ b length &lt;  and ) curry curry curry curry
     a i b j out &#39;( a i b j out |
-        b j @ nth  a i @ nth  &lt;
+        b j @ get  a i @ get  &lt;
         b j out &#39;( take ) curry curry curry
         a i out &#39;( take ) curry curry curry
         if ) curry curry curry curry curry

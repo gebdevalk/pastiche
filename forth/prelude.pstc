@@ -57,9 +57,6 @@
 \ Boxes are the mutable cells. `variable` makes a word that pushes its box,
 \ and `@` `!` `+!` read and write it. Boxes are shared by reference, so they
 \ are also how a quotation mutates state it closes over.
-: @    ( box -- x )     unbox ;
-\ store x in a box
-: !    ( x box -- )     set-box ;
 \ add n to what a box holds
 : +!   ( n box -- )     swap over @ + swap ! ;
 \ print what a box holds
@@ -80,7 +77,7 @@
     0 <box> to i
     arr length
     arr quot i '( arr quot i |
-        arr i unbox nth  quot call  i unbox 1 + i set-box ) curry curry curry
+        arr i @ get  quot call  i @ 1 + i ! ) curry curry curry
     times ;
 
 \ Vectors never change, so what builds one keeps the latest in a box.
@@ -88,37 +85,33 @@
 \ a new vector of quot applied to each item
 :: map  ( vec quot -- vec' )
     [ ] <box> to out
-    vec  quot out '( quot out |  quot call  out unbox swap conj  out set-box ) curry curry  each
-    out unbox ;
+    vec  quot out '( quot out |  quot call  out @ swap add  out ! ) curry curry  each
+    out @ ;
 
 \ the items for which quot leaves true
 :: filter  ( vec quot -- vec' )
     [ ] <box> to out
     vec  quot out '( x quot out |
-        x quot call  out x '( o y | o unbox y conj o set-box ) curry curry  when ) curry curry  each
-    out unbox ;
+        x quot call  out x '( o y | o @ y add o ! ) curry curry  when ) curry curry  each
+    out @ ;
 
 \ combine the items, starting from init
 :: fold  ( arr init quot -- acc )
     init <box> to acc
-    arr  acc quot '( x acc quot |  acc unbox x quot call  acc set-box ) curry curry  each
-    acc unbox ;
-
-\ a, then the items of b
-: append  ( a b -- c )    swap '( conj ) fold ;
+    arr  acc quot '( x acc quot |  acc @ x quot call  acc ! ) curry curry  each
+    acc @ ;
 
 \ run quot ( key value -- ) for every entry of a map
 :: each-pair  ( m quot -- )
     m keys  m quot '( k m quot |  k  m k at drop  quot call ) curry curry  each ;
 
 \ Collections
-: key?    ( map key -- ? )         at nip ;
 \ the value under key, or default
 : at-or   ( map key default -- v ) >r at r> swap '( drop ) '( nip ) if ;
 \ the first item
-: first   ( arr -- x )             0 nth ;
+: first   ( arr -- x )             0 get ;
 \ the last item
-: last    ( arr -- x )             dup length 1 - nth ;
+: last    ( arr -- x )             dup length 1 - get ;
 \ the lines of a text; a last newline ends the last line and starts no other
 : lines ( str -- vec )  "\n" split dup last "" = '( pop drop ) when ;
 \ an empty map
@@ -139,8 +132,8 @@
 \ the numbers 0 to n-1
 :: iota   ( n -- vec )
     [ ] <box> to out
-    n 0  out '( out |  out unbox i conj  out set-box ) curry  loop
-    out unbox ;
+    n 0  out '( out |  out @ i add  out ! ) curry  loop
+    out @ ;
 
 \ rounding: `floor` towards minus infinity, `nearest` to the closest whole number
 : floor-mod ( a b -- r )  dup >r mod r@ + r> mod ;
@@ -156,10 +149,10 @@
 
 \ the items in the opposite order
 :: reverse  ( vec -- vec' )
-    vec length iota  '( k | vec  vec length 1 - k -  nth ) map ;
+    vec length iota  '( k | vec  vec length 1 - k -  get ) map ;
 \ the first n items, or all there are
 :: take  ( vec n -- vec' )
-    vec length n min iota  '( k | vec k nth ) map ;
+    vec length n min iota  '( k | vec k get ) map ;
 \ all but the first item; empty stays empty
 : tail  ( vec -- vec' )  1 skip ;
 \ dequeue: the vector without its first item, and that item
@@ -169,12 +162,12 @@
     0 <box> to k
     -1 <box> to found
     '( found @ 0 <  k @ vec length <  and )
-    '( vec k @ nth  quot call  '( k @ found ! ) when  1 k +! ) while
+    '( vec k @ get  quot call  '( k @ found ! ) when  1 k +! ) while
     found @ ;
 \ the first item that quot says true of, or nil
 :: find  ( vec quot -- x )
     vec quot find-index to at-index
-    at-index 0 <  '( nil )  '( vec at-index nth ) if ;
+    at-index 0 <  '( nil )  '( vec at-index get ) if ;
 \ is quot true of some item
 : any?  ( vec quot -- ? )  find-index 0 >= ;
 \ is quot true of every item
@@ -182,7 +175,7 @@
     vec  '( quot call not ) any?  not ;
 \ pairs of the items of a and b, as long as the shorter
 :: zip  ( a b -- vec )
-    a length b length min iota  '( k | [ a k nth  b k nth ] ) map ;
+    a length b length min iota  '( k | [ a k get  b k get ] ) map ;
 
 \ one map with the entries of both; b wins where both have a key
 :: merge  ( a b -- map )

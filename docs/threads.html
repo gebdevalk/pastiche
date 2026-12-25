@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 13:11</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 15:29</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -124,7 +124,7 @@ workers &#39;( wait ) each</code></pre>
 <pre class="text"><code>1998006</code></pre>
 <p>Sorting by a tag puts the answers back in order:</p>
 <pre class="forth"><code>3 iota &#39;( n | &#39;( parent [ n n n * ] send ) thread drop ) each
-3 iota &#39;( drop receive ) map  dup &#39;( 0 nth ) map  sort-by  . cr</code></pre>
+3 iota &#39;( drop receive ) map  dup &#39;( 0 get ) map  sort-by  . cr</code></pre>
 <pre class="text"><code>[[0 0] [1 1] [2 4]]</code></pre>
 <h3 id="a-chain">A chain</h3>
 <p>Each thread passes its result on. A thread learns who comes next from

@@ -136,38 +136,38 @@ test "defining words" {
 }
 
 test "vectors never change" {
-    try expectOut("20 ", "[ 10 20 30 ] 1 nth .");
-    try expectOut("[1 2] [1 2 3] ", "[ 1 2 ] dup 3 conj swap . .");
+    try expectOut("20 ", "[ 10 20 30 ] 1 get .");
+    try expectOut("[1 2] [1 2 3] ", "[ 1 2 ] dup 3 add swap . .");
     try expectOut("[1 2] [9 2] ", "[ 1 2 ] dup 0 9 assoc swap . .");
     try expectOut("[1] 2 [1 2] ", "[ 1 2 ] dup pop swap . . .");
-    try expectOut("2 2 :Vec ", "[ 1 2 ] dup length . dup 1 nth . type-of .");
+    try expectOut("2 2 :Vec ", "[ 1 2 ] dup length . dup 1 get . type-of .");
     try expectOut("true false ", "[ 1 2 ] [ 1 2 ] = . [ ] [ 1 ] = .");
     try expectOut("[2 4 6] ", "[ 1 2 3 ] '( 2 * ) map .");
     try expectOut("[2 3] 6 ", "[ 1 2 3 ] '( 1 > ) filter . [ 1 2 3 ] sum .");
-    try expectOut("[1 2 3 4] ", "[ 1 2 ] [ 3 4 ] append .");
-    try expectOut("3 ", "5 iota 3 nth .");
+    try expectOut("[1 2 3 4] ", "[ 1 2 ] [ 3 4 ] concat .");
+    try expectOut("3 ", "5 iota 3 get .");
     try expectOut("[] ", "0 iota .");
     // across many leaves, and through a collection
-    try expectOut("5000 0 4999 ", "5000 iota constant v gc v length . v 0 nth . v 4999 nth .");
-    try expectErr(error.OutOfRange, "[ ] 0 nth");
+    try expectOut("5000 0 4999 ", "5000 iota constant v gc v length . v 0 get . v 4999 get .");
+    try expectErr(error.OutOfRange, "[ ] 0 get");
     try expectErr(error.OutOfRange, "[ ] pop");
 }
 
 test "boxes" {
-    try expectOut("5 ", "5 <box> to b b unbox .");
-    try expectOut("7 ", "5 <box> to b 7 b set-box b unbox .");
+    try expectOut("5 ", "5 <box> to b b @ .");
+    try expectOut("7 ", "5 <box> to b 7 b ! b @ .");
     // boxes are shared, so state a quotation mutates is passed in explicitly
-    try expectOut("3 ", "0 <box> to b 3 b '( to c c unbox 1 + c set-box ) curry times b unbox .");
-    try expectOut("3 ", ": count-up ( n -- n ) 0 <box> to b b '( to c c unbox 1 + c set-box ) curry times b unbox ; 3 count-up .");
+    try expectOut("3 ", "0 <box> to b 3 b '( to c c @ 1 + c ! ) curry times b @ .");
+    try expectOut("3 ", ": count-up ( n -- n ) 0 <box> to b b '( to c c @ 1 + c ! ) curry times b @ ; 3 count-up .");
 }
 
 test "maps never change" {
     try expectOut("1 2 ", "{ :a 1 } dup :a 2 assoc swap :a at drop . :a at drop .");
-    try expectOut("true false ", "{ :a 1 } dup :a dissoc :a at swap drop swap :a at swap drop . .");
-    try expectOut("{:a 1} {} ", "{ :a 1 } dup :a dissoc swap . .");
+    try expectOut("true false ", "{ :a 1 } dup :a remove :a at swap drop swap :a at swap drop . .");
+    try expectOut("{:a 1} {} ", "{ :a 1 } dup :a remove swap . .");
     try expectOut("false nil ", "<map> \"z\" at . .");
     try expectOut("2 :Map 9 ", "{ :a 1 :b 2 } dup length . dup type-of . :z 9 at-or .");
-    try expectOut("true false ", "{ 1 5 } dup 1 key? . 2 key? .");
+    try expectOut("true false ", "{ 1 5 } dup 1 has? . 2 has? .");
     try expectOut("true false ", "{ :a 1 :b 2 } { :b 2 :a 1 } = . { :a 1 } { :a 2 } = .");
     try expectOut("3 3 ", "{ :a 1 :b 2 } dup keys length 1 + . values sum .");
     try expectOut("1 ", "{ true 1 } true at drop .");
@@ -183,12 +183,12 @@ test "errors" {
     try expectErr(error.CallDepth, ": loop loop 1 drop ; loop");
     try expectErr(error.Syntax, ")");
     try expectErr(error.TypeMismatch, "5 @");
-    try expectErr(error.OutOfRange, "[ 1 ] 5 nth");
+    try expectErr(error.OutOfRange, "[ 1 ] 5 get");
     try expectErr(error.OutOfRange, "[ ] pop");
     try expectErr(error.OutOfRange, "{ 1 }");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
     try expectErr(error.Syntax, "]");
-    try expectErr(error.OutOfRange, "[ 1 ] -1 nth");
+    try expectErr(error.OutOfRange, "[ 1 ] -1 get");
     try expectErr(error.OutOfRange, "-1 sleep");
 }
 
@@ -513,7 +513,7 @@ test "data lists" {
     try expectOut("[60 [64 67]] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
     // a new list each time, in a definition and in a quotation
     // pushing into one does not change what is written
-    try expectOut("[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 conj drop f .");
+    try expectOut("[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 add drop f .");
     try expectOut("[3] ", "'( '[ 3 ] ) call .");
     try expectErr(error.UnknownWord, "'[ dup ]");
     try expectErr(error.Syntax, "'[ 1 )");
@@ -655,11 +655,11 @@ test "what cannot be inferred still runs" {
 
 
 test "types: collections are deepest" {
-    try expectOut("f ( a -- a )\n", ": f 1 conj ; type f");
+    try expectOut("f ( a -- a )\n", ": f 1 add ; type f");
     try expectOut("g ( a -- a )\n", ": g 0 9 assoc ; type g");
     try expectOut("h ( Map -- a bool )\n", ": h :k at ; type h");
     try expectErr(error.TypeMismatch, ": bad [ 1 ] :a at ;");
-    try expectErr(error.TypeMismatch, ": bad <map> 2 conj ;");
+    try expectErr(error.TypeMismatch, ": bad <map> 2 add ;");
 }
 
 
@@ -819,7 +819,7 @@ test "read-file returns an error" {
 
 test "memory is collected without being asked" {
     // millions of vectors, one in ten thousand kept
-    try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i conj kept ! ) '( [ i i i ] drop ) if ) loop " ++
+    try expectFileOut("true 300 true ", "[ ] <box> constant kept 3000000 0 '( i 10000 mod 0 = '( kept @ i add kept ! ) '( [ i i i ] drop ) if ) loop " ++
         "mem 200000000 < . kept @ length . kept @ last 2990000 = .");
 }
 
@@ -890,14 +890,14 @@ test "what a later quotation and a vector's items are is checked" {
     try expectErr(bad, ": f '( 1 \"a\" + drop ) spawn ;");
     try expectErr(bad, ": f '( 1 + drop ) spawn ;");
     try expectErr(bad, ": f error.x '( 1 + ) catch ;");
-    try expectErr(bad, ": f [ \"a\" \"b\" ] 0 nth 1 + ;");
-    try expectErr(bad, ": f [ ] \"a\" conj 0 nth 1 + ;");
+    try expectErr(bad, ": f [ \"a\" \"b\" ] 0 get 1 + ;");
+    try expectErr(bad, ": f [ ] \"a\" add 0 get 1 + ;");
     try expectErr(bad, ": f [ 1 2 ] pop nip \"x\" concat ;");
     try expectErr(bad, "union: U n num ; : f \"x\" U.n ;");
     // mixed items, and vectors a branch or a loop changes, are left alone
-    try expectOut("2 ", ": f [ 1 \"a\" ] 0 nth 1 + ; f .");
-    try expectOut("b", ": f '( [ 1 ] ) '( [ \"b\" ] ) if 0 nth ; false f print");
-    try expectOut("a!", ": f [ 1 ] 1 '( \"a\" conj ) times 1 nth \"!\" concat ; f print");
+    try expectOut("2 ", ": f [ 1 \"a\" ] 0 get 1 + ; f .");
+    try expectOut("b", ": f '( [ 1 ] ) '( [ \"b\" ] ) if 0 get ; false f print");
+    try expectOut("a!", ": f [ 1 ] 1 '( \"a\" add ) times 1 get \"!\" concat ; f print");
     try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
 }
 
@@ -1064,7 +1064,7 @@ test "text to numbers and back" {
 
 test "looking through and reshaping vectors and maps" {
     try expectOut("[2 3] [] [3 2 1] [1 2] [1 2 3] [] [2 3] [1 2 3] ", "[ 1 2 3 ] tail . [ ] tail . [ 1 2 3 ] reverse . [ 1 2 3 ] 2 take . [ 1 2 3 ] 9 take . [ 1 2 3 ] -1 take . [ 1 2 3 ] 1 skip . [ 1 2 3 ] -1 skip .");
-    try expectOut("2 nil 1 true false true true ", "[ 1 2 3 ] '( 1 > ) find . [ 1 ] '( 5 > ) find . [ 1 2 3 ] '( 1 > ) find-index . [ 1 2 ] '( 2 = ) any? . [ 1 2 ] '( 1 > ) all? . [ ] '( 1 > ) all? . \"abc\" \"b\" contains? .");
+    try expectOut("2 nil 1 true false true true ", "[ 1 2 3 ] '( 1 > ) find . [ 1 ] '( 5 > ) find . [ 1 2 3 ] '( 1 > ) find-index . [ 1 2 ] '( 2 = ) any? . [ 1 2 ] '( 1 > ) all? . [ ] '( 1 > ) all? . \"abc\" \"b\" has? .");
     try expectOut("[[1 :a] [2 :b]] 2 3 11 1 ", "[ 1 2 3 ] [ :a :b ] zip . { :a 1 } { :a 2 :b 3 } merge dup :a at drop . :b at drop . { :a 1 } :a '( 10 + ) update :a at drop . { } :n '( drop 1 ) update :n at drop .");
 }
 
@@ -1099,7 +1099,7 @@ test "assertions say what was expected" {
 }
 
 test "tail and skip give the rest of a vector, which can still be changed" {
-    try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 conj . dup 2 skip . dup tail 9 conj . .");
+    try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 add . dup 2 skip . dup tail 9 add . .");
     try expectOut("4999950000 ", ":: total ( v -- n ) 0 <box> to s v <box> to left '( left @ length 0 > ) '( left @ first s +! left @ tail left ! ) while s @ ; 100000 iota total .");
 }
 
@@ -1146,34 +1146,34 @@ test "a set holds each value once, and sets combine" {
     try expectOut("[1 2 3 4] [3] [1 2] [4] ", s ++
         "a b union members sort . a b intersect members sort . a b difference members sort . b a difference members sort .");
     try expectOut("[1 2 3] [3 4] ", s ++ "a b union drop a members sort . b members sort .");
-    try expectOut("#{} #{:a} 0 1 ", "#{ } . <set> :a conj . #{ } length . #{ 1 1 1 } length .");
+    try expectOut("#{} #{:a} 0 1 ", "#{ } . <set> :a add . #{ } length . #{ 1 1 1 } length .");
     try expectOut("true false true false true ", s ++
-        "a 2 contains? . a 9 contains? . #{ 1 } a subset? . a b subset? . a 2 disj 3 disj 1 disj #{ } = .");
+        "a 2 has? . a 9 has? . #{ 1 } a subset? . a b subset? . a 2 remove 3 remove 1 remove #{ } = .");
     try expectOut("true true :Set true ", "#{ 1 2 } #{ 2 1 } = . [ 2 1 2 ] >set #{ 1 2 } = . <set> type-of . <set> is Set .");
-    try expectOut("true true false ", "[ 1 2 ] 2 contains? . \"abc\" \"b\" contains? . [ ] 2 contains? .");
-    try expectOut("2 ", ": add ( s x -- s' ) conj ; #{ 1 } 2 add length .");
+    try expectOut("true true false ", "[ 1 2 ] 2 has? . \"abc\" \"b\" has? . [ ] 2 has? .");
+    try expectOut("2 ", ": put ( s x -- s' ) add ; #{ 1 } 2 put length .");
     try expectOut("3 ", "struct: C notes Set ; #C{ #{ 0 4 7 } } .notes length .");
     try expectOut("#{60} ", "variable v #{ 60 } v ! '( parent v @ send ) thread wait receive .");
     try expectErr(error.TypeMismatch, "#{ { } }");
     try expectErr(error.TypeMismatch, "#{ 1 } [ 1 ] union");
-    try expectErr(error.TypeMismatch, ": f \"x\" 1 conj ;");
+    try expectErr(error.TypeMismatch, ": f \"x\" 1 add ;");
     try expectErr(error.TypeMismatch, ": f [ 1 ] #{ 1 } union ;");
 }
 
 test "an array holds sized numbers and never changes" {
-    try expectOut("#u8[144 60 100] 60 3 :Array true ", "#u8[ 144 60 100 ] dup . dup 1 nth . dup length . dup type-of . is Array .");
+    try expectOut("#u8[144 60 100] 60 3 :Array true ", "#u8[ 144 60 100 ] dup . dup 1 get . dup length . dup type-of . is Array .");
     try expectOut("#u8[64] #i16[-1 300] #f32[0.5 1.0] ", "#u8[ 60 4 + ] . #i16[ -1 300 ] . #f32[ 0.5 1.0 ] .");
-    try expectOut("#u8[1 2 3] #u8[1 9 3] #u8[2 3] 3 ", "#u8[ 1 2 3 ] to a a 1 9 assoc a . . a 1 skip . a 2 nth .");
+    try expectOut("#u8[1 2 3] #u8[1 9 3] #u8[2 3] 3 ", "#u8[ 1 2 3 ] to a a 1 9 assoc a . . a 1 skip . a 2 get .");
     try expectOut("#u7[5 6] [5 6] true false ", "[ 5 6 ] >array u7 dup . >vec . #u8[ 1 ] #u8[ 1 ] = . #u8[ 1 ] #u16[ 1 ] = .");
     try expectOut("#u8[11 22] #u8[2 4] #f32[0.5 1.0] ", "#u8[ 10 20 ] #u8[ 1 2 ] array+ . #u8[ 1 2 ] 2 array* . #f32[ 1.0 2.0 ] 0.5 array* .");
-    try expectOut("#u64[5] 9223372036854775807 ", "#u64[ 5 ] . #i64[ 9223372036854775807 ] 0 nth .");
+    try expectOut("#u64[5] 9223372036854775807 ", "#u64[ 5 ] . #i64[ 9223372036854775807 ] 0 get .");
     // as long as inference can see it, in a definition
-    try expectOut("2 9 ", ": f #u8[ 1 2 3 ] 1 skip ; f length . : g #u8[ 9 ] 0 nth ; g .");
+    try expectOut("2 9 ", ": f #u8[ 1 2 3 ] 1 skip ; f length . : g #u8[ 9 ] 0 get ; g .");
     try expectOut("#u8[3] ", ": h ( n -- a ) #u8[ rot ] ; : k #u8[ 1 2 + ] ; k .");
     try expectErr(error.OutOfRange, "#u8[ 256 ]");
     try expectErr(error.OutOfRange, "#u7[ 1 ] 0 200 assoc");
     try expectErr(error.OutOfRange, "#u8[ 200 ] #u8[ 100 ] array+");
-    try expectErr(error.OutOfRange, "#u8[ 1 ] 1 nth");
+    try expectErr(error.OutOfRange, "#u8[ 1 ] 1 get");
     try expectErr(error.TypeMismatch, "#f32[ 1 ]");
     try expectErr(error.TypeMismatch, ": f #u8[ \"a\" ] ;");
     try expectErr(error.TypeMismatch, ": f #u8[ 1 ] \"x\" concat ;");
@@ -1186,8 +1186,8 @@ test "a buffer is changed in place, and freeze takes a copy of it" {
     try expectOut("#u8[1 2] *u8[9 2] ", "#u8[ 1 2 ] to a a thaw dup 0 9 set! a . .");
     // each run of a literal makes a new one, and two buffers are two things
     try expectOut("*u8[1] *u8[0] false ", ": z *u8[ 0 ] ; z dup 0 1 set! . z . z z = .");
-    try expectOut("3 ", ": tally ( n -- x ) 1 buffer u8 to b '( b 0 b 0 nth 1+ set! ) times b 0 nth ; 3 tally .");
-    try expectOut("7 5 ", "*u8[ 5 ] to b '( b 0 7 set! parent b freeze send ) thread wait receive 0 nth . b 0 nth .");
+    try expectOut("3 ", ": tally ( n -- x ) 1 buffer u8 to b '( b 0 b 0 get 1+ set! ) times b 0 get ; 3 tally .");
+    try expectOut("7 5 ", "*u8[ 5 ] to b '( b 0 7 set! parent b freeze send ) thread wait receive 0 get . b 0 get .");
     try expectErr(error.TypeMismatch, "0 *u8[ 1 ] send");
     try expectErr(error.TypeMismatch, "#u8[ 1 ] 0 1 set!");
     try expectErr(error.OutOfRange, "2 buffer u8 2 1 set!");
