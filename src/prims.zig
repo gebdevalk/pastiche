@@ -9,6 +9,7 @@ const basics = @import("basics.zig");
 const threads = @import("threads.zig");
 const sets = @import("sets.zig");
 const arrays = @import("arrays.zig");
+const collections = @import("collections.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -65,7 +66,6 @@ const table = [_]Entry{
     .{ "curry", curry },
     // strings
     .{ "length", length },
-    .{ "concat", concat },
     .{ "substr", substr },
     .{ ">str", toStr },
     .{ "str>int", strToInt },
@@ -444,6 +444,7 @@ pub fn register(vm: *Vm) !void {
     for (threads.entries) |e| try vm.defPrim(e[0], e[1]);
     for (sets.words) |e| try vm.defPrim(e[0], e[1]);
     for (arrays.words) |e| try vm.defPrim(e[0], e[1]);
+    for (collections.words) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -796,14 +797,6 @@ fn length(vm: *Vm) Error!void {
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = @intCast(n) });
-}
-fn concat(vm: *Vm) Error!void {
-    const b = try vm.popStr();
-    const a = try vm.popStr();
-    const out = try vm.a.alloc(u8, a.len + b.len);
-    @memcpy(out[0..a.len], a);
-    @memcpy(out[a.len..], b);
-    try vm.push(.{ .str = out });
 }
 /// ( s start len -- sub )
 fn substr(vm: *Vm) Error!void {
