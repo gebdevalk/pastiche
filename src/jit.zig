@@ -26,6 +26,7 @@ const coverage = @import("coverage.zig");
 
 const records = vm_mod.records;
 const arrays = @import("arrays.zig");
+const regs = @import("regs.zig");
 const rational = @import("rational.zig");
 const Vm = vm_mod.Vm;
 const Word = vm_mod.Word;
@@ -757,6 +758,8 @@ const Compiler = struct {
     objects: std.ArrayList(Object) = .empty,
     /// the largest frame of any job, in words
     frame_words: u32 = 0,
+    /// what the body being compiled may keep in registers
+    regs: regs.Body = .{},
 
     /// How many calls deep the code may go without running off the machine stack.
     fn deepest(c: *const Compiler) u32 {
@@ -775,8 +778,14 @@ const Compiler = struct {
     }
     /// an instruction on the operand slot `d`
     fn slot(c: *Compiler, op: []const u8, d: u32) Failed!void {
+        const at = c.out.items.len;
         try c.bytes(op);
         try c.imm32(@as(i64, d) * 8);
+        try c.regs.note(c.a, at, op, d);
+    }
+    /// room for the registers to be put away or got back
+    fn site(c: *Compiler, kind: regs.Site) Failed!void {
+        try c.regs.site(c.a, &c.out, kind);
     }
     /// a jump whose target is not known yet: where its four bytes are
     fn jump(c: *Compiler, op: []const u8) Failed!usize {
@@ -788,6 +797,10 @@ const Compiler = struct {
     fn patch(c: *Compiler, at: usize, to: usize) void {
         const rel: i32 = @intCast(@as(i64, @intCast(to)) - @as(i64, @intCast(at + 4)));
         std.mem.writeInt(i32, c.out.items[at..][0..4], rel, .little);
+    }
+    /// a jump back makes a loop
+    fn loopBack(c: *Compiler, at: usize, to: usize) Failed!void {
+        if (to < at) try c.regs.loops.append(c.a, .{ to, at + 4 });
     }
     fn bail(c: *Compiler, op: []const u8) Failed!void {
         try c.bails.append(c.a, try c.jump(op));
@@ -932,11 +945,13 @@ const Compiler = struct {
     /// Call an exact operation on two numbers, its result at slot `d`. For `make` the
     /// two are the parts of one.
     fn callExact(c: *Compiler, op: Exact, x: Item, y: Item, d: u32) Failed!void {
+        try c.site(.store);
         // into rdi, rsi and rdx, rcx: the halves of a ratio, or a whole number over 1
         if (x.ty == .ratio) {
             try c.slot(&.{ 0x48, 0x63, 0xbb }, x.d); // movsxd rdi, [x]
             try c.bytes(&.{ 0x48, 0x63, 0xb3 }); // movsxd rsi, [x+4]
             try c.imm32(@as(i64, x.d) * 8 + 4);
+            try c.regs.pin(c.a, x.d);
         } else {
             try c.slot(&.{ 0x48, 0x8b, 0xbb }, x.d);
             try c.bytes(&.{ 0x48, 0xc7, 0xc6, 1, 0, 0, 0 });
@@ -945,6 +960,7 @@ const Compiler = struct {
             try c.slot(&.{ 0x48, 0x63, 0x93 }, y.d); // movsxd rdx, [y]
             try c.bytes(&.{ 0x48, 0x63, 0x8b }); // movsxd rcx, [y+4]
             try c.imm32(@as(i64, y.d) * 8 + 4);
+            try c.regs.pin(c.a, y.d);
         } else {
             try c.slot(&.{ 0x48, 0x8b, 0x93 }, y.d);
             try c.bytes(&.{ 0x48, 0xc7, 0xc1, 1, 0, 0, 0 });
@@ -957,11 +973,13 @@ const Compiler = struct {
 
     /// Call a function of ours whose arguments are in place, and give up if it says so.
     fn callZig(c: *Compiler, address: usize) Failed!void {
-        // the machine stack, set as Zig expects it
-        try c.bytes(&.{ 0x49, 0x89, 0xe7, 0x48, 0x83, 0xe4, 0xf0 }); // mov r15, rsp; and rsp, -16
+        // the machine stack, set as Zig expects it, and as it was afterwards
+        try c.bytes(&.{ 0x54, 0xff, 0x34, 0x24, 0x48, 0x83, 0xe4, 0xf0 }); // push rsp; push [rsp]; and rsp, -16
         try c.constant(@bitCast(@as(u64, address)));
-        try c.bytes(&.{ 0xff, 0xd0, 0x4c, 0x89, 0xfc, 0x48, 0x85, 0xc0 }); // call rax; mov rsp, r15; test rax, rax
+        try c.bytes(&.{ 0xff, 0xd0, 0x48, 0x8b, 0x64, 0x24, 0x08, 0x48, 0x85, 0xc0 }); // call rax; mov rsp; test rax, rax
         try c.bail(&.{ 0x0f, 0x85 }); // jnz
+        try c.site(.load);
+        c.regs.calls_ours = true;
     }
 
     /// A whole number.
@@ -1069,6 +1087,7 @@ const Compiler = struct {
                         try c.slot(&.{ 0x48, 0x3b, 0x83 }, n.d); // cmp rax, [n]
                         try c.bytes(&.{ 0x0f, 0x94, 0xc1, 0x83, 0xbb }); // sete cl; cmp dword [r+4], 1
                         try c.imm32(@as(i64, r.d) * 8 + 4);
+                        try c.regs.pin(c.a, r.d);
                         try c.bytes(&.{ 0x01, 0x0f, 0x94, 0xc0, 0x20, 0xc8 }); // sete al; and al, cl
                     }
                     try c.bytes(&.{ 0x0f, 0xb6, 0xc0 }); // movzx
@@ -1272,6 +1291,7 @@ const Compiler = struct {
             else => 0xc1,
         };
         if (m.outside) {
+            try c.site(.store);
             try c.bounded(m, i);
             try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, m.ptr);
             try c.bytes(&.{ 0x48, 0x8d, 0x3c, sib }); // lea rdi
@@ -1326,6 +1346,7 @@ const Compiler = struct {
         const n = try popNum(b);
         const at = try hidden(b);
         const len = try hidden(b);
+        try c.site(.store);
         try c.slot(&.{ 0x48, 0x8b, 0xbb }, n); // mov rdi, n
         try c.bytes(&.{ 0xbe, @intCast(arrays.Array.width(elem)), 0, 0, 0 }); // mov esi, width
         try c.slot(&.{ 0x48, 0x8d, 0x94, 0x24 }, at); // lea rdx, [rsp+at]
@@ -1631,12 +1652,14 @@ const Compiler = struct {
             try c.loadLocal(cap.local);
             try c.store(@intCast(at));
         }
+        try c.site(.store);
         if (d != 0) try c.slot(&.{ 0x48, 0x8d, 0x9b }, d); // lea rbx, [rbx+d]
         try c.calls.append(c.a, .{ .at = try c.jump(&.{0xe8}), .job = job_at });
         if (d != 0) {
             try c.bytes(&.{ 0x48, 0x8d, 0x9b }); // lea rbx, [rbx-d]
             try c.imm32(-@as(i64, d) * 8);
         }
+        try c.site(.load);
     }
 
     fn increment(c: *Compiler, local_at: u32) Failed!void {
@@ -1751,7 +1774,9 @@ const Compiler = struct {
         } else try c.increment(acc);
         for (skips.items) |at| c.patch(at, c.out.items.len);
         try c.increment(index);
-        c.patch(try c.jump(&.{0xe9}), top);
+        const round = try c.jump(&.{0xe9});
+        c.patch(round, top);
+        try c.loopBack(round, top);
         c.patch(done, c.out.items.len);
         // nothing added: the whole start is what is left, which the interpreter gives
         if (seen) |at| {
@@ -1818,6 +1843,7 @@ const Compiler = struct {
             try c.loadLocal(x.from + @as(u32, @intCast(k)));
             try c.store(depth + @as(u32, @intCast(k)));
         }
+        try c.site(.leave);
         try c.bytes(&.{ 0x48, 0x81, 0xc4 }); // add rsp
         try b.sizes.append(c.a, c.out.items.len);
         try c.imm32(0);
@@ -1880,12 +1906,14 @@ const Compiler = struct {
             b.now = null;
             return;
         }
+        try c.site(.store);
         if (first != 0) try c.slot(&.{ 0x48, 0x8d, 0x9b }, first); // lea rbx, [rbx+first]
         try c.calls.append(c.a, .{ .at = try c.jump(&.{0xe8}), .job = i });
         if (first != 0) {
             try c.bytes(&.{ 0x48, 0x8d, 0x9b }); // lea rbx, [rbx-first]
             try c.imm32(-@as(i64, first) * 8);
         }
+        try c.site(.load);
     }
 
     fn goTo(c: *Compiler, b: *Body, op: []const u8, target: usize) Failed!void {
@@ -1935,6 +1963,7 @@ const Compiler = struct {
         @memset(b.shapes, null);
         @memset(b.places, std.math.maxInt(usize));
 
+        c.regs.clear(loops(code) or c.walks(code, 0));
         c.jobs.items[j].at = c.out.items.len;
         try c.bytes(&.{ 0x49, 0xff, 0xcd }); // dec r13
         try c.bail(&.{ 0x0f, 0x84 }); // jz
@@ -1947,6 +1976,7 @@ const Compiler = struct {
         try c.bytes(&.{ 0x48, 0x81, 0xec }); // sub rsp
         try b.sizes.append(c.a, c.out.items.len);
         try c.imm32(0);
+        try c.site(.load);
         const passed = extra(&b);
         for (0..passed.len) |k| {
             try c.load(nin + @as(u32, @intCast(k)));
@@ -2093,7 +2123,11 @@ const Compiler = struct {
             try c.leave(&b, end.depth);
             try c.bytes(&.{0xc3});
         }
-        for (b.jumps.items) |x| c.patch(x.at, b.places[x.op]);
+        for (b.jumps.items) |x| {
+            c.patch(x.at, b.places[x.op]);
+            try c.loopBack(x.at, b.places[x.op]);
+        }
+        try c.regs.finish(c.a, c.out.items);
         for (b.sizes.items) |at| std.mem.writeInt(i32, c.out.items[at..][0..4], @intCast(b.frame * 8), .little);
         c.frame_words = @max(c.frame_words, b.frame);
         std.mem.writeInt(i32, c.out.items[room..][0..4], @intCast((b.max + passed.len) * 8), .little);
@@ -2148,16 +2182,16 @@ const Compiler = struct {
 
     // ---- the whole ----
 
-    /// push rbx r12 r13 r14 r15; take the arguments; note the stack; call; say how it went
+    /// push rbp rbx r12 r13 r14 r15; take the arguments; note the stack; call; say how it went
     const trampoline = [_]u8{
-        0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
+        0x55, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
         0x48, 0x89, 0xfb, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xd5,
         0x49, 0x89, 0xe6, 0xff, 0xd1, 0x31, 0xc0, 0xeb, 0x08,
         // giving up: back to the stack as it was
         0x4c, 0x89, 0xf4, 0xb8, 0x01, 0x00, 0x00, 0x00,
-        0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0xc3,
+        0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0x5d, 0xc3,
     };
-    const give_up = 27;
+    const give_up = 28;
 
     /// The bytes made, somewhere they can be run.
     fn install(c: *Compiler) Failed!?Memory {
