@@ -108,6 +108,11 @@ comment on its first line and the `( a -- b )` there. Primitives are described i
 
 Memory is collected as it grows; `gc` collects at once and `mem` gives the bytes in use.
 
+## Projects
+
+`pastiche new tune` makes a project that `pastiche run` runs and `pastiche build` turns into
+a program of its own. See [Projects in Pastiche](docs/projects.md).
+
 ## Types
 
 A definition's types are inferred as it is made, and `type name` shows them:
@@ -137,6 +142,10 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/collections.zig                   get, has?, add, remove and concat
     src/arrays.zig                        arrays and buffers
     src/threads.zig                       threads, mailboxes, and the copying between them
+    src/project.zig                       new, run, check, build, fetch and fmt
+    src/ffi.zig                           calling C
+    src/debug.zig                         break, debug and profile
+    src/fmt.zig, lsp.zig                  the formatter and the language server
     docs/threads.md                       how to use threads
     gui/browse.c                          the `browse` window (`zig build -Dgui`)
     vendor/nuklear/                       Nuklear, the toolkit it is drawn with

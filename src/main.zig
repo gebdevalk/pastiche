@@ -1,6 +1,8 @@
 const std = @import("std");
 const Io = std.Io;
 const pastiche = @import("pastiche");
+const project = @import("project.zig");
+const lsp = @import("lsp.zig");
 
 const prompt_name = "pstc";
 
@@ -37,6 +39,13 @@ fn asStrings(a: std.mem.Allocator, args: []const [:0]const u8) ![]const []const 
 const usage =
     \\usage: pastiche [-i] [file ...] [-- argument ...]
     \\       pastiche test [file or folder ...]
+    \\       pastiche new name
+    \\       pastiche run [-- argument ...]
+    \\       pastiche check
+    \\       pastiche fetch
+    \\       pastiche build
+    \\       pastiche fmt [--check] [file or folder ...]
+    \\       pastiche lsp
     \\
     \\With no file, a prompt. Files are run in order; -i goes on at the prompt afterwards.
     \\What follows -- is what `args` gives. A file starting with #! takes all that follows
@@ -44,6 +53,11 @@ const usage =
     \\
     \\`test` runs each file on its own and says which failed; a folder stands for its
     \\.pstc files, and `tests` is the folder when none is named.
+    \\
+    \\A project is a folder with project.pstc. `new` makes one; in it, `run` calls the word
+    \\`main` of its main module, `check` loads every module, `test` runs the tests folder
+    \\and `build` writes a standalone program into build/. `use: name` loads the module
+    \\name.pstc. A script of one of these names runs as ./name.
     \\
     \\  --version   print the version
     \\  --help      print this
@@ -60,11 +74,23 @@ pub fn main(init: std.process.Init) !void {
     defer out.flush() catch {};
 
     const given = try init.minimal.args.toSlice(arena);
-    if (given.len > 1 and std.mem.eql(u8, given[1], "test")) {
-        const passed = try runTests(arena, io, out, given[2..]);
+    const env: project.Env = .{ .a = arena, .io = io, .out = out };
+    // a built program is this one with a project's files at its end
+    if (try project.bundled(env)) |found| {
+        var bundle = found;
+        const status = try project.runBundled(env, &bundle, try asStrings(arena, given[1..]));
         try out.flush();
-        if (!passed) std.process.exit(1);
-        return;
+        std.process.exit(status);
+    }
+    if (given.len > 1) {
+        const status = command(env, given[1], given[2..]) catch |e| switch (e) {
+            error.Reported => 1,
+            else => return e,
+        };
+        if (status) |s| {
+            try out.flush();
+            std.process.exit(s);
+        }
     }
 
     var heap: pastiche.Heap = .{};
@@ -131,6 +157,12 @@ pub fn main(init: std.process.Init) !void {
     }
 
     // REPL
+    // at a prompt inside a project, its modules can be used
+    if (files.len == 0) {
+        if (try project.findRoot(env)) |root| {
+            if (projectSearch(env, root)) |folders| vm.search = folders else |e| if (e != error.Reported) return e;
+        }
+    }
     var cap: Io.Writer.Allocating = .init(std.heap.page_allocator);
     defer cap.deinit();
     // An error resets the VM; the vocabularies in use go back to what they were before the input.
@@ -157,6 +189,8 @@ pub fn main(init: std.process.Init) !void {
         // What the input prints is collected, so `ok` can go on a line of its own.
         cap.clearRetainingCapacity();
         vm.out = &cap.writer;
+        vm.console = out;
+        vm.capture = &cap;
         if (!vm.incomplete()) saved = try vm.saveVocabs();
         const ok = pastiche.run(&vm, owned, "error");
         if (!ok) vm.restoreVocabs(saved);
@@ -171,6 +205,39 @@ pub fn main(init: std.process.Init) !void {
         }
     }
     try out.writeByte('\n');
+}
+
+/// what a prompt in the project at `root` can `use:`
+fn projectSearch(env: project.Env, root: []const u8) ![]const []const u8 {
+    return project.searchPath(env, try project.read(env, root), .verify);
+}
+
+/// The commands on a project; null when the word is none of them.
+fn command(env: project.Env, name: []const u8, rest: []const [:0]const u8) !?u8 {
+    const is = struct {
+        fn f(a: []const u8, b: []const u8) bool {
+            return std.mem.eql(u8, a, b);
+        }
+    }.f;
+    if (is(name, "test")) return if (try runTests(env, rest)) 0 else 1;
+    if (is(name, "run")) {
+        const args = if (rest.len > 0 and is(rest[0], "--")) rest[1..] else rest;
+        return try project.run(env, try asStrings(env.a, args));
+    }
+    if (is(name, "new")) {
+        if (rest.len != 1) {
+            try env.out.writeAll("usage: pastiche new name\n");
+            return 1;
+        }
+        try project.new(env, rest[0]);
+        return 0;
+    }
+    if (is(name, "check")) return try project.check(env);
+    if (is(name, "fetch")) return try project.fetch(env);
+    if (is(name, "lsp")) return try lsp.serve(env);
+    if (is(name, "build")) return try project.build(env);
+    if (is(name, "fmt")) return try project.format(env, rest);
+    return null;
 }
 
 /// The .pstc files of a folder, sorted; a path that is not a folder is a file itself.
@@ -195,10 +262,16 @@ fn testFiles(a: std.mem.Allocator, io: Io, path: []const u8, into: *std.ArrayLis
 }
 
 /// Run each file in a VM of its own. True when all of them came to their end.
-fn runTests(a: std.mem.Allocator, io: Io, out: *Io.Writer, named: []const [:0]const u8) !bool {
+fn runTests(env: project.Env, named: []const [:0]const u8) !bool {
+    const a = env.a;
+    const io = env.io;
+    const out = env.out;
+    // in a project the tests can use its modules, and its test folder is the one to run
+    const found: ?project.Project = if (try project.findRoot(env)) |root| try project.read(env, root) else null;
+    const search: []const []const u8 = if (found) |p| try project.searchPath(env, p, .verify) else &.{};
     var files: std.ArrayList([]const u8) = .empty;
     for (named) |n| try testFiles(a, io, n, &files);
-    if (named.len == 0) try testFiles(a, io, "tests", &files);
+    if (named.len == 0) try testFiles(a, io, if (found) |p| p.tests else "tests", &files);
     var failed: usize = 0;
     for (files.items) |path| {
         var heap: pastiche.Heap = .{};
@@ -206,6 +279,7 @@ fn runTests(a: std.mem.Allocator, io: Io, out: *Io.Writer, named: []const [:0]co
         var vm = try pastiche.Vm.init(heap.allocator(), out);
         vm.heap = &heap;
         vm.io = io;
+        vm.search = search;
         try pastiche.loadPrelude(&vm);
         const src = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch |e| {
             try out.print("pastiche: cannot read {s}: {s}\nFAIL {s}\n", .{ path, @errorName(e), path });

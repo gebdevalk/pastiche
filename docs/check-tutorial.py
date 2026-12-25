@@ -17,7 +17,9 @@ def run(source):
         f.write(source)
         f.flush()
         r = subprocess.run([exe, f.name], capture_output=True, text=True, input="", timeout=30)
-        return re.sub(re.escape(f.name) + r":\d+:\d+: ", "", r.stdout), r.returncode
+        out = re.sub(re.escape(f.name) + r":\d+:\d+: ", "", r.stdout)
+        # traces name the file and line; the pages show neither
+        return re.sub(r" \(" + re.escape(f.name) + r":\d+\)", "", out), r.returncode
 
 
 def tidy(s):

@@ -801,6 +801,7 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .quot => .quot,
         .box => .box,
         .@"error" => .@"error",
+        .record => .record,
         .any, .none => null,
     };
 }
