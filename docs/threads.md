@@ -13,7 +13,7 @@ that thread has ended.
 
 ```forth
 "before " print
-'( "inside " print ) thread wait
+'("inside " print) thread wait
 "after" print cr
 ```
 
@@ -31,7 +31,7 @@ message and waits if there is none. Inside a thread, `parent` is the number of t
 that started it, and `self` its own. The first thread is 0.
 
 ```forth
-'( parent  receive dup *  send ) thread to worker
+'(parent  receive dup *  send) thread to worker
 worker 7 send
 receive . cr
 worker wait
@@ -61,7 +61,7 @@ and everything those use, as they are at that moment.
 ```forth
 0 <box> constant count  5 count !
 : bump ( -- )  count @ 1 + count ! ;
-'( bump bump  parent count @ send ) thread to t
+'(bump bump  parent count @ send) thread to t
 receive . count @ . cr
 t wait
 ```
@@ -77,7 +77,7 @@ Locals are handed over the same way. Name a word's inputs before `=>`:
 
 ```forth
 : square-in-thread ( n -- sq )  n =>
-    '( parent n n * send ) thread to t
+    '(parent n n * send) thread to t
     receive
     t wait ;
 9 square-in-thread . cr
@@ -97,7 +97,7 @@ Quotations, words, boxes and buffers cannot: they belong to one program.
 
 ```forth
 struct Note pitch num dur num ;
-'( parent #Note{ 60 1/4 } send  parent [ :a { :b "c" } ] send ) thread to t
+'(parent #Note{ 60 1/4 } send  parent [ :a { :b "c" } ] send) thread to t
 receive .pitch . receive . cr
 t wait
 ```
@@ -107,7 +107,7 @@ t wait
 ```
 
 ```forth
-0 '( 1 ) send
+0 '(1) send
 ```
 
 ```text
@@ -129,7 +129,7 @@ A thread that loops over its mail, and stops when told:
         receive to msg
         msg :stop =  if false to on else  parent msg msg * send end
     end ;
-'( serve ) thread to w
+'(serve) thread to w
 w 3 send  w 4 send
 receive . receive . cr
 w :stop send  w wait
@@ -148,7 +148,7 @@ add them up, or send something that says which is which.
 
 ```forth
 : part ( from -- sum )  1000 iota sum + ;
-4 iota '( n => '( parent n part send ) thread ) map to workers
+4 iota '(n => '(parent n part send) thread) map to workers
 0  0 4 for _ => receive + end  . cr
 workers 'wait each
 ```
@@ -160,8 +160,8 @@ workers 'wait each
 Sorting by a tag puts the answers back in order:
 
 ```forth
-3 iota '( n => '( parent [ n n n * ] send ) thread drop ) each
-3 iota '( drop receive ) map  dup '( 0 get ) map  sort-by  . cr
+3 iota '(n => '(parent [ n n n * ] send) thread drop) each
+3 iota '(drop receive) map  dup '(0 get) map  sort-by  . cr
 ```
 
 ```text
@@ -173,8 +173,8 @@ Sorting by a tag puts the answers back in order:
 Each thread passes its result on. A thread learns who comes next from its first message.
 
 ```forth
-'( receive to next  next receive 1 + send ) thread to first
-'( receive to next  next receive 10 * send ) thread to second
+'(receive to next  next receive 1 + send) thread to first
+'(receive to next  next receive 10 * send) thread to second
 first second send
 second 0 send
 first 4 send

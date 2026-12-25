@@ -128,7 +128,8 @@ true false true false
 ## Words
 
 `: name ... ;` defines a word. The comment `( before -- after )` says what it takes and
-leaves.
+leaves. A warning tells you when the code
+takes or leaves a different number of values than the comment says.
 
 ```forth
 : square ( n -- n*n )  dup * ;
@@ -257,12 +258,12 @@ it can go on as long as you like.
 A quotation is code held as a value. `call` runs it, and words such as `map`, `filter`,
 `fold` and `each` take one.
 
-A quotation of one word can be written with a tick: `'+` is `'( + )`.
+A quotation of one word can be written with a tick: `'+` is `'(+)`.
 
 ```forth
 3 4 '+ call .
-[ 1 2 3 4 ] '( dup * ) map . cr
-[ 1 2 3 4 ] '( 2 mod 0 = ) filter . cr
+[ 1 2 3 4 ] '(dup *) map . cr
+[ 1 2 3 4 ] '(2 mod 0 =) filter . cr
 [ 1 2 3 4 ] 0 '+ fold .
 ```
 
@@ -275,7 +276,7 @@ A quotation of one word can be written with a tick: `'+` is `'( + )`.
 Names before `=>` take what the quotation gets from the stack, as they do in `for` and `match`:
 
 ```forth
-[ 1 2 3 ] '( x => x x * 1 + ) map .
+[ 1 2 3 ] '(x => x x * 1 +) map .
 ```
 
 ```text
@@ -286,8 +287,8 @@ A quotation reads the locals around it, with the value they had when it was made
 change them.
 
 ```forth
-: scale ( v k -- v' )  v k =>  v '( k * ) map ;
-: adder ( n -- quot )  n =>  '( n + ) ;
+: scale ( v k -- v' )  v k =>  v '(k *) map ;
+: adder ( n -- quot )  n =>  '(n +) ;
 [ 1 2 3 ] 10 scale .
 100 adder to add100   5 add100 call .
 ```
@@ -299,7 +300,7 @@ change them.
 `curry` puts a value in front of a quotation.
 
 ```forth
-5 '( * ) curry to times5   6 times5 call .
+5 '(*) curry to times5   6 times5 call .
 ```
 
 ```text
@@ -389,7 +390,7 @@ beats @ .  tempo .
 A quotation can share a box with the words around it, which is how a loop collects a result:
 
 ```forth
-: total ( v -- n )  v =>  0 <box> to acc  v '( x => acc @ x + acc ! ) each  acc @ ;
+: total ( v -- n )  v =>  0 <box> to acc  v '(x => acc @ x + acc !) each  acc @ ;
 [ 5 6 7 ] total .
 ```
 
@@ -618,8 +619,8 @@ fail leaves a result or an error, and you decide what to do.
 
 ```forth
 "abc" str>int .
-"abc" str>int '( drop 0 ) catch .
-"12" str>int '( drop 0 ) catch .
+"abc" str>int '(drop 0) catch .
+"12" str>int '(drop 0) catch .
 ```
 
 ```text
@@ -674,8 +675,8 @@ another source file, found beside the file that loads it.
 that sleeps lets the others go on, so two voices keep their own time:
 
 ```forth
-'( 0 2 for _ => "kick " print 200 sleep end ) spawn
-'( 0 4 for _ => "hat " print 100 sleep end ) spawn
+'(0 2 for _ => "kick " print 200 sleep end) spawn
+'(0 4 for _ => "hat " print 100 sleep end) spawn
 run-tasks
 ```
 
@@ -692,7 +693,7 @@ A task takes turns; a thread runs at the same time, on another core, with memory
 `thread` starts one from a quotation, and they talk by sending copies:
 
 ```forth
-'( parent  receive dup *  send ) thread to worker
+'(parent  receive dup *  send) thread to worker
 worker 7 send
 receive . cr
 worker wait
@@ -749,7 +750,7 @@ ends it with a status.
 
 ```
 #!/usr/bin/env pastiche
-args '( "hello " print print cr ) each
+args '("hello " print print cr) each
 0 exit
 ```
 

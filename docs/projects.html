@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html" aria-current="page">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 13:36</p>
+<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 18:21</p>
 <h1 id="projects-in-pastiche">Projects in Pastiche</h1>
 <h2 id="install">Install</h2>
 <p>From a copy of the source, with Zig 0.16.0:</p>
@@ -184,12 +184,12 @@ keeps a pointer to a buffer after it returns must not be given one.</p>
 <p>An error says where it was, with the file and line of each step:</p>
 <pre><code>in / ← inner (src/main.pstc:4) ← outer (src/main.pstc:7)</code></pre>
 <p><code>break name</code> stops whenever that word is called, and
-<code>'( ... ) debug</code> steps through a quotation: Enter or
+<code>'(...) debug</code> steps through a quotation: Enter or
 <code>s</code> for the next step, <code>n</code> over a call,
 <code>c</code> to go on, <code>q</code> to stop.
 <code>unbreak name</code> takes a break away.
-<code>'( ... ) profile</code> lists the words that took the time,
-<code>'( ... ) time</code> says how long it took.</p>
+<code>'(...) profile</code> lists the words that took the time,
+<code>'(...) time</code> says how long it took.</p>
 <h2 id="in-an-editor">In an editor</h2>
 <p><code>pastiche lsp</code> speaks the Language Server Protocol on its
 standard input and output: mistakes as you type, completion, what a word

@@ -48,7 +48,7 @@
 
 \ `parse-name` reads the next token and `define` makes a word from a name and
 \ a quotation, so a defining word is a few lines of the language.
-: constant  ( n "name" -- )  parse-name swap '( ) curry define ;
+: constant  ( n "name" -- )  parse-name swap '() curry define ;
 
 \ Sequence combinators.
 
@@ -81,7 +81,7 @@
 
 \ run quot ( key value -- ) for every entry of a map
 : each-pair  ( m quot -- )  m quot =>
-    m keys  m quot '( k m quot =>  k  m k get  quot call ) curry curry  each ;
+    m keys  m quot '(k m quot =>  k  m k get  quot call) curry curry  each ;
 
 \ Collections
 \ the first item
@@ -95,7 +95,7 @@
 \ the empty set
 : <set>  ( -- set )  #{ } ;
 \ the values, in the order of `keys`
-: values ( map -- vec )  m => m keys  '( k => m k get ) map ;
+: values ( map -- vec )  m => m keys  '(k => m k get) map ;
 \ s begins with prefix
 : starts-with? ( s prefix -- ? )
     over length over length <
@@ -117,7 +117,7 @@
 : nearest   ( x -- n )  1 2 ratio + floor ;
 
 : chars-at ( s c -- arr )  s c =>                  \ where the character c is in s
-    s length iota  '( i => s i 1 substr c = ) filter ;
+    s length iota  '(i => s i 1 substr c =) filter ;
 \ a when the flag is true, else b
 : pick-one  ( ? a b -- a|b )   rot if drop else nip end ;
 
@@ -125,10 +125,10 @@
 
 \ the items in the opposite order
 : reverse  ( vec -- vec' )  vec =>
-    vec length iota  '( k => vec  vec length 1 - k -  get ) map ;
+    vec length iota  '(k => vec  vec length 1 - k -  get) map ;
 \ the first n items, or all there are
 : take  ( vec n -- vec' )  vec n =>
-    vec length n min iota  '( k => vec k get ) map ;
+    vec length n min iota  '(k => vec k get) map ;
 \ all but the first item; empty stays empty
 : tail  ( vec -- vec' )  1 skip ;
 \ dequeue: the vector without its first item, and that item
@@ -150,15 +150,15 @@
 : any?  ( vec quot -- ? )  find-index 0 >= ;
 \ is quot true of every item
 : all?  ( vec quot -- ? )  vec quot =>
-    vec  '( quot call not ) any?  not ;
+    vec  '(quot call not) any?  not ;
 \ pairs of the items of a and b, as long as the shorter
 : zip  ( a b -- vec )  a b =>
-    a length b length min iota  '( k => [ a k get  b k get ] ) map ;
+    a length b length min iota  '(k => [ a k get  b k get ]) map ;
 
 \ one map with the entries of both; b wins where both have a key
 : merge  ( a b -- map )  a b =>
     a <box> to out
-    b  '( k v => out @ k v assoc out ! ) each-pair
+    b  '(k v => out @ k v assoc out !) each-pair
     out @ ;
 \ the map with quot applied to the value under key, which is nil if there is none
 : update  ( map key quot -- map' )  map key quot =>
