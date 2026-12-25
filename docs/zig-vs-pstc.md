@@ -58,7 +58,7 @@ figures are within a few nanoseconds of noise.
 | files, time, `read-line`, `exit` | system calls |
 | `tasks` | swapping stacks |
 | `types`, `pure`, `help` | reading compiled words and listing them |
-| `struct:` `union:` | a primitive that makes a type |
+| `struct` `union` | a primitive that makes a type |
 | `match` | a jump to another place in the body |
 
 The blocks (`if`, `cond`, `while`, `for`) are compiled into jumps, which only the compiler

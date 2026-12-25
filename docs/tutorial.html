@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 16:43</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 17:27</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -226,14 +226,14 @@ true, or what follows <code>else</code>.</p>
 5 sign .  -2 sign .  0 sign .</code></pre>
 <pre class="text"><code>positive negative zero</code></pre>
 <p><code>cond</code> is for more than two cases. Each is
-<code>test =&gt; code</code>, with <code>|</code> between them, and
-<code>else =&gt;</code> takes the rest.</p>
+<code>when test =&gt; code</code>, and the first test that is true
+decides. <code>else =&gt;</code> takes the rest.</p>
 <pre class="forth"><code>: size ( n -- str )
     to n
     cond
-        n 10 &lt;  =&gt; &quot;small&quot;
-        | n 100 &lt; =&gt; &quot;middling&quot;
-        | else    =&gt; &quot;large&quot;
+        when n 10 &lt;  =&gt; &quot;small&quot;
+        when n 100 &lt; =&gt; &quot;middling&quot;
+        else         =&gt; &quot;large&quot;
     end ;
 3 size .  30 size .  300 size .</code></pre>
 <pre class="text"><code>small middling large</code></pre>
@@ -281,8 +281,9 @@ is <code>'( + )</code>.</p>
 <pre class="text"><code>7 [1 4 9 16]
 [2 4]
 10</code></pre>
-<p>A header names what the quotation takes from the stack:</p>
-<pre class="forth"><code>[ 1 2 3 ] &#39;( x | x x * 1 + ) map .</code></pre>
+<p>Names before <code>=&gt;</code> take what the quotation gets from the
+stack, as they do in <code>for</code> and <code>match</code>:</p>
+<pre class="forth"><code>[ 1 2 3 ] &#39;( x =&gt; x x * 1 + ) map .</code></pre>
 <pre class="text"><code>[2 5 10]</code></pre>
 <p>A quotation reads the locals around it, with the value they had when
 it was made. It cannot change them.</p>
@@ -351,14 +352,14 @@ loop collects a result:</p>
 [ 5 6 7 ] total .</code></pre>
 <pre class="text"><code>18</code></pre>
 <h2 id="sets">Sets</h2>
-<p>A set holds each value once and has no order. <code>union</code>,
+<p>A set holds each value once and has no order. <code>concat</code>,
 <code>intersect</code> and <code>difference</code> combine two, and
 <code>members</code> gives a vector.</p>
 <pre class="forth"><code>#{ 0 2 4 5 7 9 11 } to major
 major 4 has? .  major 3 has? . cr
 #{ 0 4 7 } major subset? . cr
 #{ 0 4 7 } #{ 0 3 7 } intersect members sort .
-#{ 0 4 7 } #{ 0 3 7 } union members sort .
+#{ 0 4 7 } #{ 0 3 7 } concat members sort .
 #{ 0 4 7 } #{ 0 3 7 } difference members sort . cr</code></pre>
 <pre class="text"><code>true false
 true
@@ -418,7 +419,7 @@ who print cr waiting @ . cr</code></pre>
 <p>A struct has named fields, each of a declared kind, and a name with a
 capital. <code>.field</code> reads one and <code>assoc</code> makes a
 changed copy.</p>
-<pre class="forth"><code>struct: Note  pitch num  dur num ;
+<pre class="forth"><code>struct Note  pitch num  dur num ;
 #Note{ 60 1/4 } to n
 n .pitch .  n .dur .
 n :pitch 72 assoc .  n .
@@ -428,14 +429,14 @@ n type-of .</code></pre>
 be left out if it has a default, written <code>= value</code> in the
 declaration, or if it is <code>any</code>, which is <code>nil</code>
 when not given. A literal is all names or all by position.</p>
-<pre class="forth"><code>struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+<pre class="forth"><code>struct Tone  pitch u7  dur ratio = 1/4  tag any ;
 #Tone{ pitch: 60 } .
 #Tone{ tag: :mf  pitch: 62  dur: 1/2 } .</code></pre>
 <pre class="text"><code>#Tone{60 1/4 nil} #Tone{62 1/2 :mf}</code></pre>
 <p>Fields can be sized, as in Zig: <code>u7</code> holds 0 to 127, and a
 number that does not fit is refused when it is stored. <code>is</code>
 tests whether a value is of a type, or fits it.</p>
-<pre class="forth"><code>struct: Key  pitch u7  vel u7 ;
+<pre class="forth"><code>struct Key  pitch u7  vel u7 ;
 #Key{ 60 100 } .
 100 is u7 .  200 is u7 .  200 is u8 .
 #Key{ 200 100 }</code></pre>
@@ -446,7 +447,7 @@ tests whether a value is of a type, or fits it.</p>
 <code>:variant =&gt;</code> and has the variant's value on the stack, or
 <code>:variant name =&gt;</code> to name it. Every variant needs an arm,
 or give <code>else =&gt;</code>.</p>
-<pre class="forth"><code>union: Event  note num  chord Vec  rest ;
+<pre class="forth"><code>union Event  note num  chord Vec  rest ;
 : describe ( event -- )
     match
         :note n  =&gt; &quot;note &quot; print n .

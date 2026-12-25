@@ -975,7 +975,7 @@ pub const Vm = struct {
 
     pub fn openCond(self: *Vm) Error!void {
         // nothing of its own to emit: a jump that goes nowhere holds its place
-        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0, .part = .@"test" }, .{ .jump = 0 });
+        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0 }, .{ .jump = 0 });
     }
 
     pub fn openWhile(self: *Vm) Error!void {
@@ -1044,23 +1044,33 @@ pub const Vm = struct {
                 return true;
             },
             .cond => {
+                const other = std.mem.eql(u8, w, "else");
                 if (std.mem.eql(u8, w, "=>")) {
-                    if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("cond: a test comes before `=>`");
+                    if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("cond: a case is `when test => ...`");
                     try open.branches.append(self.a, b.ops.items.len);
                     try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
                     open.part = .body;
+                } else if (other or std.mem.eql(u8, w, "when")) {
+                    if (open.part == .@"test") return self.badBlock("cond: a case is `when test => ...`");
+                    if (open.part == .other) return self.badBlock("cond: `else => ...` comes last");
+                    if (open.branches.items.len == 0) {
+                        if (other or b.ops.items.len != open.at + 1) return self.badBlock("cond: the first case, `when test => ...`, comes right after `cond`");
+                    } else {
+                        // the case before this one goes on at the end
+                        try open.jumps.append(self.a, b.ops.items.len);
+                        try self.emit(.{ .jump = 0 });
+                        const last = open.branches.getLast();
+                        b.ops.items[last].branch.to = @intCast(b.ops.items.len - last - 1);
+                    }
+                    if (other) {
+                        if (!std.mem.eql(u8, try self.nextWordToken(), "=>")) return self.badBlock("cond: it is written `else => ...`");
+                        open.part = .other;
+                    } else {
+                        open.part = .@"test";
+                        open.test_at = b.ops.items.len;
+                    }
                 } else if (std.mem.eql(u8, w, "|")) {
-                    if (open.part != .body) return self.badBlock("cond: `|` comes after `test => ...`");
-                    try open.jumps.append(self.a, b.ops.items.len);
-                    try self.emit(.{ .jump = 0 });
-                    const last = open.branches.getLast();
-                    b.ops.items[last].branch.to = @intCast(b.ops.items.len - last - 1);
-                    open.part = .@"test";
-                    open.test_at = b.ops.items.len;
-                } else if (std.mem.eql(u8, w, "else")) {
-                    if (open.part != .@"test" or b.ops.items.len != open.test_at) return self.badBlock("cond: `else =>` comes after a `|`");
-                    if (!std.mem.eql(u8, try self.nextWordToken(), "=>")) return self.badBlock("cond: it is written `else =>`");
-                    open.part = .other;
+                    return self.badBlock("cond: a case starts with `when`");
                 } else return false;
                 return true;
             },
@@ -1133,7 +1143,7 @@ pub const Vm = struct {
                 open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other };
             },
             .cond => {
-                if (open.part == .@"test") return self.badBlock("cond: a case is `test => ...`");
+                if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: a case is `when test => ...`");
             },
             .@"while" => {
                 if (open.part == .@"test") return self.badBlock("while: it is written `while test => ... end`");
@@ -1783,7 +1793,7 @@ pub const Vm = struct {
         return true;
     }
 
-    /// The value after `=` in a `struct:`: one word or bracketed literal, run now.
+    /// The value after `=` in a `struct`: one word or bracketed literal, run now.
     pub fn readDefault(self: *Vm) Error!Value {
         const builders = self.builders.items.len;
         const braces = self.braces.items.len;
@@ -1932,8 +1942,8 @@ pub const Vm = struct {
         return code;
     }
 
-    /// `'( a b | ... )` is `'( to b to a ... )`: the names before `|` take the
-    /// inputs, last name from the top of the stack. Without a `|` before the
+    /// `'( a b => ... )` is `'( to b to a ... )`: the names before `=>` take the
+    /// inputs, last name from the top of the stack. Without a `=>` before the
     /// first non-word token the tokens are left alone.
     pub fn openQuote(self: *Vm) Error!void {
         try self.beginBody(.quote);
@@ -2032,10 +2042,10 @@ pub const Vm = struct {
         return self.emit(.{ .local_set = idx });
     }
 
-    /// Words that end the search for a `|`: the quotation ends or nests, or a
-    /// comment starts.
+    /// Words that end the search for the `=>` after a quotation's names: the quotation ends
+    /// or nests, a comment starts, or a block does, whose `=>` is its own.
     fn isHeaderStop(w: []const u8) bool {
-        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "=>", "cond" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
         return false;
     }
 
@@ -2047,7 +2057,8 @@ pub const Vm = struct {
         const found = while (try lx.next(self.a)) |t| {
             switch (t) {
                 .word => |w| {
-                    if (std.mem.eql(u8, w, "|")) break true;
+                    if (std.mem.eql(u8, w, "=>")) break true;
+                    if (std.mem.eql(u8, w, "|")) return self.badBlock("a quotation names its inputs before `=>`: '( x => ... )");
                     if (isHeaderStop(w)) break false;
                     try names.append(self.a, w);
                     try offsets.append(self.a, lx.tok_start);
@@ -2064,11 +2075,11 @@ pub const Vm = struct {
         for (names.items, offsets.items) |n, offset| {
             errdefer lx.tok_start = offset;
             try self.checkName(n);
-            // code with a `|` after it would otherwise be taken for names
+            // code with a `=>` after it would otherwise be taken for names
             for (n) |c| {
                 if (std.ascii.isAlphabetic(c) or c == '_' or c >= 0x80) break;
             } else {
-                self.err_token = try std.fmt.allocPrint(self.a, "{s} before | is no name for a local", .{n});
+                self.err_token = try std.fmt.allocPrint(self.a, "{s} before => is no name for a local", .{n});
                 return error.Syntax;
             }
             try self.warnIfHides(n, offset);

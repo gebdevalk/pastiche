@@ -172,16 +172,16 @@ code of the word around it, so it can change that word's locals and use `try`.
 positive negative zero
 ```
 
-`cond` is for more than two cases. Each is `test => code`, with `|` between them, and
-`else =>` takes the rest.
+`cond` is for more than two cases. Each is `when test => code`, and the first test that is true
+decides. `else =>` takes the rest.
 
 ```forth
 : size ( n -- str )
     to n
     cond
-        n 10 <  => "small"
-        | n 100 < => "middling"
-        | else    => "large"
+        when n 10 <  => "small"
+        when n 100 < => "middling"
+        else         => "large"
     end ;
 3 size .  30 size .  300 size .
 ```
@@ -272,10 +272,10 @@ A quotation of one word can be written with a tick: `'+` is `'( + )`.
 10
 ```
 
-A header names what the quotation takes from the stack:
+Names before `=>` take what the quotation gets from the stack, as they do in `for` and `match`:
 
 ```forth
-[ 1 2 3 ] '( x | x x * 1 + ) map .
+[ 1 2 3 ] '( x => x x * 1 + ) map .
 ```
 
 ```text
@@ -401,7 +401,7 @@ A quotation can share a box with the words around it, which is how a loop collec
 
 ## Sets
 
-A set holds each value once and has no order. `union`, `intersect` and `difference` combine
+A set holds each value once and has no order. `concat`, `intersect` and `difference` combine
 two, and `members` gives a vector.
 
 ```forth
@@ -409,7 +409,7 @@ two, and `members` gives a vector.
 major 4 has? .  major 3 has? . cr
 #{ 0 4 7 } major subset? . cr
 #{ 0 4 7 } #{ 0 3 7 } intersect members sort .
-#{ 0 4 7 } #{ 0 3 7 } union members sort .
+#{ 0 4 7 } #{ 0 3 7 } concat members sort .
 #{ 0 4 7 } #{ 0 3 7 } difference members sort . cr
 ```
 
@@ -501,7 +501,7 @@ A struct has named fields, each of a declared kind, and a name with a capital. `
 changed copy.
 
 ```forth
-struct: Note  pitch num  dur num ;
+struct Note  pitch num  dur num ;
 #Note{ 60 1/4 } to n
 n .pitch .  n .dur .
 n :pitch 72 assoc .  n .
@@ -517,7 +517,7 @@ a default, written `= value` in the declaration, or if it is `any`, which is `ni
 given. A literal is all names or all by position.
 
 ```forth
-struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+struct Tone  pitch u7  dur ratio = 1/4  tag any ;
 #Tone{ pitch: 60 } .
 #Tone{ tag: :mf  pitch: 62  dur: 1/2 } .
 ```
@@ -530,7 +530,7 @@ Fields can be sized, as in Zig: `u7` holds 0 to 127, and a number that does not 
 refused when it is stored. `is` tests whether a value is of a type, or fits it.
 
 ```forth
-struct: Key  pitch u7  vel u7 ;
+struct Key  pitch u7  vel u7 ;
 #Key{ 60 100 } .
 100 is u7 .  200 is u7 .  200 is u8 .
 #Key{ 200 100 }
@@ -547,7 +547,7 @@ the arm for the variant. An arm starts `:variant =>` and has the variant's value
 stack, or `:variant name =>` to name it. Every variant needs an arm, or give `else =>`.
 
 ```forth
-union: Event  note num  chord Vec  rest ;
+union Event  note num  chord Vec  rest ;
 : describe ( event -- )
     match
         :note n  => "note " print n .

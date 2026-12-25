@@ -80,7 +80,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
 | `concat` | `( a b -- c )` | two strings, vectors, arrays, maps or sets joined |
-| `cond` | `( -- )` | `cond test => ... \| test => ... \| else => ... end`: the first true test |
+| `cond` | `( -- )` | `cond when test => ... when test => ... else => ... end`: the first true test |
 | `constant` | `( n "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
 | `cr` | `( -- )` | new line |
 | `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
@@ -217,7 +217,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `str-loose` | `( s -- s' )` | lower case without - _ or spaces, to compare names loosely |
 | `str>int` | `( s -- n )` | read a whole number |
 | `str>num` | `( s -- n )` | a number as written in a program, 42 -0.7 3/4, or error.invalid-number |
-| `struct:` | `( -- )` | `struct: Name field kind ... ;` declares a struct and `.field` words |
+| `struct` | `( -- )` | `struct Name field kind ... ;` declares a struct and `.field` words |
 | `subset?` | `( a b -- ? )` | whether every member of a is in b |
 | `substr` | `( s start len -- sub )` | part of a string |
 | `sum` | `( arr -- n )` | the items added up |
@@ -238,8 +238,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `type` | `( -- )` | `type name` shows the inferred types of what a word takes and leaves |
 | `type-of` | `( x -- kw )` | :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name |
 | `unbreak` | `( -- )` | `unbreak name` stops doing that |
-| `union` | `( a b -- set )` | in either |
-| `union:` | `( -- )` | `union: Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
+| `union` | `( -- )` | `union Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
 | `unuse:` | `( -- )` | `unuse: name` stops searching it |
 | `update` | `( map key quot -- map' )` | the map with quot applied to the value under key, which is nil if there is none |
 | `upper` | `( s -- s' )` | in capitals (ASCII) |

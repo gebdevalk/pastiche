@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html" aria-current="page">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Words &middot; rendered 2026-12-25 16:13</p>
+<p class="stamp">Words &middot; rendered 2026-12-25 17:27</p>
 <h1 id="words">Words</h1>
 <p>Written by <code>docs/gen-words.py</code> from what <code>help</code>
 says.</p>
@@ -425,7 +425,7 @@ a word that calls C</td>
 <tr class="odd">
 <td><code>cond</code></td>
 <td><code>( -- )</code></td>
-<td><code>cond test =&gt; ... | test =&gt; ... | else =&gt; ... end</code>:
+<td><code>cond when test =&gt; ... when test =&gt; ... else =&gt; ... end</code>:
 the first true test</td>
 </tr>
 <tr class="even">
@@ -1126,9 +1126,9 @@ order</td>
 error.invalid-number</td>
 </tr>
 <tr class="even">
-<td><code>struct:</code></td>
+<td><code>struct</code></td>
 <td><code>( -- )</code></td>
-<td><code>struct: Name field kind ... ;</code> declares a struct and
+<td><code>struct Name field kind ... ;</code> declares a struct and
 <code>.field</code> words</td>
 </tr>
 <tr class="odd">
@@ -1235,93 +1235,88 @@ and leaves</td>
 </tr>
 <tr class="odd">
 <td><code>union</code></td>
-<td><code>( a b -- set )</code></td>
-<td>in either</td>
-</tr>
-<tr class="even">
-<td><code>union:</code></td>
 <td><code>( -- )</code></td>
-<td><code>union: Name variant kind bare ... ;</code> declares a tagged
+<td><code>union Name variant kind bare ... ;</code> declares a tagged
 union and <code>Name.variant</code> words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>unuse:</code></td>
 <td><code>( -- )</code></td>
 <td><code>unuse: name</code> stops searching it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>update</code></td>
 <td><code>( map key quot -- map' )</code></td>
 <td>the map with quot applied to the value under key, which is nil if
 there is none</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>upper</code></td>
 <td><code>( s -- s' )</code></td>
 <td>in capitals (ASCII)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>use:</code></td>
 <td><code>( -- )</code></td>
 <td><code>use: name</code> searches a vocabulary's words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>values</code></td>
 <td><code>( map -- vec )</code></td>
 <td>the values, in the order of <code>keys</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>variable</code></td>
 <td><code>( "name" -- )</code></td>
 <td><code>variable name</code>: a box called name, holding 0</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>variant</code></td>
 <td><code>( x of -- union )</code></td>
 <td>what a <code>Name.variant</code> word runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>vocabs</code></td>
 <td><code>( -- )</code></td>
 <td>print the search order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>wait</code></td>
 <td><code>( id -- )</code></td>
 <td>wait until a thread has ended</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>while</code></td>
 <td><code>( -- )</code></td>
 <td><code>while test =&gt; ... end</code>: for as long as the test
 leaves true</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>words</code></td>
 <td><code>( -- )</code></td>
 <td>list the words in reach</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>write-file</code></td>
 <td><code>( text path -- ok|error )</code></td>
 <td>write a file</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>yield</code></td>
 <td><code>( -- )</code></td>
 <td>in a task: let the others that are due run first</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>zip</code></td>
 <td><code>( a b -- vec )</code></td>
 <td>pairs of the items of a and b, as long as the shorter</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>{</code></td>
 <td><code>( -- )</code></td>
 <td>start a map, keys and values in turn: { :a 1 }</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>}</code></td>
 <td><code>( -- )</code></td>
 <td>end a map, or a struct</td>

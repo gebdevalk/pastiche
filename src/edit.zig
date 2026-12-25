@@ -126,7 +126,7 @@ pub fn edit(vm: *Vm) Error!void {
         } else return fail(vm, "no source for {s}", .{name});
     } else if (std.ascii.isUpper(name[0])) {
         // a capital is how a type of one's own is written
-        text = try std.fmt.allocPrint(vm.a, "struct: {s}  field num ;\n", .{name});
+        text = try std.fmt.allocPrint(vm.a, "struct {s}  field num ;\n", .{name});
     } else text = try std.fmt.allocPrint(vm.a, ": {s}  ( -- )\n    \n;\n", .{name});
     if (again) text = vm.edit_text;
 
