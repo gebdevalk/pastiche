@@ -93,7 +93,7 @@ slower than Zig. Quotations now read the locals around them, and it is about as 
 ## What else would change
 
 - **Type checking gets weaker.** The checker has a signature for each Zig word. It infers
-  `join*` as `( a b -- c )` and `sort*` as `( a -- a )`, where it knows `:Vec` and `:Str` for
+  `join*` as `( a b -- c )` and `sort*` as `( a -- a )`, where it knows `vec` and `str` for
   the originals, and it cannot infer `catch*` at all. Every definition that used `catch`
   would go unchecked.
 - **`pure` would refuse some.** `split` and `sort` as written build their result in a
@@ -119,8 +119,8 @@ recommended, are done. They do not change the speed verdict.
 : gcd* ( a b -- g )  dup 0 = '( drop abs ) '( swap over mod gcd* ) if ;
 :: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = '( drop ) '( / ) if ;
 : catch* ( x quot -- x' )
-    over type-of dup :Error =
-    '( drop call ) '( :Ok = '( 2drop ) '( drop ) if ) if ;
+    over type-of dup :error =
+    '( drop call ) '( :ok = '( 2drop ) '( drop ) if ) if ;
 
 : blank? ( c -- ? )  dup " " = over "\t" = or swap "\n" = or ;
 : trim-left ( s -- s )

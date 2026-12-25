@@ -1,20 +1,28 @@
-//! Structs: named fields of declared kinds, never changed. `struct: :Note pitch :Num dur :Num ;`
+//! Structs: named fields of declared kinds, never changed. `struct: Note pitch u7 dur ratio ;`
 //! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
 //!
 //! Tagged unions are one of several variants, each with a value of a declared kind or with
-//! none: `union: :Shape circle :Num none ;`, `5 Shape.circle`, and `match` picks by variant.
+//! none: `union: Shape circle num none ;`, `5 Shape.circle`, and `match` picks by variant.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Value = vm_mod.Value;
 
-/// A type as the language writes it: with a capital, which tells it from a word.
+/// How a type is written: what holds other things has a capital.
 pub fn typeName(tag: anytype) []const u8 {
     return switch (tag) {
-        inline else => |t| comptime &[_]u8{std.ascii.toUpper(@tagName(t)[0])} ++ @tagName(t)[1..],
+        inline else => |t| comptime blk: {
+            const n = @tagName(t);
+            for ([_][]const u8{ "vec", "map", "set", "quot", "box" }) |c| {
+                if (std.mem.eql(u8, c, n)) break :blk &[_]u8{std.ascii.toUpper(n[0])} ++ n[1..];
+            }
+            break :blk n;
+        },
     };
 }
 
+/// What a field or a variant may hold, written as it is here. The sizes are checked when
+/// a value is stored; on the stack it is still an `i64` or an `f64`.
 pub const FieldKind = enum {
     num,
     bool,
@@ -22,23 +30,61 @@ pub const FieldKind = enum {
     kw,
     vec,
     map,
+    set,
+    quot,
+    box,
     @"error",
     any,
     /// a union's variant that carries no value; not written
     none,
+    i8,
+    i16,
+    i32,
+    i64,
+    u4,
+    u7,
+    u8,
+    u16,
+    u32,
+    u64,
+    f32,
+    f64,
+    ratio,
 
-    pub fn admits(k: FieldKind, v: Value) bool {
-        return switch (k) {
+    pub fn check(k: FieldKind, v: Value) error{ TypeMismatch, OutOfRange }!void {
+        const ok = switch (k) {
             .num => v == .int or v == .rat or v == .float,
             .bool => v == .boolean,
             .str => v == .str,
             .kw => v == .kw,
             .vec => v == .vec,
             .map => v == .map,
+            .set => v == .set,
+            .quot => v == .quot,
+            .box => v == .box,
             .@"error" => v == .@"error",
             .any => true,
             .none => false,
+            .ratio => v == .rat,
+            .f64 => v == .float,
+            .f32 => blk: {
+                if (v != .float) break :blk false;
+                if (std.math.isFinite(v.float) and @abs(v.float) > std.math.floatMax(f32)) return error.OutOfRange;
+                break :blk true;
+            },
+            inline .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64 => |t| blk: {
+                if (v != .int) break :blk false;
+                const T = @Int(if (@tagName(t)[0] == 'i') .signed else .unsigned, std.fmt.parseInt(u16, @tagName(t)[1..], 10) catch unreachable);
+                if (std.math.cast(T, v.int) == null) return error.OutOfRange;
+                break :blk true;
+            },
         };
+        if (!ok) return error.TypeMismatch;
+    }
+
+    pub fn admits(k: FieldKind, v: Value) bool {
+        k.check(v) catch return false;
+        return true;
     }
 };
 

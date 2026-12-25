@@ -15,7 +15,7 @@ const Word = vm_mod.Word;
 const Code = vm_mod.Code;
 const records = vm_mod.records;
 
-pub const Kind = enum { num, bool, str, kw, vec, box, map, record, word, quot, @"error", ok };
+pub const Kind = enum { num, bool, str, kw, vec, box, map, set, record, word, quot, @"error", ok };
 
 /// What stopped an inference.
 const Stop = error{
@@ -79,7 +79,7 @@ pub const Effect = struct {
 
     fn writeType(w: *std.Io.Writer, k: ?Kind, v: u32, names: *[26]u32, n: *usize) std.Io.Writer.Error!void {
         try w.writeByte(' ');
-        if (k) |kind| return w.print(":{s}", .{records.typeName(kind)});
+        if (k) |kind| return w.writeAll(records.typeName(kind));
         const i = std.mem.indexOfScalar(u32, names[0..n.*], v) orelse blk: {
             if (n.* == names.len) return w.writeByte('_');
             names[n.*] = v;
@@ -134,7 +134,7 @@ const Checker = struct {
     }
 
     fn clash(c: *Checker, want: Kind, got: Kind) Stop {
-        c.why = try std.fmt.allocPrint(c.a, "expected :{s}, found :{s}", .{ records.typeName(want), records.typeName(got) });
+        c.why = try std.fmt.allocPrint(c.a, "expected {s}, found {s}", .{ records.typeName(want), records.typeName(got) });
         return error.Clash;
     }
 
@@ -149,12 +149,12 @@ const Checker = struct {
     fn oneOf(c: *Checker, v: u32, x: Kind, y: Kind) Stop!void {
         const k = c.kindOf(v) orelse return;
         if (k == x or k == y) return;
-        c.why = try std.fmt.allocPrint(c.a, "expected :{s} or :{s}, found :{s}", .{ records.typeName(x), records.typeName(y), records.typeName(k) });
+        c.why = try std.fmt.allocPrint(c.a, "expected {s} or {s}, found {s}", .{ records.typeName(x), records.typeName(y), records.typeName(k) });
         return error.Clash;
     }
 
     fn noField(c: *Checker, t: *const records.Type, name: []const u8) Stop {
-        c.why = try std.fmt.allocPrint(c.a, ":{s} has no field {s}", .{ t.name, name });
+        c.why = try std.fmt.allocPrint(c.a, "{s} has no field {s}", .{ t.name, name });
         return error.Clash;
     }
 
@@ -231,6 +231,7 @@ const Checker = struct {
             },
             .box => c.item(.box),
             .map => c.item(.map),
+            .set => c.item(.set),
             .word => c.item(.word),
             // nil stands for "none" of anything
             .nil => c.item(null),
@@ -593,10 +594,14 @@ const Checker = struct {
                 try c.push(out);
             },
             .open => try c.state.marks.append(c.a, c.state.stack.items.len),
-            .close, .close_map => {
+            .close, .close_map, .close_set => {
                 const mark = c.state.marks.pop() orelse return c.giveUp("`}` without its `{`");
                 if (mark > c.state.stack.items.len) return c.giveUp("an array takes from below its `{`");
-                var out = try c.item(if (op == .close) .vec else .map);
+                var out = try c.item(switch (op) {
+                    .close => .vec,
+                    .close_set => .set,
+                    else => .map,
+                });
                 const given = c.state.stack.items[mark..];
                 if (op == .close and !c.loose) {
                     // `lit` 0 says it is empty, so `conj` decides what it holds
@@ -618,7 +623,7 @@ const Checker = struct {
                 const key = try c.pop();
                 const coll = try c.pop();
                 if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record) {
-                    c.why = try std.fmt.allocPrint(c.a, "expected :Vec, :Map or a struct, found :{s}", .{records.typeName(k)});
+                    c.why = try std.fmt.allocPrint(c.a, "expected Vec, Map or a struct, found {s}", .{records.typeName(k)});
                     return error.Clash;
                 };
                 if (coll.of) |t| if (key.name) |n| {
@@ -636,7 +641,7 @@ const Checker = struct {
                 const given = c.state.stack.items[mark..];
                 if (given.len != t.fields.len) {
                     if (c.loose) return c.giveUp("how many fields are given is not known");
-                    c.why = try std.fmt.allocPrint(c.a, ":{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
+                    c.why = try std.fmt.allocPrint(c.a, "{s} has {d} fields, given {d}", .{ t.name, t.fields.len, given.len });
                     return error.Clash;
                 }
                 for (given, t.kinds) |x, k| if (fieldKind(k)) |kind| try c.need(x.ty, kind);
@@ -674,7 +679,10 @@ const Checker = struct {
             },
             .conj => {
                 const x = try c.pop();
-                const v = try c.popKind(.vec);
+                // a vector or a set; which one is left open if it is not known
+                const v = try c.pop();
+                try c.oneOf(v.ty, .vec, .set);
+                if (c.kindOf(v.ty) != .vec) return c.push(.{ .ty = v.ty });
                 // an empty literal takes the kind of what is put in it
                 const k = c.kindOf(x.ty);
                 try c.push(.{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null });
@@ -712,6 +720,7 @@ fn valueKind(v: Value) ?Kind {
         .kw => .kw,
         .vec => .vec,
         .map => .map,
+        .set => .set,
         .@"error" => .@"error",
         else => null,
     };
@@ -719,12 +728,15 @@ fn valueKind(v: Value) ?Kind {
 
 fn fieldKind(k: records.FieldKind) ?Kind {
     return switch (k) {
-        .num => .num,
+        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .ratio => .num,
         .bool => .bool,
         .str => .str,
         .kw => .kw,
         .vec => .vec,
         .map => .map,
+        .set => .set,
+        .quot => .quot,
+        .box => .box,
         .@"error" => .@"error",
         .any, .none => null,
     };
@@ -753,12 +765,13 @@ fn kindLetter(ch: u8) ?Kind {
         'v' => .vec,
         'x' => .box,
         'm' => .map,
+        'e' => .set,
         'o' => .ok,
         else => null,
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, fail, catch_, spawn, nth, conj, pop_last, variant };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, fail, catch_, spawn, nth, conj, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -769,6 +782,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "if", .@"if" },         .{ "times", .times },         .{ "loop", .count },
     .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
+    .{ "mark>set", .close_set },
     .{ "mark>struct", .make }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "nth", .nth },               .{ "conj", .conj },
@@ -790,7 +804,10 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
     .{ "unbox", "x -- ." },        .{ "set-box", ". x --" },   .{ ">kw", "s -- k" },
     .{ "kw>str", "k -- s" },       .{ "str-loose", "s -- s" },
-    .{ "type-of", ". -- k" },       .{ ">map", "v -- m" },
+    .{ "type-of", ". -- k" },       .{ ">set", "v -- e" },
+    .{ "members", "e -- v" },      .{ "disj", "e . -- e" },  .{ "union", "e e -- e" },
+    .{ "intersect", "e e -- e" },  .{ "difference", "e e -- e" },
+    .{ "subset?", "e e -- b" },    .{ "contains?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
     .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
  .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },

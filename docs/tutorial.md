@@ -103,7 +103,7 @@ Whole numbers, exact fractions and decimals are different types.
 1.5
 ```
 
-`type-of` gives a value's type as a keyword. Types are written with a capital.
+`type-of` gives a value's type as a keyword. Single values have lowercase types; containers, and your own types, have a capital.
 
 ```forth
 42 type-of .  1/4 type-of .  "hi" type-of .  :pitch type-of .
@@ -111,7 +111,7 @@ true type-of .  [ 1 2 ] type-of .
 ```
 
 ```text
-:Int :Rat :Str :Kw :Bool :Vec
+:i64 :ratio :str :kw :bool :Vec
 ```
 
 `:pitch` is a keyword: a name that stands for itself. `true` and `false` come from
@@ -373,13 +373,33 @@ A quotation can share a box with the words around it, which is how a loop collec
 18
 ```
 
+## Sets
+
+A set holds each value once and has no order. `union`, `intersect` and `difference` combine
+two, and `members` gives a vector.
+
+```forth
+#{ 0 2 4 5 7 9 11 } to major
+major 4 contains? .  major 3 contains? . cr
+#{ 0 4 7 } major subset? . cr
+#{ 0 4 7 } #{ 0 3 7 } intersect members sort .
+#{ 0 4 7 } #{ 0 3 7 } union members sort .
+#{ 0 4 7 } #{ 0 3 7 } difference members sort . cr
+```
+
+```text
+true false
+true
+[0 7] [0 3 4 7] [4]
+```
+
 ## Structs
 
-A struct has named fields, each of a declared kind. `.field` reads one and `assoc` makes a
+A struct has named fields, each of a declared kind, and a name with a capital. `.field` reads one and `assoc` makes a
 changed copy.
 
 ```forth
-struct: :Note  pitch :Num  dur :Num ;
+struct: Note  pitch num  dur num ;
 #Note{ 60 1/4 } to n
 n .pitch .  n .dur .
 n :pitch 72 assoc .  n .
@@ -390,13 +410,27 @@ n type-of .
 60 1/4 #Note{72 1/4} #Note{60 1/4} :Note
 ```
 
+Fields can be sized, as in Zig: `u7` holds 0 to 127, and a number that does not fit is
+refused when it is stored. `is` tests whether a value is of a type, or fits it.
+
+```forth
+struct: Key  pitch u7  vel u7 ;
+#Key{ 60 100 } .
+100 is u7 .  200 is u7 .  200 is u8 .
+#Key{ 200 100 }
+```
+
+```text
+#Key{60 100} true false true out of range (near '}')
+```
+
 ## Tagged unions and match
 
 A union is one of several variants, each with a value or with none. `match` runs the
 quotation for the variant, which gets the value. Every variant needs one, or give `:else`.
 
 ```forth
-union: :Event  note :Num  chord :Vec  rest ;
+union: Event  note num  chord Vec  rest ;
 : describe ( event -- )
     { :note  '( "note " print . )
       :chord '( "chord " print . )
@@ -423,7 +457,7 @@ type double
 ```
 
 ```text
-double ( :Num -- :Num )
+double ( num -- num )
 ```
 
 A definition that can never work is refused:
@@ -433,7 +467,7 @@ A definition that can never work is refused:
 ```
 
 ```text
-type mismatch in 'broken': expected :Num, found :Str
+type mismatch in 'broken': expected num, found str
 ```
 
 Code typed straight at the prompt is not checked, and some things cannot be followed; `type`

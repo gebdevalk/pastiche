@@ -72,6 +72,16 @@ const Copier = struct {
                 p.* = out;
                 break :blk .{ .map = p };
             },
+            .set => |s| blk: {
+                const members = try gpa.alloc(vm_mod.Map.Entry, s.count);
+                defer gpa.free(members);
+                s.copyTo(members);
+                var out: vm_mod.Map = .empty;
+                for (members) |e| out = try out.put(c.a, try c.value(e.key), .ok);
+                const p = try c.a.create(vm_mod.Map);
+                p.* = out;
+                break :blk .{ .set = p };
+            },
             .record => |r| blk: {
                 const out = try c.a.create(records.Record);
                 out.* = .{ .type = try c.recordType(r.type), .values = try c.values(r.values), .tag = r.tag };

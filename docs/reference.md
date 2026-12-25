@@ -24,18 +24,19 @@ file's `use:` and `in:` end with it.
 
 | Write | Type | |
 |---|---|---|
-| `42` `-7` | `:Int` | whole number |
-| `1/4` | `:Rat` | exact fraction |
-| `0.5` | `:Float` | decimal; arithmetic with one gives one, `exact` makes a fraction |
-| `true` `false` | `:Bool` | |
-| `"text"` | `:Str` | |
-| `:name` | `:Kw` | keyword |
+| `42` `-7` | `:i64` | whole number |
+| `1/4` | `:ratio` | exact fraction |
+| `0.5` | `:f64` | decimal; arithmetic with one gives one, `exact` makes a fraction |
+| `true` `false` | `:bool` | |
+| `"text"` | `:str` | |
+| `:name` | `:kw` | keyword |
 | `[ 1 2 3 ]` | `:Vec` | vector |
 | `{ :pitch 60 }` | `:Map` | keys and values in turn |
+| `#{ 60 64 67 }` | `:Set` | each value once, in no order |
 | `'( dup * )` | `:Quot` | quotation |
-| `error.name` | `:Error` | an error |
-| `ok` | `:Ok` | done, with nothing to give |
-| `nil` | `:Nil` | no value |
+| `error.name` | `:error` | an error |
+| `ok` | `:ok` | done, with nothing to give |
+| `nil` | `:nil` | no value |
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
 read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
@@ -44,6 +45,22 @@ Values never change. `conj`, `assoc`, `dissoc` and `pop-last` give a new vector 
 shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
 writes it and `+!` adds to it. `variable name` makes a named box and `constant` a named value.
 In collection words the collection lies deepest: `( vec i x -- vec' )`.
+
+### Sets
+
+A set's members are what may be a map's key: numbers, bools, strings and keywords. Like
+vectors and maps it never changes: each word gives a new one.
+
+| Word | |
+|---|---|
+| `#{ ... }`, `<set>`, `>set` | a set of the values, the empty one, a set of a vector's items |
+| `conj`, `disj` | with a member, without it |
+| `contains?`, `length` | is it in, how many |
+| `union`, `intersect`, `difference` | in either, in both, in the first only |
+| `subset?` | is all of the first in the second |
+| `members` | a vector of them, in no particular order |
+
+`map`, `filter` and `each` take vectors, so go through `members`: `s members sort '( . ) each`.
 
 ## Words and locals
 
@@ -73,19 +90,39 @@ with a header, and `curry` puts a value in front of what it takes:
 
 ## Types
 
-A type is written `:Name`. `type-of` gives a value's type as a keyword.
+Built-in types of single values have lowercase names (`i64`, `ratio`, `str`). Types that
+hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
+one by name.
 
 ### Structs
 
-    struct: :Note  pitch :Num  dur :Num ;
+    struct: Note  pitch num  dur num ;
     #Note{ 60 1/4 } .pitch .               \ 60
     #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}
 
-A field's kind is one of `:Num :Bool :Str :Kw :Vec :Map :Error :Any`.
+A field's kind is one of:
+
+| Kind | Holds |
+|---|---|
+| `i8 i16 i32 i64` | a whole number that fits in that many bits, signed |
+| `u4 u7 u8 u16 u32 u64` | one that is not negative and fits; `u7` is 0 to 127 |
+| `f32` `f64` | a decimal number |
+| `ratio` | a fraction |
+| `num` | any of the above |
+| `bool str kw error` | a value of that type |
+| `Vec Map Set Quot Box` | the same; what holds other things has a capital |
+| `any` | anything |
+
+A value is checked when it is stored: a number too big is `out of range`, another type is a
+`type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
+and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted either: an
+`f64` field wants `1.0`, a `ratio` field `1/1`. For now `f32` checks only the range.
+
+`x is u7` asks the same question without storing. It works with every kind above, `word nil ok` and your own types.
 
 ### Tagged unions
 
-    union: :Shape  circle :Num  square :Num  none ;
+    union: Shape  circle num  square num  none ;
 
 A variant has a value of a kind, or none. `Name.variant` makes one:
 `2 Shape.circle`, `Shape.none`. `match` takes a map from variants to quotations and runs the
@@ -103,7 +140,7 @@ matched.
 
 A definition's types are inferred as it is made; `type name` shows them:
 
-    : square dup * ;  type square          \ square ( :Num -- :Num )
+    : square dup * ;  type square          \ square ( num -- num )
 
 A definition that can never work is refused: `: bad "a" 1 + ;`. That covers struct fields,
 variants, the items of a vector when they are all of one kind, and quotations handed to
@@ -232,7 +269,7 @@ the mathematical words.
 
 ## Editing at the prompt
 
-`see name` prints the source of a word, `see :Name` of a struct or union. `edit name` opens
+`see name` prints the source of a word, `see Name` of a struct or union. `edit name` opens
 that source in `$VISUAL` or `$EDITOR` (else `vi`) and loads what you save; a new name starts
 from a template. With VS Code, use `EDITOR="code --wait"`.
 
