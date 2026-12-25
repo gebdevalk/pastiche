@@ -73,14 +73,6 @@ fn members(vm: *Vm) Error!void {
     try vm.push(.{ .vec = v });
 }
 
-/// ( set x -- set' )  without x
-fn disj(vm: *Vm) Error!void {
-    const x = try vm.pop();
-    const s = try pop(vm);
-    if (!vm_mod.isKey(x)) return error.TypeMismatch;
-    try vm.push(try value(vm, try s.remove(vm.a, x)));
-}
-
 /// ( a b -- set )  in either
 fn unionP(vm: *Vm) Error!void {
     const b = try pop(vm);
@@ -144,7 +136,6 @@ pub const words = [_]Entry{
     .{ "mark>set", markSet },
     .{ ">set", toSet },
     .{ "members", members },
-    .{ "disj", disj },
     .{ "union", unionP },
     .{ "intersect", intersect },
     .{ "difference", difference },
