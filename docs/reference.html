@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 16:43</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 17:27</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -179,7 +179,7 @@ Like vectors and maps it never changes: each word gives a new one.</p>
 <td>is it in, how many</td>
 </tr>
 <tr class="even">
-<td><code>union</code>, <code>intersect</code>,
+<td><code>concat</code>, <code>intersect</code>,
 <code>difference</code></td>
 <td>in either, in both, in the first only</td>
 </tr>
@@ -321,8 +321,8 @@ lies deepest.</p>
 <code>join</code> is for something else: it puts a separator between the
 strings of a vector.</p>
 <p><code>at</code> also tells whether the key was there,
-<code>assoc</code> replaces an item, and <code>union</code> goes with
-<code>intersect</code> and <code>difference</code>.</p>
+<code>assoc</code> replaces an item, and for sets <code>concat</code>
+goes with <code>intersect</code> and <code>difference</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
 :: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
@@ -333,8 +333,8 @@ strings of a vector.</p>
 time. A quotation reads the locals around it but cannot set them; share
 a box for that.</p>
 <p>A number, a keyword or an <code>error.name</code> cannot be a name,
-and what stands before the <code>|</code> of a quotation must be names.
-A definition that takes a built-in word's name is allowed, with a
+and what stands before the <code>=&gt;</code> of a quotation must be
+names. A definition that takes a built-in word's name is allowed, with a
 warning.</p>
 <p>A local may have the name of a built-in word; the word is then out of
 reach where the local is, and Pastiche warns where the local is
@@ -343,14 +343,14 @@ made.</p>
 <p><code>'( ... )</code> holds code back; <code>call</code> runs it, and
 <code>'word</code> is short for <code>'( word )</code>. A quotation
 reads the locals around it, with the value they had when it was made,
-and cannot set them. It names what it takes from the stack with a
-header, and <code>curry</code> puts a value in front of what it
+and cannot set them. Names before <code>=&gt;</code> take its inputs
+from the stack, and <code>curry</code> puts a value in front of what it
 takes:</p>
 <pre><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
-[ 1 2 3 ] &#39;( x | x x * ) map .
+[ 1 2 3 ] &#39;( x =&gt; x x * ) map .
 
 5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
-cond x 0 &gt; =&gt; &quot;+&quot; | x 0 &lt; =&gt; &quot;-&quot; | else =&gt; &quot;0&quot; end
+cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&gt; &quot;0&quot; end
 0 3 for i =&gt; i . end                      \ 0 1 2
 5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
 1 while dup 100 &lt; =&gt; 2 * end
@@ -373,13 +373,13 @@ hold other things have a capital: <code>Vec</code>, <code>Map</code>,
 keyword (<code>:i64</code>, <code>:Note</code>), and
 <code>x is Map</code> tests one by name.</p>
 <h3 id="structs">Structs</h3>
-<pre><code>struct: Note  pitch num  dur num ;
+<pre><code>struct Note  pitch num  dur num ;
 #Note{ 60 1/4 } .pitch .               \ 60
 #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}</code></pre>
 <p>A literal gives the fields by position, or by name in any order. A
 field may be left out of a named one if it has a default or is
 <code>any</code>, which gets <code>nil</code>:</p>
-<pre><code>struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+<pre><code>struct Tone  pitch u7  dur ratio = 1/4  tag any ;
 #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
 #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}</code></pre>
 <p>A default is one value, such as <code>1/4</code>, <code>:mf</code>,
@@ -430,7 +430,7 @@ names are not mixed with positions.</p>
 <tr class="odd">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
-<code>struct: Cue at i64 note Note ;</code>; declaring the name again
+<code>struct Cue at i64 note Note ;</code>; declaring the name again
 does not change what the field takes</td>
 </tr>
 </tbody>
@@ -445,9 +445,9 @@ now <code>f32</code> checks only the range.</p>
 <p><code>x is u7</code> asks the same question without storing. It works
 with every kind above, <code>word nil ok</code> and your own types.</p>
 <h3 id="tagged-unions">Tagged unions</h3>
-<pre><code>union: Shape  circle num  square num  none ;</code></pre>
+<pre><code>union Shape  circle num  square num  none ;</code></pre>
 <p>A variant's kind may be the union itself, which makes trees:
-<code>union: Tree leaf num node Tree ;</code>. Variants are written
+<code>union Tree leaf num node Tree ;</code>. Variants are written
 without a capital; a capitalised word that is no type is refused. A
 variant that looks like a misspelled kind of the one before it
 (<code>note strr</code>) is accepted with a warning that says where.</p>

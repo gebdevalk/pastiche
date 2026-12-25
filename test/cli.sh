@@ -171,10 +171,10 @@ piped in 'lsp: formatting' 0 '"newText"' "$pstc" lsp
 check 'lsp runs nothing of what it reads' 1 '' test -e ran-by-lsp
 
 # a variant that looks like a misspelled kind: warned about, with where
-printf 'union: E\n  note strr ;\n"ran" print cr\n' >warn.pstc
+printf 'union E\n  note strr ;\n"ran" print cr\n' >warn.pstc
 check 'a warning says where' 0 'warn.pstc:2:8: warning: `strr`' "$pstc" warn.pstc
 {
-    message '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"$doc"'","text":"union: E\n  note strr ;\n"}}}'
+    message '{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"'"$doc"'","text":"union E\n  note strr ;\n"}}}'
     message '{"jsonrpc":"2.0","method":"exit"}'
 } >warnin
 piped warnin 'lsp: a warning' 1 '"start":{"line":1,"character":7},"end":{"line":1,"character":11}},"severity":2' "$pstc" lsp

@@ -143,8 +143,8 @@ const immediates = [_]Entry{
     .{ "{", openMap },
     .{ "#{", openSet },
     .{ "}", closeCurly },
-    .{ "struct:", structP },
-    .{ "union:", unionP },
+    .{ "struct", structP },
+    .{ "union", unionP },
     .{ "see", edit.see },
     .{ "edit", edit.edit },
     .{ "save", edit.save },
@@ -190,11 +190,11 @@ fn openSet(vm: *Vm) Error!void {
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
-/// the `:Name` after `struct:` or `union:`, without its colon
+/// the `:Name` after `struct` or `union`, without its colon
 fn typeWritten(vm: *Vm) Error![]const u8 {
     const written = try vm.nextWordToken();
     if (!std.ascii.isUpper(written[0])) {
-        vm.err_token = "a type of your own has a capital, as in struct: Note";
+        vm.err_token = "a type of your own has a capital, as in struct Note";
         return error.Syntax;
     }
     for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer" }) |taken| {
@@ -280,7 +280,7 @@ fn kindLike(vm: *Vm, word: []const u8) ?[]const u8 {
     }
     return null;
 }
-/// `union: Name  variant kind  bare ... ;`: declare a tagged union, and the word
+/// `union Name  variant kind  bare ... ;`: declare a tagged union, and the word
 /// `Name.variant` that makes each one
 fn unionP(vm: *Vm) Error!void {
     const records = vm_mod.records;
@@ -354,7 +354,7 @@ fn variantP(vm: *Vm) Error!void {
     r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
     try vm.push(.{ .record = r });
 }
-/// `struct: Name  field kind ... ;`: declare a struct, and `.field` for each field
+/// `struct Name  field kind ... ;`: declare a struct, and `.field` for each field
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;

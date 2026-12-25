@@ -62,7 +62,7 @@ vectors and maps it never changes: each word gives a new one.
 | `#{ ... }`, `<set>`, `>set` | a set of the values, the empty one, a set of a vector's items |
 | `add`, `remove` | with a member, without it |
 | `has?`, `length` | is it in, how many |
-| `union`, `intersect`, `difference` | in either, in both, in the first only |
+| `concat`, `intersect`, `difference` | in either, in both, in the first only |
 | `subset?` | is all of the first in the second |
 | `members` | a vector of them, in no particular order |
 
@@ -108,8 +108,8 @@ Five words do what fits the collection they are given. The collection lies deepe
 and `concat` work on strings too: a part of one, and two joined. `join` is for something
 else: it puts a separator between the strings of a vector.
 
-`at` also tells whether the key was there, `assoc` replaces an item, and `union` goes with
-`intersect` and `difference`.
+`at` also tells whether the key was there, `assoc` replaces an item, and for sets `concat`
+goes with `intersect` and `difference`.
 
 ## Words and locals
 
@@ -121,7 +121,7 @@ else: it puts a separator between the strings of a vector.
 `:: name ( a b -- c )` names the inputs, and `x to name` sets a local inside a word, making it the
 first time. A quotation reads the locals around it but cannot set them; share a box for that.
 
-A number, a keyword or an `error.name` cannot be a name, and what stands before the `|` of a
+A number, a keyword or an `error.name` cannot be a name, and what stands before the `=>` of a
 quotation must be names. A definition that takes a built-in word's name is allowed, with a
 warning.
 
@@ -131,14 +131,14 @@ is, and Pastiche warns where the local is made.
 ## Quotations and control
 
 `'( ... )` holds code back; `call` runs it, and `'word` is short for `'( word )`. A quotation reads the locals around it, with the
-value they had when it was made, and cannot set them. It names what it takes from the stack
-with a header, and `curry` puts a value in front of what it takes:
+value they had when it was made, and cannot set them. Names before `=>` take
+its inputs from the stack, and `curry` puts a value in front of what it takes:
 
     :: scale ( v k -- v' )  v '( k * ) map ;
-    [ 1 2 3 ] '( x | x x * ) map .
+    [ 1 2 3 ] '( x => x x * ) map .
 
     5 0 > if "yes" else "no" end print
-    cond x 0 > => "+" | x 0 < => "-" | else => "0" end
+    cond when x 0 > => "+" when x 0 < => "-" else => "0" end
     0 3 for i => i . end                      \ 0 1 2
     5 0 -1 +for i => i . end                  \ 5 4 3 2 1
     1 while dup 100 < => 2 * end
@@ -157,14 +157,14 @@ one by name.
 
 ### Structs
 
-    struct: Note  pitch num  dur num ;
+    struct Note  pitch num  dur num ;
     #Note{ 60 1/4 } .pitch .               \ 60
     #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}
 
 A literal gives the fields by position, or by name in any order. A field may be left out of
 a named one if it has a default or is `any`, which gets `nil`:
 
-    struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+    struct Tone  pitch u7  dur ratio = 1/4  tag any ;
     #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
     #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}
 
@@ -184,7 +184,7 @@ A field's kind is one of:
 | `bool str kw error` | a value of that type |
 | `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
 | `any` | anything |
-| the name of a struct or union | a value of that type, as in `struct: Cue at i64 note Note ;`; declaring the name again does not change what the field takes |
+| the name of a struct or union | a value of that type, as in `struct Cue at i64 note Note ;`; declaring the name again does not change what the field takes |
 
 A value is checked when it is stored: a number too big is `out of range`, another type is a
 `type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
@@ -195,9 +195,9 @@ and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted
 
 ### Tagged unions
 
-    union: Shape  circle num  square num  none ;
+    union Shape  circle num  square num  none ;
 
-A variant's kind may be the union itself, which makes trees: `union: Tree leaf num node Tree ;`.
+A variant's kind may be the union itself, which makes trees: `union Tree leaf num node Tree ;`.
 Variants are written without a capital; a capitalised word that is no type is refused. A
 variant that looks like a misspelled kind of the one before it (`note strr`) is accepted with
 a warning that says where.

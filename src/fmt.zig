@@ -56,7 +56,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.kind = if (in_data) .data_open else .open;
                 } else if (is(w, &.{ "]", "}", ")" })) {
                     p.kind = .close;
-                } else if (!in_data and is(w, &.{ ":", "::", "struct:", "union:" })) {
+                } else if (!in_data and is(w, &.{ ":", "::", "struct", "union" })) {
                     p.kind = .define;
                 } else if (!in_data and is(w, &.{ "match", "cond" })) {
                     p.kind = .arms_open;
@@ -66,7 +66,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.kind = .block_else;
                 } else if (!in_data and std.mem.eql(u8, w, "end")) {
                     p.kind = .block_end;
-                } else if (!in_data and is(w, &.{ "=>", "|" })) {
+                } else if (!in_data and is(w, &.{ "=>", "when" })) {
                     p.kind = .arrow;
                 } else if (!in_data and std.mem.eql(u8, w, ";")) {
                     p.kind = .semicolon;
@@ -177,9 +177,13 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
                     if (!frame.armed) continue;
                     // the line that starts an arm stands at the arm's own place
                     // an arrow after `for` or `while` is theirs, not an arm's
+                    // and one inside brackets is a quotation's
+                    var inside_brackets: usize = 0;
                     const starts = !ends and !divides and at == height - 1 and for (here) |p| {
                         if (p.kind == .block_open or p.kind == .arms_open) break false;
-                        if (p.kind == .arrow) break true;
+                        if (p.kind == .open) inside_brackets += 1;
+                        if (p.kind == .close) inside_brackets -|= 1;
+                        if (p.kind == .arrow and inside_brackets == 0) break true;
                     } else false;
                     if (!starts) depth += 1;
                 }
@@ -236,13 +240,14 @@ test "blocks indent what is inside them" {
         \\    end
         \\    match
         \\        :a v =>
+        \\            v '( x => x ) map
         \\            0 v for i =>
         \\                i
         \\            end
         \\    end
         \\    cond
-        \\        true => 1
-        \\        | else => 2
+        \\        when true => 1
+        \\        else => 2
         \\    end ;
         \\
     ;
