@@ -1751,3 +1751,11 @@ test "ratios run as machine code, to the same results and errors" {
     try expectErr(error.OutOfRange, ": sq ( num -- num ) dup * ; 1/3 sq . 1/9223372036854775807 sq .");
 }
 
+test "a ratio with a part beyond 32 bits is left to the interpreter" {
+    try expectOut("4611686014132420609/1 2147483647/1 2147483648/1 ",
+        \\: a ( num num -- num ) + ; : sq ( num -- num ) dup * ;
+        \\2147483647/1 sq . 2147483646/1 1 a . 2147483647/1 1 a .
+    );
+    try expectOut("4/1 [3/2 5/2] ", ": k ( [num] -- [num] num ) '(1 +) map dup sum ; [ 1/2 3/2 ] k . .");
+}
+

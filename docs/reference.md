@@ -273,9 +273,9 @@ large, the interpreter runs the code again from the start, and no box has been w
 
 A word is compiled for the kinds of the first values it is given. Given others later, such as
 decimals where it first had whole numbers, it is interpreted.
-A ratio is as exact as ever, and stays interpreted where it is held in a box, a vector or a
-struct, captured by a quotation, named outside a definition or mixed with a decimal. So is a comparison of a whole
-number with a decimal, which is exact.
+A ratio is compiled while its numerator and denominator each fit in 32 bits. A larger one,
+or a result that grows larger, is left to the interpreter, which has 64 bits for each: the
+results are the same, only slower. So is a ratio mixed with a decimal.
 
 A struct that is built, read with `.field` and dropped is never made: its fields are held as
 locals are, and checked as the struct checks them.

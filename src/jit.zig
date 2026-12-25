@@ -43,8 +43,6 @@ const max_taken = 4;
 /// calls deep before the interpreter takes over, which allows more
 const max_depth = 20_000;
 const stack_len = 64 * 1024;
-/// from a slot to where its denominator is, when it holds a ratio
-const den = stack_len;
 const max_units = 64;
 /// room for the machine stack of native code, which sets how deep it may call
 const stack_bytes = 3 << 20;
@@ -53,8 +51,9 @@ const max_hidden = 48;
 /// refs from here up are things known while compiling, below it cells of boxes
 const first_object = 128;
 
-/// What a slot holds: a whole number, a flag, a decimal or a ratio. A ratio's numerator
-/// is in the slot and its denominator `den` slots above.
+/// What a slot holds: a whole number, a flag, a decimal or a ratio. A ratio is its
+/// numerator in the low 32 bits and its denominator in the high ones; one with a larger
+/// part is left to the interpreter.
 const Ty = enum(u2) { num, flag, float, ratio };
 /// The kinds of some slots, two bits to each.
 const Kinds = u128;
@@ -75,8 +74,19 @@ fn tyOf(v: Value) ?Ty {
         .int => .num,
         .boolean => .flag,
         .float => .float,
+        .rat => |r| if (pack(r) != null) .ratio else null,
         else => null,
     };
+}
+/// A ratio in one word, if both its parts are small enough.
+fn pack(r: rational.Rat) ?i64 {
+    const num = std.math.cast(i32, r.num) orelse return null;
+    const under = std.math.cast(i32, r.den) orelse return null;
+    return @bitCast(@as(u64, @as(u32, @bitCast(under))) << 32 | @as(u32, @bitCast(num)));
+}
+/// Is it a ratio too large for native code?
+fn wide(v: Value) bool {
+    return v == .rat and pack(v.rat) == null;
 }
 
 const Trampoline = *const fn ([*]i64, [*]i64, u64, [*]const u8) callconv(.c) u64;
@@ -167,7 +177,11 @@ pub fn call(vm: *Vm, w: *Word) bool {
         .untried => {
             unit = compile(vm, w) catch null orelse {
                 // too few values yet to know their kinds: ask again next time
-                if (vm.stack.items.len != 0) w.jit = .{ .never = code };
+                const items = vm.stack.items;
+                const large = for (items[items.len -| max_slots..]) |v| {
+                    if (wide(v)) break true;
+                } else false;
+                if (items.len != 0 and !large) w.jit = .{ .never = code };
                 return false;
             };
             w.jit = .{ .unit = unit };
@@ -203,10 +217,6 @@ pub fn call(vm: *Vm, w: *Word) bool {
             slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(items.ptr));
             slots[vec_at + 2 * nvec + 1] = @intCast(items.len);
             nvec += 1;
-        } else if (tyAt(unit.in, i) == .ratio) {
-            if (v != .rat) return false;
-            slots[i] = v.rat.num;
-            slots[den + i] = v.rat.den;
         } else slots[i] = raw(v, tyAt(unit.in, i)) orelse return false;
     }
     const depth = @min(unit.depth, vm.frames.capacity - vm.frames.items.len);
@@ -217,10 +227,7 @@ pub fn call(vm: *Vm, w: *Word) bool {
     }
     for (held[0..ncells], 0..) |box, k| box.* = value(slots[unit.nout + k], tyAt(unit.cells, k));
     stack.items.len = base + unit.nout;
-    for (stack.items[base..], 0..) |*v, i| v.* = if (tyAt(unit.out, i) == .ratio)
-        .{ .rat = .{ .num = slots[i], .den = slots[den + i] } }
-    else
-        value(slots[i], tyAt(unit.out, i));
+    for (stack.items[base..], 0..) |*v, i| v.* = value(slots[i], tyAt(unit.out, i));
     return true;
 }
 
@@ -231,6 +238,7 @@ fn raw(v: Value, ty: Ty) ?i64 {
         .int => |x| x,
         .boolean => |x| @intFromBool(x),
         .float => |x| @bitCast(x),
+        .rat => |r| pack(r).?,
         else => unreachable,
     };
 }
@@ -240,8 +248,7 @@ fn value(x: i64, ty: Ty) Value {
         .num => .{ .int = x },
         .flag => .{ .boolean = x != 0 },
         .float => .{ .float = @bitCast(x) },
-        // two words, and never found where only one is kept
-        .ratio => unreachable,
+        .ratio => .{ .rat = .{ .num = @as(i32, @truncate(x)), .den = x >> 32 } },
     };
 }
 
@@ -267,8 +274,7 @@ fn exact(comptime op: Exact) *const fn (i64, i64, i64, i64, [*]i64) callconv(.c)
                 .make => rational.make(an, bn),
                 .lt => unreachable,
             }) catch return 1;
-            out[0] = r.num;
-            out[den] = r.den;
+            out[0] = pack(r) orelse return 1;
             return 0;
         }
     }.f;
@@ -324,7 +330,7 @@ const Each = struct {
         var in = flags;
         for (captured, given..) |v, i| in = with(in, i, tyOf(v) orelse return null);
         const unit = try quote(vm, q.quot.code, @intCast(nin), in, items) orelse return null;
-        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, 2 * stack_len);
+        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
         return .{ .unit = unit, .slots = vm.jit_stack, .captured = captured, .given = given };
     }
 
@@ -402,9 +408,10 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
             const in = try unpack(a, top[0].vec, &ty) orelse return false;
             var start = tyOf(top[1]) orelse return false;
             var acc = raw(top[1], start).?;
-            if (start == .num and ty == .float and in.len != 0 and top[2] == .quot and top[2].quot.curried.len == 0 and plainSum(vm, top[2].quot.code)) {
-                start = .float;
-                acc = @bitCast(@as(f64, @floatFromInt(acc)));
+            const whole = acc;
+            if (start == .num and (ty == .float or ty == .ratio) and in.len != 0 and top[2] == .quot and top[2].quot.curried.len == 0 and plainSum(vm, top[2].quot.code)) {
+                start = ty;
+                acc = if (ty == .float) @bitCast(@as(f64, @floatFromInt(whole))) else pack(.{ .num = whole, .den = 1 }) orelse return false;
             }
             const each = try Each.init(vm, top[2], 2, with(with(0, 0, start), 1, ty), in.len) orelse return false;
             // what it leaves is what it is given next
@@ -526,7 +533,7 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     try c.all();
     const memory = try c.install() orelse return false;
     defer _ = std.os.linux.munmap(memory.ptr, memory.len);
-    if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, 2 * stack_len);
+    if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
 
     const slots = vm.jit_stack;
     const m = root.ncells;
@@ -772,8 +779,6 @@ const Compiler = struct {
         local_known: u32 = 0,
         local_flags: Kinds = 0,
         local_box: [max_names]u8 = @splat(0),
-        /// where the denominator of a local that holds a ratio is kept
-        dens: [max_names]?u32 = @splat(null),
         nlocals: u32,
         /// words of the frame: those known at the start, and then the hidden ones
         frame: u32,
@@ -806,8 +811,6 @@ const Compiler = struct {
     fn push(b: *Body, ty: Ty) Failed!u32 {
         const s = &b.now.?;
         if (s.depth == max_slots) return error.No;
-        // a block's results and names are one word each
-        if (ty == .ratio) if (b.root) |r| if (r.region) return error.No;
         const d = s.depth;
         s.kinds = with(s.kinds, d, ty);
         s.boxes[d] = 0;
@@ -841,27 +844,31 @@ const Compiler = struct {
     }
 
     /// Copy what is in one slot to another.
-    fn move(c: *Compiler, from: u32, to: u32, ty: Ty) Failed!void {
+    fn move(c: *Compiler, from: u32, to: u32) Failed!void {
         try c.load(from);
         try c.store(to);
-        if (ty != .ratio) return;
-        try c.load(den + from);
-        try c.store(den + to);
     }
 
-    fn denOf(b: *Body, k: u32) Failed!u32 {
-        if (b.dens[k] == null) b.dens[k] = try hidden(b);
-        return b.dens[k].?;
-    }
-
-    /// Call an exact operation on two numbers, its result at slot `d`. The second is
-    /// taken as a whole number's numerator for `make`.
+    /// Call an exact operation on two numbers, its result at slot `d`. For `make` the
+    /// two are the parts of one.
     fn callExact(c: *Compiler, op: Exact, x: Item, y: Item, d: u32) Failed!void {
-        // mov rdi, rsi, rdx, rcx: each from a slot, or 1 under a whole number
-        try c.slot(&.{ 0x48, 0x8b, 0xbb }, x.d);
-        if (x.ty == .ratio) try c.slot(&.{ 0x48, 0x8b, 0xb3 }, den + x.d) else try c.bytes(&.{ 0x48, 0xc7, 0xc6, 1, 0, 0, 0 });
-        try c.slot(&.{ 0x48, 0x8b, 0x93 }, y.d);
-        if (y.ty == .ratio) try c.slot(&.{ 0x48, 0x8b, 0x8b }, den + y.d) else try c.bytes(&.{ 0x48, 0xc7, 0xc1, 1, 0, 0, 0 });
+        // into rdi, rsi and rdx, rcx: the halves of a ratio, or a whole number over 1
+        if (x.ty == .ratio) {
+            try c.slot(&.{ 0x48, 0x63, 0xbb }, x.d); // movsxd rdi, [x]
+            try c.bytes(&.{ 0x48, 0x63, 0xb3 }); // movsxd rsi, [x+4]
+            try c.imm32(@as(i64, x.d) * 8 + 4);
+        } else {
+            try c.slot(&.{ 0x48, 0x8b, 0xbb }, x.d);
+            try c.bytes(&.{ 0x48, 0xc7, 0xc6, 1, 0, 0, 0 });
+        }
+        if (y.ty == .ratio) {
+            try c.slot(&.{ 0x48, 0x63, 0x93 }, y.d); // movsxd rdx, [y]
+            try c.bytes(&.{ 0x48, 0x63, 0x8b }); // movsxd rcx, [y+4]
+            try c.imm32(@as(i64, y.d) * 8 + 4);
+        } else {
+            try c.slot(&.{ 0x48, 0x8b, 0x93 }, y.d);
+            try c.bytes(&.{ 0x48, 0xc7, 0xc1, 1, 0, 0, 0 });
+        }
         try c.slot(&.{ 0x4c, 0x8d, 0x83 }, d); // lea r8, [rbx+d]
         // the machine stack, set as Zig expects it
         try c.bytes(&.{ 0x49, 0x89, 0xe7, 0x48, 0x83, 0xe4, 0xf0 }); // mov r15, rsp; and rsp, -16
@@ -966,12 +973,20 @@ const Compiler = struct {
                     const d = try push(b, .flag);
                     if (p == .lt) return c.callExact(.lt, x, y, d);
                     // in lowest terms, equal numbers are written the same
-                    try c.load(x.d);
-                    try c.slot(&.{ 0x48, 0x3b, 0x83 }, y.d); // cmp rax, [y]
-                    try c.bytes(&.{ 0x0f, 0x94, 0xc1 }); // sete cl
-                    if (x.ty == .ratio) try c.load(den + x.d) else try c.constant(1);
-                    if (y.ty == .ratio) try c.slot(&.{ 0x48, 0x3b, 0x83 }, den + y.d) else try c.bytes(&.{ 0x48, 0x83, 0xf8, 0x01 });
-                    try c.bytes(&.{ 0x0f, 0x94, 0xc0, 0x20, 0xc8, 0x0f, 0xb6, 0xc0 }); // sete al; and al, cl; movzx
+                    if (x.ty == y.ty) {
+                        try c.load(x.d);
+                        try c.slot(&.{ 0x48, 0x3b, 0x83 }, y.d); // cmp rax, [y]
+                        try c.bytes(&.{ 0x0f, 0x94, 0xc0 }); // sete al
+                    } else {
+                        const r = if (x.ty == .ratio) x else y;
+                        const n = if (x.ty == .ratio) y else x;
+                        try c.slot(&.{ 0x48, 0x63, 0x83 }, r.d); // movsxd rax, [r]
+                        try c.slot(&.{ 0x48, 0x3b, 0x83 }, n.d); // cmp rax, [n]
+                        try c.bytes(&.{ 0x0f, 0x94, 0xc1, 0x83, 0xbb }); // sete cl; cmp dword [r+4], 1
+                        try c.imm32(@as(i64, r.d) * 8 + 4);
+                        try c.bytes(&.{ 0x01, 0x0f, 0x94, 0xc0, 0x20, 0xc8 }); // sete al; and al, cl
+                    }
+                    try c.bytes(&.{ 0x0f, 0xb6, 0xc0 }); // movzx
                     return c.store(d);
                 }
                 // a whole number and a decimal are compared exactly, which is left to the
@@ -1031,7 +1046,7 @@ const Compiler = struct {
             .dup => {
                 const x = try pop(b);
                 _ = try again(b, x);
-                try c.move(x.d, try again(b, x), x.ty);
+                try c.move(x.d, try again(b, x));
             },
             .drop => {
                 const x = try pop(b);
@@ -1041,21 +1056,16 @@ const Compiler = struct {
             .swap => {
                 const y = try pop(b);
                 const x = try pop(b);
-                const wide: u32 = if (x.ty == .ratio or y.ty == .ratio) 2 else 1;
-                for (0..wide) |half| {
-                    const up: u32 = @intCast(half * den);
-                    try c.load(up + x.d);
-                    try c.slot(&.{ 0x48, 0x8b, 0x8b }, up + y.d);
-                    try c.store(up + y.d);
-                    try c.slot(&.{ 0x48, 0x89, 0x8b }, up + x.d); // mov [x], rcx
-                }
+                try c.load(x.d);
+                try c.slot(&.{ 0x48, 0x8b, 0x8b }, y.d);
+                try c.store(y.d);
+                try c.slot(&.{ 0x48, 0x89, 0x8b }, x.d); // mov [x], rcx
                 _ = try again(b, y);
                 _ = try again(b, x);
             },
             .curry => {
                 const q = try c.popQuote(b);
                 const x = try popValue(b);
-                if (x.ty == .ratio) return error.No;
                 const at = try hidden(b);
                 try c.load(x.d);
                 try c.storeLocal(at);
@@ -1073,7 +1083,7 @@ const Compiler = struct {
                 const x = try pop(b);
                 _ = try again(b, x);
                 _ = try again(b, y);
-                try c.move(x.d, try again(b, x), x.ty);
+                try c.move(x.d, try again(b, x));
             },
             .fetch => {
                 const box = try pop(b);
@@ -1160,8 +1170,9 @@ const Compiler = struct {
     /// May a field of this kind hold what is in rax, of kind `ty`?
     fn check(c: *Compiler, k: records.FieldKind, ty: Ty) Failed!void {
         switch (k) {
-            .any => if (ty == .ratio) return error.No,
-            .num => if (ty == .flag or ty == .ratio) return error.No,
+            .any => {},
+            .ratio => if (ty != .ratio) return error.No,
+            .num => if (ty == .flag) return error.No,
             .bool => if (ty != .flag) return error.No,
             .f64 => if (ty != .float) return error.No,
             .i64 => if (ty != .num) return error.No,
@@ -1331,7 +1342,6 @@ const Compiler = struct {
             .fold => {
                 const q = try c.popQuote(b);
                 const init = try popValue(b);
-                if (init.ty == .ratio) return error.No;
                 const s = try c.popStream(b);
                 try c.loop(b, s, .{ .quote = q, .init = init });
             },
@@ -1353,7 +1363,7 @@ const Compiler = struct {
     /// What a quotation given an `x` probably leaves. Verified like any other guess.
     fn guess(c: *Compiler, code: *const Code, x: Ty) Ty {
         if (c.leavesFlag(code, 0)) return .flag;
-        return if (writesDecimal(code)) .float else x;
+        return if (writesDecimal(code)) .float else if (c.writesRatio(code)) .ratio else x;
     }
 
     fn writesDecimal(code: *const Code) bool {
@@ -1427,11 +1437,20 @@ const Compiler = struct {
         var seen: ?u32 = null;
         if (fold) |f| {
             acc_ty = f.init.ty;
-            if (acc_ty == .num and reaching == .float and f.quote.caps.len == 0 and plainSum(c.vm, f.quote.code)) {
-                acc_ty = .float;
+            if (acc_ty == .num and (reaching == .float or reaching == .ratio) and f.quote.caps.len == 0 and plainSum(c.vm, f.quote.code)) {
+                acc_ty = reaching;
                 seen = try hidden(b);
-                try c.float(f.init, 0);
-                try c.slot(&.{ 0xf2, 0x0f, 0x11, 0x84, 0x24 }, acc); // movsd [rsp+acc], xmm0
+                if (reaching == .float) {
+                    try c.float(f.init, 0);
+                    try c.slot(&.{ 0xf2, 0x0f, 0x11, 0x84, 0x24 }, acc); // movsd [rsp+acc], xmm0
+                } else {
+                    // over 1, if it fits
+                    try c.slot(&.{ 0x48, 0x63, 0x83 }, f.init.d); // movsxd rax, [d]
+                    try c.slot(&.{ 0x48, 0x3b, 0x83 }, f.init.d); // cmp rax, [d]
+                    try c.bail(&.{ 0x0f, 0x85 }); // jnz
+                    try c.bytes(&.{ 0x89, 0xc0, 0x48, 0x0f, 0xba, 0xe8, 0x20 }); // mov eax, eax; bts rax, 32
+                    try c.storeLocal(acc);
+                }
                 try c.constant(0);
                 try c.storeLocal(seen.?);
             } else {
@@ -1536,17 +1555,10 @@ const Compiler = struct {
 
     fn literal(c: *Compiler, b: *Body, v: Value) Failed!void {
         switch (v) {
-            .int, .boolean, .float => {
-                const ty = tyOf(v).?;
+            .int, .boolean, .float, .rat => {
+                const ty = tyOf(v) orelse return error.No;
                 try c.constant(raw(v, ty).?);
                 try c.store(try push(b, ty));
-            },
-            .rat => |r| {
-                const d = try push(b, .ratio);
-                try c.constant(r.num);
-                try c.store(d);
-                try c.constant(r.den);
-                try c.store(den + d);
             },
             // what a struct literal says of itself
             .record => |r| try c.pushObject(b, .{ .spec = r }),
@@ -1738,9 +1750,6 @@ const Compiler = struct {
                     if (b.local_box[k] != 0) continue;
                     try c.loadLocal(k);
                     try c.store(d);
-                    if (tyAt(b.local_flags, k) != .ratio) continue;
-                    try c.loadLocal(try denOf(&b, k));
-                    try c.store(den + d);
                 },
                 .local_set => |to| {
                     const k = try local(&b, to);
@@ -1753,9 +1762,6 @@ const Compiler = struct {
                     if (v.box != 0) continue;
                     try c.load(v.d);
                     try c.storeLocal(k);
-                    if (v.ty != .ratio) continue;
-                    try c.load(den + v.d);
-                    try c.storeLocal(try denOf(&b, k));
                 },
                 .jump => |n| {
                     try c.goTo(&b, &.{0xe9}, i + 1 + n);
@@ -1839,10 +1845,6 @@ const Compiler = struct {
             for (end.boxes[0..end.depth]) |box| if (box != 0) return error.No;
             // results of other kinds than were assumed: note them, and compile again
             if (end.nmarks != 0) return error.No;
-            // what runs a quotation takes one word from it
-            if (root == null and c.jobs.items[j].word == null) {
-                for (0..end.depth) |d| if (tyAt(end.kinds, d) == .ratio) return error.No;
-            }
             c.jobs.items[j].out = end.kinds & lowest(end.depth);
             c.jobs.items[j].local_flags = b.local_flags;
             try c.leave(&b, end.depth);
@@ -1949,7 +1951,7 @@ const Compiler = struct {
             .deps = try vm.a.dupe(Dep, c.deps.items),
             .memory = memory,
         };
-        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, 2 * stack_len);
+        if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
         return u;
     }
 
@@ -1999,8 +2001,7 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
     var boxes: u64 = 0;
     var root: Root = .{ .region = false };
     for (items[items.len - nin ..], 0..) |v, i| switch (v) {
-        .int, .boolean, .float => in = with(in, i, tyOf(v).?),
-        .rat => in = with(in, i, .ratio),
+        .int, .boolean, .float, .rat => in = with(in, i, tyOf(v) orelse return null),
         .vec => |x| {
             root.vecs |= @as(u64, 1) << @intCast(i);
             if (x.len != 0) root.vec_flags = with(root.vec_flags, i, tyOf(x.get(0)) orelse return null);
