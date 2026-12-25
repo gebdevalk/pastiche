@@ -176,6 +176,23 @@ printf 'c-function sys "" "system" ( str -- i32 ) "touch %s/ran-by-project" sys 
 (cd evil && check 'a project file cannot call C' 1 'only describes' "$pstc" run)
 check 'and did not' 1 '' test -e ran-by-project
 
+# a dependency edited in place is said, and is not built into a program
+"$pstc" new lib3 >/dev/null
+echo ': pin ( -- s ) "pinned" ;' >lib3/src/pinned.pstc
+rm lib3/src/main.pstc lib3/src/greet.pstc
+git -C lib3 init -q && git -C lib3 add . && git -C lib3 -c user.name=t -c user.email=t@example.invalid commit -qm x
+rev=$(git -C lib3 rev-parse HEAD)
+"$pstc" new holder >/dev/null
+cd holder || exit 1
+printf '{ :name "holder" :deps [ { :name "lib3" :git "%s/lib3" :rev "%s" } ] }\n' "$dir" "$rev" >project.pstc
+printf 'use: pinned\n: main pin print cr ;\n' >src/main.pstc
+"$pstc" fetch >/dev/null
+check 'an unedited dependency' 0 'pinned' "$pstc" run
+echo ': pin ( -- s ) "edited" ;' >deps/lib3/src/pinned.pstc
+check 'an edited dependency is said' 0 'has been edited' "$pstc" run
+check 'and is not built in' 1 'has been edited' "$pstc" build
+cd ..
+
 # projects that use one another share no module twice
 mkdir -p ring/a/src ring/b/src
 echo '{ :name "a" :deps [ { :name "b" :path "../b" } ] }' >ring/a/project.pstc

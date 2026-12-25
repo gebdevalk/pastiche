@@ -1385,3 +1385,19 @@ test "a union may hold itself" {
     try expectOut("1 ", tree ++ ": depth ( t -- n ) { :leaf '( drop 0 ) :node '( depth 1+ ) } match ; 1 Tree.leaf Tree.node depth .");
     try expectErr(error.TypeMismatch, tree ++ "5 Tree.node");
 }
+
+test "a misspelled type in a union is refused" {
+    try expectErr(error.UnknownWord, "struct: Note x i64 ; union: E note Nte ;");
+    try expectErr(error.UnknownWord, "union: E Nte ;");
+}
+
+test "a field keeps the type it was declared with" {
+    const old = "struct: N x i64 ; struct: W n N ; ";
+    try expectErr(error.TypeMismatch, old ++ "struct: N y str ; #W{ #N{ \"a\" } }");
+    // the old values still fit, and so does a declaration that says the same again
+    try expectOut("1 2 ", old ++ "#N{ 1 } to v struct: N y str ; #W{ v } .n .x . struct: N x i64 ; #W{ #N{ 2 } } .n .x .");
+    try expectErr(error.TypeMismatch, "struct: N x i64 ; union: E one N ; struct: N x str ; #N{ \"a\" } E.one");
+    try expectErr(error.TypeMismatch, "union: T leaf num node T ; 1 T.leaf to v union: T leaf str node T ; v T.node");
+    // copied to another thread the check is the same
+    try expectOut("3 ", old ++ "self to me '( parent #W{ #N{ 3 } } send ) thread receive .n .x . wait");
+}

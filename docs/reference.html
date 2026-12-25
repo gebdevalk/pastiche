@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 13:11</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 13:36</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -405,7 +405,8 @@ keyword (<code>:i64</code>, <code>:Note</code>), and
 <tr class="odd">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
-<code>struct: Cue at i64 note Note ;</code></td>
+<code>struct: Cue at i64 note Note ;</code>; declaring the name again
+does not change what the field takes</td>
 </tr>
 </tbody>
 </table>
@@ -420,6 +421,9 @@ now <code>f32</code> checks only the range.</p>
 with every kind above, <code>word nil ok</code> and your own types.</p>
 <h3 id="tagged-unions">Tagged unions</h3>
 <pre><code>union: Shape  circle num  square num  none ;</code></pre>
+<p>A variant's kind may be the union itself, which makes trees:
+<code>union: Tree leaf num node Tree ;</code>. Variants are written
+without a capital; a capitalised word that is no type is refused.</p>
 <p>A variant has a value of a kind, or none. <code>Name.variant</code>
 makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match</code> takes a map from variants to quotations and runs the

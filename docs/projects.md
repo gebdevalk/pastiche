@@ -66,7 +66,8 @@ A dependency is another project: a folder, or a git repository at one commit.
 
 `pastiche fetch` clones into `deps/` and checks out the commit. The commit is written in
 full, so what is built does not change under you; to move on, write the new one and fetch
-again. What a dependency depends on comes with it, and two different dependencies of one
+again. A file edited or added under `deps/` is used as it is, with a warning, and `build`
+refuses it. What a dependency depends on comes with it, and two different dependencies of one
 name are an error. Their code runs as your program does: use what you trust.
 
 ## A program that runs by itself

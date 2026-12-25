@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html" aria-current="page">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 13:11</p>
+<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 13:36</p>
 <h1 id="projects-in-pastiche">Projects in Pastiche</h1>
 <h2 id="install">Install</h2>
 <p>From a copy of the source, with Zig 0.16.0:</p>
@@ -120,10 +120,11 @@ commit.</p>
           { :name &quot;drums&quot; :path &quot;../drums&quot; } ] }</code></pre>
 <p><code>pastiche fetch</code> clones into <code>deps/</code> and checks
 out the commit. The commit is written in full, so what is built does not
-change under you; to move on, write the new one and fetch again. What a
-dependency depends on comes with it, and two different dependencies of
-one name are an error. Their code runs as your program does: use what
-you trust.</p>
+change under you; to move on, write the new one and fetch again. A file
+edited or added under <code>deps/</code> is used as it is, with a
+warning, and <code>build</code> refuses it. What a dependency depends on
+comes with it, and two different dependencies of one name are an error.
+Their code runs as your program does: use what you trust.</p>
 <h2 id="a-program-that-runs-by-itself">A program that runs by
 itself</h2>
 <p><code>pastiche build</code> copies the interpreter and adds the

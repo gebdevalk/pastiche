@@ -160,7 +160,7 @@ A field's kind is one of:
 | `bool str kw error` | a value of that type |
 | `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
 | `any` | anything |
-| the name of a struct or union | a value of that type, as in `struct: Cue at i64 note Note ;` |
+| the name of a struct or union | a value of that type, as in `struct: Cue at i64 note Note ;`; declaring the name again does not change what the field takes |
 
 A value is checked when it is stored: a number too big is `out of range`, another type is a
 `type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
@@ -172,6 +172,9 @@ and a decimal an `f64`, so arithmetic needs no conversions. Nothing is converted
 ### Tagged unions
 
     union: Shape  circle num  square num  none ;
+
+A variant's kind may be the union itself, which makes trees: `union: Tree leaf num node Tree ;`.
+Variants are written without a capital; a capitalised word that is no type is refused.
 
 A variant has a value of a kind, or none. `Name.variant` makes one:
 `2 Shape.circle`, `Shape.none`. `match` takes a map from variants to quotations and runs the

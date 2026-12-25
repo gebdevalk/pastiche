@@ -255,28 +255,30 @@ fn unionP(vm: *Vm) Error!void {
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
-    var of_types: std.ArrayList([]const u8) = .empty;
+    var of_types: std.ArrayList(?*const records.Type) = .empty;
     var word = try vm.nextWordToken();
     while (!std.mem.eql(u8, word, ";")) {
         vm.err_token = word;
         // a kind here would be read as the last variant's
         if (word[0] == ':' or kindWritten(word) != null) return error.Syntax;
+        // capitals are for types: one here is a type that is not there
+        if (std.ascii.isUpper(word[0])) return error.UnknownWord;
         const variant = try vm.intern(word);
         for (fields.items) |f| if (f.ptr == variant.ptr) return error.Syntax;
         try fields.append(vm.a, variant);
         word = try vm.nextWordToken();
         if (kindWritten(word)) |kind| {
             try kinds.append(vm.a, kind);
-            try of_types.append(vm.a, "");
+            try of_types.append(vm.a, null);
             word = try vm.nextWordToken();
         } else if (vm.structs.contains(word) or std.mem.eql(u8, word, name)) {
-            // a union may hold its own type: that is how trees are made
+            // a union may hold its own type: that is how trees are made (null: itself)
             try kinds.append(vm.a, .record);
-            try of_types.append(vm.a, try vm.a.dupe(u8, word));
+            try of_types.append(vm.a, if (std.mem.eql(u8, word, name)) null else vm.structs.get(word).?);
             word = try vm.nextWordToken();
         } else {
             try kinds.append(vm.a, .none);
-            try of_types.append(vm.a, "");
+            try of_types.append(vm.a, null);
         }
     }
     if (fields.items.len == 0) return error.Syntax;
@@ -348,7 +350,7 @@ fn structP(vm: *Vm) Error!void {
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
-    var of_types: std.ArrayList([]const u8) = .empty;
+    var of_types: std.ArrayList(?*const records.Type) = .empty;
     while (true) {
         const word = try vm.nextWordToken();
         if (std.mem.eql(u8, word, ";")) break;
@@ -359,10 +361,10 @@ fn structP(vm: *Vm) Error!void {
         try fields.append(vm.a, field);
         if (kindWritten(kind)) |k| {
             try kinds.append(vm.a, k);
-            try of_types.append(vm.a, "");
+            try of_types.append(vm.a, null);
         } else if (vm.structs.contains(kind)) {
             try kinds.append(vm.a, .record);
-            try of_types.append(vm.a, try vm.a.dupe(u8, kind));
+            try of_types.append(vm.a, vm.structs.get(kind).?);
         } else return error.UnknownWord;
     }
     // every name is checked before any word is made, so a refused struct leaves none

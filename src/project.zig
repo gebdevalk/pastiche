@@ -235,8 +235,9 @@ fn fetchOne(env: Env, dep: Dep, folder: []const u8) !void {
 
 /// The folders modules are looked for in: the project's sources, then those of what it
 /// depends on, and of what that depends on. With `fetch`, git repositories are brought in.
-/// `verify` also asks git whether each repository is at its commit; `as_is` runs nothing.
-pub fn searchPath(env: Env, p: Project, how: enum { fetch, verify, as_is }) ![]const []const u8 {
+/// `verify` also asks git whether each repository is at its commit, and says when one has
+/// been edited; `pinned` refuses that; `as_is` runs nothing.
+pub fn searchPath(env: Env, p: Project, how: enum { fetch, verify, pinned, as_is }) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
     try out.appendSlice(env.a, p.source);
     var seen: std.StringArrayHashMapUnmanaged(Dep) = .empty;
@@ -263,11 +264,21 @@ pub fn searchPath(env: Env, p: Project, how: enum { fetch, verify, as_is }) ![]c
             try env.say("dependency {s}: no " ++ file_name ++ " in {s}{s}\n", .{ dep.name, folder, if (dep.git != null) "; run `pastiche fetch`" else "" });
             return error.Reported;
         }
-        if (dep.git != null and how == .verify) {
+        if (dep.git != null and (how == .verify or how == .pinned)) {
             const head = try git(env, &.{ "git", "-C", folder, "rev-parse", "HEAD" });
             if (!std.ascii.eqlIgnoreCase(head, dep.rev)) {
                 try env.say("dependency {s} is at another commit; run `pastiche fetch`\n", .{dep.name});
                 return error.Reported;
+            }
+        }
+        if (dep.git != null and how != .as_is) {
+            if ((try git(env, &.{ "git", "-C", folder, "status", "--porcelain" })).len > 0) {
+                if (how == .pinned) {
+                    try env.say("dependency {s} has been edited: {s} is not commit {s}\n", .{ dep.name, folder, dep.rev });
+                    return error.Reported;
+                }
+                // to stderr, so what the program prints stays its own
+                std.debug.print("warning: dependency {s} has been edited, and is used as it is in {s}\n", .{ dep.name, folder });
             }
         }
         const sub = try read(env, folder);
@@ -492,7 +503,7 @@ pub fn build(env: Env) !u8 {
     const m = try Machine.create(env);
     defer m.destroy();
     var found: pastiche.Found = .{ .a = env.a };
-    m.vm.search = try searchPath(env, p, .verify);
+    m.vm.search = try searchPath(env, p, .pinned);
     m.vm.found = &found;
     var total: usize = 0;
     if (try loadAll(env, p, &m.vm, &total) > 0) {

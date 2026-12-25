@@ -118,18 +118,14 @@ const Copier = struct {
         if (c.known(records.Type, t)) |p| return p;
         // one the receiver already declares the same way is that one
         if (c.to) |v| if (v.structs.get(t.name)) |have| {
-            if (have.is_union == t.is_union and have.fields.len == t.fields.len) {
-                for (have.fields, t.fields) |x, y| {
-                    if (!std.mem.eql(u8, x, y)) break;
-                } else return have;
-            }
+            if (have.same(t)) return have;
         };
         const fields = try c.a.alloc([]const u8, t.fields.len);
         for (fields, t.fields) |*f, x| f.* = try c.name(x);
-        const of = try c.a.alloc([]const u8, t.of.len);
-        for (of, t.of) |*o, x| o.* = try c.a.dupe(u8, x);
+        const of = try c.a.alloc(?*const records.Type, t.of.len);
+        for (of, t.of) |*o, x| o.* = if (x) |y| try c.recordType(y) else null;
         const out = try c.a.create(records.Type);
-        out.* = .{ .of = of,  .name = try c.a.dupe(u8, t.name), .fields = fields, .kinds = try c.a.dupe(records.FieldKind, t.kinds), .is_union = t.is_union };
+        out.* = .{ .of = of, .name = try c.a.dupe(u8, t.name), .fields = fields, .kinds = try c.a.dupe(records.FieldKind, t.kinds), .is_union = t.is_union };
         try c.note(t, out);
         return out;
     }
