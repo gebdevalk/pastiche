@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 16:13</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 16:43</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -272,10 +272,12 @@ takes no extra room, so it can go on as long as you like.</p>
 <p>A quotation is code held as a value. <code>call</code> runs it, and
 words such as <code>map</code>, <code>filter</code>, <code>fold</code>
 and <code>each</code> take one.</p>
-<pre class="forth"><code>3 4 &#39;( + ) call .
+<p>A quotation of one word can be written with a tick: <code>'+</code>
+is <code>'( + )</code>.</p>
+<pre class="forth"><code>3 4 &#39;+ call .
 [ 1 2 3 4 ] &#39;( dup * ) map . cr
 [ 1 2 3 4 ] &#39;( 2 mod 0 = ) filter . cr
-[ 1 2 3 4 ] 0 &#39;( + ) fold .</code></pre>
+[ 1 2 3 4 ] 0 &#39;+ fold .</code></pre>
 <pre class="text"><code>7 [1 4 9 16]
 [2 4]
 10</code></pre>

@@ -1718,6 +1718,7 @@ pub const Vm = struct {
         // ---- locals ----
         if (try self.reachLocal(self.builders.items.len, w)) |idx| return self.emit(.{ .local_get = idx });
         if (found) |word| return self.emit(.{ .call = word });
+        if (w.len > 1 and w[0] == '\'' and w[1] != '(' and w[1] != '[') return self.tick(w[1..]);
         if (std.fmt.parseInt(i64, w, 10)) |n| return self.emit(.{ .push = .{ .int = n } }) else |_| {}
         if (rational.decimal(w)) |x| return self.emit(.{ .push = .{ .float = x } });
         if (rational.parse(w)) |f| {
@@ -1807,6 +1808,35 @@ pub const Vm = struct {
             return error.Syntax;
         }
         return self.pop();
+    }
+
+    /// `'name`: a quotation that calls that one word, as `'( name )` is.
+    fn tick(self: *Vm, name: []const u8) Error!void {
+        // where a local has the name, the word is not what it means here
+        if (self.currentScope().find(name) != null or self.isOuterLocal(name)) {
+            self.err_token = try std.fmt.allocPrint(self.a, "'{s}: {s} is a local; ' takes a word", .{ name, name });
+            return error.Syntax;
+        }
+        const word = self.lookup(name) orelse {
+            self.err_token = name;
+            return error.UnknownWord;
+        };
+        if (word.impl == .immediate or word.imm) {
+            self.err_token = try std.fmt.allocPrint(self.a, "'{s}: {s} runs while the line is read and cannot be handed on", .{ name, name });
+            return error.Syntax;
+        }
+        const code = try self.a.create(Code);
+        code.* = .{
+            .ops = try self.a.dupe(Op, &.{.{ .call = word }}),
+            .lines = try self.a.dupe(u32, &.{self.line()}),
+            .file = self.file,
+            .nslots = 0,
+            .name = if (self.def_word) |d| d.name else "",
+            .quote = true,
+        };
+        const cl = try self.a.create(Closure);
+        cl.* = .{ .code = code, .curried = &.{} };
+        try self.emit(.{ .push = .{ .quot = cl } });
     }
 
     pub fn openBrace(self: *Vm, b: Brace) Error!void {
@@ -1952,7 +1982,7 @@ pub const Vm = struct {
     pub fn checkName(self: *Vm, name: []const u8) Error!void {
         const value = std.fmt.parseInt(i64, name, 10) != error.InvalidCharacter or
             rational.decimal(name) != null or rational.parse(name) != null or
-            (name.len > 1 and name[0] == ':') or (name.len > 6 and std.mem.startsWith(u8, name, "error."));
+            (name.len > 1 and (name[0] == ':' or name[0] == '\'')) or (name.len > 6 and std.mem.startsWith(u8, name, "error."));
         if (!value) return;
         self.err_token = try std.fmt.allocPrint(self.a, "{s} is a value and cannot be a name", .{name});
         return error.Syntax;

@@ -150,7 +150,7 @@ add them up, or send something that says which is which.
 : part ( from -- sum )  1000 iota sum + ;
 4 iota '( n | '( parent n part send ) thread ) map to workers
 0  4 '( receive + ) times  . cr
-workers '( wait ) each
+workers 'wait each
 ```
 
 ```text

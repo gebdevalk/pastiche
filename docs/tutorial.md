@@ -257,11 +257,13 @@ it can go on as long as you like.
 A quotation is code held as a value. `call` runs it, and words such as `map`, `filter`,
 `fold` and `each` take one.
 
+A quotation of one word can be written with a tick: `'+` is `'( + )`.
+
 ```forth
-3 4 '( + ) call .
+3 4 '+ call .
 [ 1 2 3 4 ] '( dup * ) map . cr
 [ 1 2 3 4 ] '( 2 mod 0 = ) filter . cr
-[ 1 2 3 4 ] 0 '( + ) fold .
+[ 1 2 3 4 ] 0 '+ fold .
 ```
 
 ```text
