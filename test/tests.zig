@@ -12,8 +12,17 @@ fn output(src: []const u8) ![]u8 {
     var vm = try root.Vm.init(heap.allocator(), &aw.writer);
     vm.heap = &heap;
     try root.loadPrelude(&vm);
-    try vm.eval(src);
+    try evalWhole(&vm, src);
     return testing.allocator.dupe(u8, aw.written());
+}
+
+/// `vm.eval`, failing also for what it lets pass: a task or thread that failed, and a
+/// definition or bracket left open.
+fn evalWhole(vm: *root.Vm, src: []const u8) !void {
+    const before = root.background_failures.load(.monotonic);
+    try vm.eval(src);
+    if (vm.incomplete()) return error.Unterminated;
+    if (root.background_failures.load(.monotonic) != before) return error.TaskOrThreadFailed;
 }
 
 /// like expectOut, in a program that has a file system
@@ -26,7 +35,22 @@ fn expectFileOut(expected: []const u8, src: []const u8) !void {
     vm.heap = &heap;
     vm.io = testing.io;
     try root.loadPrelude(&vm);
+    try evalWhole(&vm, src);
+    try testing.expectEqualStrings(expected, aw.written());
+}
+
+/// what a program prints when a task of it fails, which is expected here
+fn expectTaskFailure(expected: []const u8, src: []const u8) !void {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    const before = root.background_failures.load(.monotonic);
     try vm.eval(src);
+    try testing.expectEqual(before + 1, root.background_failures.load(.monotonic));
     try testing.expectEqualStrings(expected, aw.written());
 }
 
@@ -604,15 +628,6 @@ test "loop and +loop, with i j k" {
     try expectErr(error.OutOfRange, "1 0 0 '( ) +loop");
 }
 
-// Keep this last: with `zig build coverage` it prints the library words no test ran.
-test "zz coverage report" {
-    if (!root.coverage.enabled) return;
-    var aw: Io.Writer.Allocating = .init(testing.allocator);
-    defer aw.deinit();
-    try root.coverage.report(&aw.writer, &.{"kernel"});
-    std.debug.print("\n{s}", .{aw.written()});
-}
-
 test "types are inferred" {
     try expectOut("sq ( num -- num )\n", ": sq dup * ; type sq");
     try expectOut("g ( str -- str )\n", ": g \"hi \" swap concat ; type g");
@@ -757,8 +772,8 @@ test "tasks sleep on their own and wake in order of time" {
 }
 
 test "an error ends only its own task" {
-    try expectOut("task: type mismatch\non ", "'( \"x\" 1 + ) spawn '( yield \"on \" print ) spawn run-tasks");
-    try expectOut("task: syntax error (near 'run-tasks inside a task')\n", "'( run-tasks ) spawn run-tasks");
+    try expectTaskFailure("task: type mismatch\non ", "'( \"x\" 1 + ) spawn '( yield \"on \" print ) spawn run-tasks");
+    try expectTaskFailure("task: syntax error (near 'run-tasks inside a task')\n", "'( run-tasks ) spawn run-tasks");
 }
 
 test "a task that never yields is interrupted" {
@@ -1268,4 +1283,56 @@ test "a large negative power of -1 is found at once" {
 
 test "a thread has its parent's args and numbers of its own" {
     try expectOut("false ", "self to me '( random parent swap send ) thread to t '( random parent swap send ) thread to u receive receive = . t wait u wait");
+}
+
+test "the test helpers see what eval lets pass" {
+    try testing.expectError(error.TaskOrThreadFailed, output("'( 1 0 / ) spawn run-tasks"));
+    try testing.expectError(error.Unterminated, output(": f 1"));
+}
+
+test "stack, choice and random words" {
+    try expectOut("5 ", "5 1 2 3 3drop .");
+    try expectOut("1 3 ", "1 2 3 2 pick . 0 pick . drop drop drop");
+    try expectOut("7 7 ", "3 7 max . 7 3 max . ");
+    try expectOut("true false 7 ", "false true or . false false or . 5 3 or .");
+    try expectOut("2 1 -2 ", "7 5 floor-mod . -4 5 floor-mod . -7 5 mod .");
+    try expectOut("1 2 ", "true 1 2 pick-one . false 1 2 pick-one .");
+    try expectOut("[0 3] ", "\"abca\" \"a\" chars-at .");
+    try expectOut("true ", "7 seed random random 7 seed random random to d to c to b to a a c = b d = and .");
+    try expectOut("[\"c\" \"a\" \"b\"] ", "[ \"a\" \"b\" \"c\" ] [ 2 3 1 ] sort-by .");
+    try expectErr(error.OutOfRange, "[ 1 ] [ ] sort-by");
+}
+
+test "words that make words and names" {
+    try expectOut("{:a 1} ", "[ :a 1 ] >map .");
+    try expectOut("abc ", "\"A-b_ C\" str-loose print \" \" print");
+    try expectOut("42 ", ": answer 6 7 * compile-literal ; immediate : f answer ; f .");
+    // the name is seen and left in the input, where it is then compiled
+    try expectOut("1 1 ", ": see-next peek-name print \" \" print ; immediate : f see-next 1 ; f .");
+    try expectErr(error.Failed, "\"no\" fail");
+    try expectErr(error.Quit, "3 exit");
+    try expectErr(error.OutOfRange, "256 exit");
+}
+
+test "math: angles, logarithms and constants" {
+    const near = "use: math : near ( a b -- ? ) - dup 0 < '( negate ) when 0.000001 < ; ";
+    try expectOut("true true true ", near ++ "0 sin 0 near . 0 tan 0 near . pi cos -1 near .");
+    try expectOut("true true true ", near ++ "1 asin pi 2 / near . 1 acos 0 near . 1 atan pi 4 / near .");
+    try expectOut("true true true ", near ++ "1 1 atan2 pi 4 / near . 0 cosh 1 near . 0 sinh 0 tanh + 0 near .");
+    try expectOut("true true true true ", near ++ "8 log2 3 near . 81 3 log-base 4 near . 8 cbrt 2 near . 5 gamma 24 near .");
+    try expectOut("true true ", near ++ "e ln 1 near . tau pi 2 * near .");
+    try expectErr(error.Failed, "use: math 2 asin");
+}
+
+test "a thread has its parent's args" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    vm.args = &.{ "one", "two" };
+    try root.loadPrelude(&vm);
+    try evalWhole(&vm, "'( parent args send ) thread receive . wait");
+    try testing.expectEqualStrings("[\"one\" \"two\"] ", aw.written());
 }

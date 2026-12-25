@@ -19,6 +19,7 @@ pub fn loadPrelude(v: *Vm) !void {
         std.debug.print("prelude failed: {s} near \'{s}\' (line {d})\n", .{ vm.errorMessage(e), v.err_token, lineOf(v.err_src, v.err_offset) });
         return e;
     };
+    if (coverage.enabled) coverage.seal();
 }
 
 fn lineOf(src: []const u8, off: usize) usize {
