@@ -337,7 +337,7 @@ test "rationals" {
     try expectErr(error.DivideByZero, "1 0 ratio");
     try expectErr(error.DivideByZero, "1/2 0 /");
     try expectErr(error.TypeMismatch, "1/2 \"a\" +");
-    try expectErr(error.OutOfRange, "1/2147483647 1/2147483646 *");
+    try expectErr(error.OutOfRange, "1/9223372036854775807 1/9223372036854775806 *");
 }
 
 test "private words are not exported by use:" {
@@ -485,12 +485,12 @@ test "the fixed capacities" {
     // the locals of all live frames together
     try expectErr(error.StackOverflow, ":: deep ( a b c d -- ) 1 2 3 4 deep 1 drop ; 1 2 3 4 deep");
     // open `{` marks
-    try expectErr(error.StackOverflow, "[ " ** 65);
+    try expectErr(error.StackOverflow, "[ " ** 1025);
     try expectOut("[] ", "[ " ** 40 ++ "] " ** 40 ++ "drop [ ] .");
     // the return stack
     try expectErr(error.StackOverflow, ": r 1 >r r ; r");
     // the data stack
-    try expectErr(error.StackOverflow, "1100 '( 1 ) times");
+    try expectErr(error.StackOverflow, "17000 '( 1 ) times");
 }
 
 
@@ -1335,4 +1335,69 @@ test "a thread has its parent's args" {
     try root.loadPrelude(&vm);
     try evalWhole(&vm, "'( parent args send ) thread receive . wait");
     try testing.expectEqualStrings("[\"one\" \"two\"] ", aw.written());
+}
+
+test "C functions of a shared library" {
+    try expectOut("5 ", "c-function c-abs \"libc.so.6\" \"abs\" ( i32 -- i32 ) -5 c-abs .");
+    try expectOut("1.0 8.0 ", "c-function c-cos \"libm.so.6\" \"cos\" ( f64 -- f64 ) c-function c-pow \"libm.so.6\" \"powf\" ( f32 f32 -- f32 ) 0 c-cos . 2 3 c-pow .");
+    // decimals and whole numbers go their own ways, whatever their order
+    try expectOut("12.0 ", "c-function c-ldexp \"libm.so.6\" \"ldexp\" ( f64 i32 -- f64 ) 1.5 3 c-ldexp .");
+    try expectOut("5 nil ", "c-function c-len \"\" \"strlen\" ( str -- u64 ) c-function c-env \"\" \"getenv\" ( str -- str ) \"hello\" c-len . \"NO_SUCH_VARIABLE_HERE\" c-env .");
+    try expectOut("*u8[7 7 7] ", "c-function c-set \"\" \"memset\" ( ptr i32 u64 -- ) *u8[ 0 0 0 ] to b b 7 3 c-set b .");
+    // through a definition, a quotation and a thread
+    try expectOut("3 ", "c-function c-abs \"libc.so.6\" \"abs\" ( i32 -- i32 ) self to me : f -3 c-abs ; '( parent f send ) thread receive . wait");
+    try expectErr(error.TypeMismatch, "c-function c-abs \"libc.so.6\" \"abs\" ( i32 -- i32 ) \"x\" c-abs");
+    try expectErr(error.OutOfRange, "c-function c-abs \"libc.so.6\" \"abs\" ( i32 -- i32 ) 3000000000 c-abs");
+    try expectErr(error.Failed, "c-function f \"libnosuch.so\" \"f\" ( -- )");
+    try expectErr(error.Failed, "c-function f \"libc.so.6\" \"nosuchsymbol\" ( -- )");
+    try expectErr(error.Failed, "c-function f \"libc.so.6\" \"abs\" ( int -- )");
+}
+
+test "fractions have 64-bit parts and the stacks are larger" {
+    try expectOut("10000000000/1 1/10000000000 ", "10000000000 1 ratio . 1 10000000000 ratio .");
+    try expectOut("20000000001/2 ", "10000000000 1/2 + .");
+    try expectErr(error.OutOfRange, "1 4000000000000 ratio 1 4000000000001 ratio *");
+    try expectOut("20000 ", ": down ( n -- n ) dup 0 = '( ) '( 1- down 1+ ) if ; 20000 down .");
+    try expectOut("5000 ", ": fill 5000 0 '( i ) loop ; fill depth .");
+}
+
+test "structs inside unions and structs" {
+    const types = "struct: Note pitch u7 dur ratio ; struct: Cue at i64 note Note ; union: Event note Note cue Cue rest ; ";
+    try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note { :note '( .pitch . ) :cue '( drop ) :else '( drop ) } match");
+    try expectOut("62 ", types ++ "#Cue{ 0 #Note{ 62 1/8 } } .note .pitch .");
+    try expectOut("true ", types ++ "#Note{ 60 1/4 } Event.note is Event .");
+    try expectErr(error.TypeMismatch, types ++ "5 Event.note");
+    try expectErr(error.TypeMismatch, types ++ "#Cue{ 0 5 }");
+    try expectErr(error.TypeMismatch, types ++ "#Note{ 1 1/4 } Event.cue");
+    try expectErr(error.TypeMismatch, types ++ "#Cue{ 0 #Note{ 1 1/4 } } :note 5 assoc");
+    try expectErr(error.UnknownWord, "struct: A x Nothing ;");
+    // a copy in another thread is checked the same
+    try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive { :note '( .pitch . ) :else '( drop ) } match wait");
+}
+
+test "square roots of large numbers" {
+    try expectOut("65536 3037000499 ", "use: math 4294967296 sqrt . 9223372030926249001 sqrt .");
+    try expectOut("true ", "use: math 9223372036854775807 sqrt 3037000499.0 > .");
+}
+
+test "a union may hold itself" {
+    const tree = "union: Tree leaf num node Tree ; ";
+    try expectOut("1 ", tree ++ ": depth ( t -- n ) { :leaf '( drop 0 ) :node '( depth 1+ ) } match ; 1 Tree.leaf Tree.node depth .");
+    try expectErr(error.TypeMismatch, tree ++ "5 Tree.node");
+}
+
+test "a misspelled type in a union is refused" {
+    try expectErr(error.UnknownWord, "struct: Note x i64 ; union: E note Nte ;");
+    try expectErr(error.UnknownWord, "union: E Nte ;");
+}
+
+test "a field keeps the type it was declared with" {
+    const old = "struct: N x i64 ; struct: W n N ; ";
+    try expectErr(error.TypeMismatch, old ++ "struct: N y str ; #W{ #N{ \"a\" } }");
+    // the old values still fit, and so does a declaration that says the same again
+    try expectOut("1 2 ", old ++ "#N{ 1 } to v struct: N y str ; #W{ v } .n .x . struct: N x i64 ; #W{ #N{ 2 } } .n .x .");
+    try expectErr(error.TypeMismatch, "struct: N x i64 ; union: E one N ; struct: N x str ; #N{ \"a\" } E.one");
+    try expectErr(error.TypeMismatch, "union: T leaf num node T ; 1 T.leaf to v union: T leaf str node T ; v T.node");
+    // copied to another thread the check is the same
+    try expectOut("3 ", old ++ "self to me '( parent #W{ #N{ 3 } } send ) thread receive .n .x . wait");
 }

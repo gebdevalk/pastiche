@@ -1,11 +1,11 @@
-//! Exact fractions, the language's `3/4`. A `Rat` is two 32-bit integers so a
-//! `Value` stays 16 bytes and a fraction needs no allocation. A fraction is
+//! Exact fractions, the language's `3/4`. A `Rat` is two 64-bit integers,
+//! which fit in a `Value` as a slice does, so a fraction needs no allocation. A fraction is
 //! always in lowest terms with a positive denominator, and it stays a fraction
 //! when it is whole: `4/2` is `2/1`, not the int 2. Ints and fractions compare
 //! by value (`2/1` equals `2`).
 const std = @import("std");
 
-pub const Rat = struct { num: i32, den: i32 };
+pub const Rat = struct { num: i64, den: i64 };
 
 /// A number as numerator over denominator, before it is reduced.
 pub const Frac = struct { num: i128, den: i128 };
@@ -25,7 +25,7 @@ pub fn gcd(a: i128, b: i128) i128 {
 }
 
 /// The fraction `n/d` in lowest terms. A result that does not fit (a
-/// numerator or denominator beyond 32 bits) is `OutOfRange`.
+/// numerator or denominator beyond 64 bits) is `OutOfRange`.
 pub fn make(n: i128, d: i128) Error!Rat {
     if (d == 0) return error.DivideByZero;
     var num = n;
@@ -39,9 +39,10 @@ pub fn make(n: i128, d: i128) Error!Rat {
         num = @divExact(num, g);
         den = @divExact(den, g);
     }
-    const n32 = std.math.cast(i32, num) orelse return error.OutOfRange;
-    const d32 = std.math.cast(i32, den) orelse return error.OutOfRange;
-    return .{ .num = n32, .den = d32 };
+    return .{
+        .num = std.math.cast(i64, num) orelse return error.OutOfRange,
+        .den = std.math.cast(i64, den) orelse return error.OutOfRange,
+    };
 }
 
 /// The least common multiple, never negative; 0 when either is 0.
@@ -85,10 +86,10 @@ pub fn decimal(s: []const u8) ?f64 {
     return std.fmt.parseFloat(f64, s) catch null;
 }
 
-/// The closest fraction to x with a denominator up to max_den and a numerator of 32 bits, by
+/// The closest fraction to x with a denominator up to max_den and a numerator below 2^62, by
 /// continued fractions: what exact time makes of a decimal. 0.9 is 9/10.
 pub fn closest(x: f64, max_den: i64) Error!Rat {
-    const limit: f64 = std.math.maxInt(i32);
+    const limit: f64 = 0x1p62;
     if (!(@abs(x) <= limit)) return error.OutOfRange;
     var rest = @abs(x);
     var p0: i64 = 0;
@@ -101,7 +102,7 @@ pub fn closest(x: f64, max_den: i64) Error!Rat {
         const a: i64 = @intFromFloat(whole);
         const p2 = a *| p1 +| p0;
         const q2 = a *| q1 +| q0;
-        if (q2 > max_den or p2 > std.math.maxInt(i32)) break;
+        if (q2 > max_den or p2 > 1 << 62) break;
         p0 = p1;
         q0 = q1;
         p1 = p2;
@@ -110,7 +111,7 @@ pub fn closest(x: f64, max_den: i64) Error!Rat {
         if (part < 1e-12) break;
         rest = 1 / part;
     }
-    const num: i32 = @intCast(p1);
+    const num: i64 = @intCast(p1);
     return .{ .num = if (x < 0) -num else num, .den = @intCast(q1) };
 }
 

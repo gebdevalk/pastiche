@@ -93,7 +93,8 @@ fn constant(comptime x: f64) vm_mod.Prim {
 }
 
 fn exactRoot(x: u64) ?u64 {
-    const r = math.sqrt(x);
+    // sqrt gives a type half as wide, which its own square does not fit
+    const r: u64 = math.sqrt(x);
     return if (r * r == x) r else null;
 }
 
@@ -159,7 +160,7 @@ fn ceilingP(vm: *Vm) Error!void {
     const v = try vm.pop();
     return vm.push(.{ .int = switch (v) {
         .int => |i| i,
-        .rat => |r| -@divFloor(-@as(i64, r.num), r.den),
+        .rat => |r| std.math.cast(i64, -@divFloor(-@as(i128, r.num), r.den)) orelse return error.OutOfRange,
         .float => |f| if (@abs(f) < 0x1p62) @intFromFloat(@ceil(f)) else return error.OutOfRange,
         else => return error.TypeMismatch,
     } });

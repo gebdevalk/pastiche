@@ -39,6 +39,8 @@ pub const FieldKind = enum {
     any,
     /// a union's variant that carries no value; not written
     none,
+    /// a struct or union of a declared type, written by its name (`Type.of` has it)
+    record,
     i8,
     i16,
     i32,
@@ -69,6 +71,7 @@ pub const FieldKind = enum {
             .@"error" => v == .@"error",
             .any => true,
             .none => false,
+            .record => v == .record,
             .ratio => v == .rat,
             .f64 => v == .float,
             .f32 => blk: {
@@ -99,6 +102,31 @@ pub const Type = struct {
     kinds: []const FieldKind,
     /// a tagged union: `fields` are its variants
     is_union: bool = false,
+    /// for a field or variant of kind `record`, the type it takes; null is this type
+    /// itself. Declaring a name again leaves this as it was.
+    of: []const ?*const Type = &.{},
+
+    /// May field or variant `i` hold `v`?
+    pub fn check(t: *const Type, i: usize, v: Value) error{ TypeMismatch, OutOfRange }!void {
+        try t.kinds[i].check(v);
+        if (t.kinds[i] == .record and !(t.of[i] orelse t).same(v.record.type)) return error.TypeMismatch;
+    }
+
+    /// Declared alike: a copy in another thread is, and so is a declaration read twice.
+    pub fn same(a: *const Type, b: *const Type) bool {
+        if (a == b) return true;
+        if (a.is_union != b.is_union or a.fields.len != b.fields.len) return false;
+        if (!std.mem.eql(u8, a.name, b.name)) return false;
+        for (a.fields, b.fields, a.kinds, b.kinds, 0..) |x, y, k, l, i| {
+            if (k != l or !std.mem.eql(u8, x, y)) return false;
+            if (k != .record) continue;
+            const p = a.of[i];
+            const q = b.of[i];
+            if (p == null and q == null) continue;
+            if (!(p orelse a).same(q orelse b)) return false;
+        }
+        return true;
+    }
 
     pub fn find(t: *const Type, field: []const u8) ?usize {
         for (t.fields, 0..) |f, i| if (f.ptr == field.ptr) return i;

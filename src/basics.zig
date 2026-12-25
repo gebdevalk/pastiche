@@ -170,30 +170,55 @@ fn makeDir(vm: *Vm) Error!void {
 
 // --------------------------------------------------------------- loading --
 
-/// The file a `load` or `require` names: as written from the folder of the file asking,
-/// then in the folders of `$PASTICHE_PATH` and in `~/.local/share/pastiche/lib`. `.pstc`
-/// may be left off.
-pub fn find(vm: *Vm, given: []const u8) Error!struct { path: []const u8, src: []const u8 } {
-    const io = vm.io orelse return error.FileFailed;
+pub const Source = struct { path: []const u8, src: []const u8 };
+
+/// The file a `load`, `require` or `use:` names: as written from the folder of the file
+/// asking, then in the project's source folders, in the folders of `$PASTICHE_PATH` and in
+/// `~/.local/share/pastiche/lib`. `.pstc` may be left off. A module is not looked for
+/// beside the file asking first: its name means the same file from everywhere.
+pub fn locate(vm: *Vm, given: []const u8, what: enum { file, module }) Error!?Source {
+    const absolute = std.fs.path.isAbsolute(given);
+    const extensions: []const []const u8 = if (std.fs.path.extension(given).len > 0) &.{""} else &.{ "", ".pstc" };
+    // a built program carries its files
+    if (vm.bundle) |bundle| if (!absolute) {
+        for (extensions) |ext| {
+            const name = try std.mem.concat(vm.a, u8, &.{ given, ext });
+            const beside = if (what == .file) try std.fs.path.resolvePosix(vm.a, &.{ vm.dir, name }) else name;
+            for ([_][]const u8{ beside, name }) |key| {
+                if (bundle.get(key)) |src| return .{ .path = key, .src = src };
+            }
+        }
+    };
+    const io = vm.io orelse return null;
     var dirs: std.ArrayList([]const u8) = .empty;
-    try dirs.append(vm.a, vm.dir);
-    if (!std.fs.path.isAbsolute(given)) {
+    if (what == .file or vm.search.len == 0) try dirs.append(vm.a, vm.dir);
+    if (!absolute) {
+        try dirs.appendSlice(vm.a, vm.search);
         if (std.c.getenv("PASTICHE_PATH")) |p| {
             var it = std.mem.tokenizeScalar(u8, std.mem.span(p), ':');
             while (it.next()) |d| try dirs.append(vm.a, d);
         }
         if (std.c.getenv("HOME")) |h| try dirs.append(vm.a, try std.fs.path.join(vm.a, &.{ std.mem.span(h), ".local/share/pastiche/lib" }));
     }
-    for (dirs.items) |d| for ([_][]const u8{ "", ".pstc" }) |ext| {
-        if (ext.len > 0 and std.fs.path.extension(given).len > 0) continue;
+    for (dirs.items) |d| for (extensions) |ext| {
         const name = try std.mem.concat(vm.a, u8, &.{ given, ext });
-        const path = if (std.fs.path.isAbsolute(name) or d.len == 0) name else try std.fs.path.join(vm.a, &.{ d, name });
+        const path = if (absolute or d.len == 0) name else try std.fs.path.join(vm.a, &.{ d, name });
         const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             else => continue,
         };
+        if (vm.found) |found| if (!absolute) {
+            const gop = try found.files.getOrPut(found.a, try found.a.dupe(u8, name));
+            if (!gop.found_existing) gop.value_ptr.* = try found.a.dupe(u8, src);
+        };
         return .{ .path = path, .src = src };
     };
+    return null;
+}
+
+/// The file a `load` or `require` names; an error when there is none.
+pub fn find(vm: *Vm, given: []const u8) Error!Source {
+    if (try locate(vm, given, .file)) |file| return file;
     vm.err_token = given;
     return error.FileFailed;
 }

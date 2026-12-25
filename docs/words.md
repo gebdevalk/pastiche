@@ -68,9 +68,12 @@ Written by `docs/gen-words.py` from what `help` says.
 | `at` | `( map key -- val ? )` | val is nil when the key is missing |
 | `at-or` | `( map key default -- v )` | the value under key, or default |
 | `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
+| `break` | `( -- )` | `break name` stops before every call of that word |
 | `browse` | `( dir -- path )` | pick a file in a window, or nil (needs zig build -Dgui) |
 | `buffer` | `( n -- buf )` | `64 buffer f32`: n zeros that can be changed |
 | `bye` | `( -- )` | leave |
+| `c-call` | `( ... n -- x )` | call the C function a word was declared for |
+| `c-function` | `( -- )` | `c-function name "lib.so" "symbol" ( i32 -- f64 )` makes a word that calls C |
 | `call` | `( quot -- )` | run a quotation |
 | `catch` | `( x quot -- x' )` | if x is an error, quot ( err -- value ) gives a value for it |
 | `chars-at` | `( s c -- arr )` | where the character c is in s |
@@ -84,6 +87,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `cr` | `( -- )` | new line |
 | `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
 | `date-time` | `( -- map )` | now: :year :month :day :hour :minute :second :weekday |
+| `debug` | `( quot -- )` | run it a step at a time: enter steps, n goes over, c goes on, q stops |
 | `define` | `( name quot -- )` | create or redefine a word at run time |
 | `delete-file` | `( path -- ok )` | remove a file |
 | `denominator` | `( n -- int )` | the lower part of a fraction |
@@ -187,6 +191,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `print` | `( x -- )` | print |
 | `private` | `( -- )` | `use:` does not export the word just defined |
 | `private>` | `( -- )` | end of a private section |
+| `profile` | `( quot -- )` | run it, then print the calls and time of each word |
 | `pure` | `( -- )` | check that the word just defined has no effect |
 | `r>` | `( -- x )` | take it back from the return stack |
 | `r@` | `( -- x )` | copy the top of the return stack |
@@ -242,6 +247,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `type` | `( -- )` | `type name` shows the inferred types of what a word takes and leaves |
 | `type-of` | `( x -- kw )` | :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name |
 | `unbox` | `( box -- x )` | what it holds |
+| `unbreak` | `( -- )` | `unbreak name` stops doing that |
 | `union` | `( a b -- set )` | in either |
 | `union:` | `( -- )` | `union: Name variant kind bare ... ;` declares a tagged union and `Name.variant` words |
 | `unless` | `( cond quot -- )` | run quot when cond is false |

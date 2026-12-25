@@ -208,7 +208,7 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
 }
 fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
     return for (std.enums.values(vm_mod.records.FieldKind)) |k| {
-        if (k != .none and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;
+        if (k != .none and k != .record and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;
     } else null;
 }
 /// `is name`: compiled to a test of the value's type
@@ -255,23 +255,35 @@ fn unionP(vm: *Vm) Error!void {
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
+    var of_types: std.ArrayList(?*const records.Type) = .empty;
     var word = try vm.nextWordToken();
     while (!std.mem.eql(u8, word, ";")) {
         vm.err_token = word;
         // a kind here would be read as the last variant's
         if (word[0] == ':' or kindWritten(word) != null) return error.Syntax;
+        // capitals are for types: one here is a type that is not there
+        if (std.ascii.isUpper(word[0])) return error.UnknownWord;
         const variant = try vm.intern(word);
         for (fields.items) |f| if (f.ptr == variant.ptr) return error.Syntax;
         try fields.append(vm.a, variant);
         word = try vm.nextWordToken();
         if (kindWritten(word)) |kind| {
             try kinds.append(vm.a, kind);
+            try of_types.append(vm.a, null);
             word = try vm.nextWordToken();
-        } else try kinds.append(vm.a, .none);
+        } else if (vm.structs.contains(word) or std.mem.eql(u8, word, name)) {
+            // a union may hold its own type: that is how trees are made (null: itself)
+            try kinds.append(vm.a, .record);
+            try of_types.append(vm.a, if (std.mem.eql(u8, word, name)) null else vm.structs.get(word).?);
+            word = try vm.nextWordToken();
+        } else {
+            try kinds.append(vm.a, .none);
+            try of_types.append(vm.a, null);
+        }
     }
     if (fields.items.len == 0) return error.Syntax;
     const t = try vm.a.create(records.Type);
-    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .is_union = true };
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .is_union = true, .of = of_types.items };
     for (fields.items, 0..) |f, i| {
         const of = try vm.a.create(records.Record);
         of.* = .{ .type = t, .values = &.{}, .tag = @intCast(i) };
@@ -294,7 +306,7 @@ fn variantP(vm: *Vm) Error!void {
     const kind = of.type.kinds[of.tag];
     if (kind == .none) return vm.push(.{ .record = of });
     const x = try vm.pop();
-    try kind.check(x);
+    try of.type.check(of.tag, x);
     const r = try vm.a.create(vm_mod.records.Record);
     r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
     try vm.push(.{ .record = r });
@@ -338,6 +350,7 @@ fn structP(vm: *Vm) Error!void {
     const name = try typeWritten(vm);
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
+    var of_types: std.ArrayList(?*const records.Type) = .empty;
     while (true) {
         const word = try vm.nextWordToken();
         if (std.mem.eql(u8, word, ";")) break;
@@ -346,7 +359,13 @@ fn structP(vm: *Vm) Error!void {
         const kind = try vm.nextWordToken();
         vm.err_token = kind;
         try fields.append(vm.a, field);
-        try kinds.append(vm.a, kindWritten(kind) orelse return error.UnknownWord);
+        if (kindWritten(kind)) |k| {
+            try kinds.append(vm.a, k);
+            try of_types.append(vm.a, null);
+        } else if (vm.structs.contains(kind)) {
+            try kinds.append(vm.a, .record);
+            try of_types.append(vm.a, vm.structs.get(kind).?);
+        } else return error.UnknownWord;
     }
     // every name is checked before any word is made, so a refused struct leaves none
     const accessors = try vm.a.alloc([]const u8, fields.items.len);
@@ -364,7 +383,7 @@ fn structP(vm: *Vm) Error!void {
         (try vm.getOrCreateWord(accessor)).impl = .{ .code = code };
     }
     const t = try vm.a.create(records.Type);
-    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items };
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .of = of_types.items };
     try vm.structs.put(vm.a, name, t);
     try vm.noteType(name, vm.lex.?.src[from..vm.lex.?.pos]);
     vm.said = vm.lex.?.pos;
@@ -445,6 +464,11 @@ pub fn register(vm: *Vm) !void {
     for (sets.words) |e| try vm.defPrim(e[0], e[1]);
     for (arrays.words) |e| try vm.defPrim(e[0], e[1]);
     for (collections.words) |e| try vm.defPrim(e[0], e[1]);
+    const ffi = @import("ffi.zig");
+    for (ffi.words) |e| try vm.defPrim(e[0], e[1]);
+    for (ffi.immediates) |e| try vm.defImmediate(e[0], e[1]);
+    for (debug.words) |e| try vm.defPrim(e[0], e[1]);
+    for (debug.immediates) |e| try vm.defImmediate(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -493,6 +517,7 @@ fn fetchR(vm: *Vm) Error!void {
 // ------------------------------------------------------ arithmetic/logic --
 
 const rational = vm_mod.rational;
+const debug = @import("debug.zig");
 
 /// An int or a fraction as a fraction; anything else is a type error.
 fn frac(v: Value) Error!rational.Frac {
@@ -1033,7 +1058,7 @@ fn assoc(vm: *Vm) Error!void {
         .record => |r| {
             if (key != .kw or r.type.is_union) return error.TypeMismatch;
             const i = r.type.find(key.kw) orelse return error.OutOfRange;
-            try r.type.kinds[i].check(x);
+            try r.type.check(i, x);
             const items = try vm.a.dupe(Value, r.values);
             items[i] = x;
             try vm.push(try recordValue(vm, r.type, items));
@@ -1143,7 +1168,7 @@ fn markStruct(vm: *Vm) Error!void {
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const given = vm.stack.items[mark..];
     if (given.len != t.fields.len) return error.OutOfRange;
-    for (given, t.kinds) |v, k| try k.check(v);
+    for (given, 0..) |v, i| try t.check(i, v);
     const r = try recordValue(vm, t, try vm.a.dupe(Value, given));
     vm.stack.shrinkRetainingCapacity(mark);
     try vm.push(r);

@@ -9,6 +9,11 @@ pub const line = if (build_options.readline) @import("line.zig") else @import("n
 pub const version = build_options.version;
 pub const Heap = vm.Heap;
 pub const coverage = vm.coverage;
+pub const Found = vm.Found;
+pub const fmt = @import("fmt.zig");
+pub const visibleWords = @import("prims.zig").visibleWords;
+pub const describe = @import("help.zig").describe;
+pub const records = vm.records;
 pub const background_failures = &vm.background_failures;
 pub const readRawLine = @import("prims.zig").readRawLine;
 
@@ -58,6 +63,10 @@ pub fn report(v: *Vm, e: vm.Error, name: []const u8, src: []const u8) void {
 /// Evaluate `src`, printing any error to the VM's output. Returns false on error
 /// (after resetting the VM so it can keep going).
 pub fn run(v: *Vm, src: []const u8, name: []const u8) bool {
+    const file = v.file;
+    // "error" is what the prompt calls its input
+    v.file = if (std.mem.eql(u8, name, "error")) "" else name;
+    defer v.file = file;
     v.eval(src) catch |e| {
         // the caller ends the program, once what was printed is out
         if (e == error.Quit) {
@@ -76,5 +85,6 @@ test {
     _ = @import("pvec.zig");
     _ = @import("pmap.zig");
     _ = @import("heap.zig");
+    _ = @import("fmt.zig");
 }
 pub const help = @import("help.zig");
