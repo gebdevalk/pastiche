@@ -170,8 +170,15 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_exe_tests.step);
     test_step.dependOn(&run_int_tests.step);
 
-    // `zig build coverage`: the integration tests with word counting on; the
-    // last test prints which library words never ran.
+    // The program itself, run from a shell: exit statuses, files and piped input.
+    const cli_tests = b.addSystemCommand(&.{"sh"});
+    cli_tests.addFileArg(b.path("test/cli.sh"));
+    cli_tests.addArtifactArg(exe);
+    cli_tests.expectExitCode(0);
+    test_step.dependOn(&cli_tests.step);
+
+    // `zig build coverage`: the integration tests with word counting on; which
+    // library words never ran is printed when they end (src/coverage.zig).
     const cov_tests = b.addTest(.{
         .root_module = b.createModule(.{
             .root_source_file = b.path("test/tests.zig"),

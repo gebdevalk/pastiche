@@ -567,7 +567,7 @@ pub const Vm = struct {
     // ---- dictionary ----
 
     /// The word `name` in `vocab`, created (undefined) if it is not there yet.
-    fn wordIn(self: *Vm, vocab: *Vocab, name: []const u8) !*Word {
+    pub fn wordIn(self: *Vm, vocab: *Vocab, name: []const u8) !*Word {
         if (vocab.words.get(name)) |w| return w;
         const w = try self.a.create(Word);
         w.* = .{ .name = try self.a.dupe(u8, name) };

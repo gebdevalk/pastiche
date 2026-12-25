@@ -174,12 +174,7 @@ const Copier = struct {
             try c.note(w, have);
             return have;
         };
-        const out = vocab.words.get(w.name) orelse blk: {
-            const n = try to.a.create(Word);
-            n.* = .{ .name = try to.a.dupe(u8, w.name) };
-            try vocab.words.put(to.a, n.name, n);
-            break :blk n;
-        };
+        const out = try to.wordIn(vocab, w.name);
         // noted first: a word may call itself
         try c.note(w, out);
         out.imm = w.imm;
