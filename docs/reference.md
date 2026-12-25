@@ -214,6 +214,9 @@ word that can fail leaves its result or an error; with nothing to give it leaves
 drops an `ok`. It stands directly in a definition, not in `'( )` or `[ ]`. `catch` replaces
 an error by what its quotation gives, drops an `ok`, and leaves other values alone.
 
+Values nested more than 10000 deep cannot be compared, used as keys or sent, and files
+may `load` one another 64 deep: both end in an error.
+
 `read-file`, `write-file`, `append-file`, `read-line` and `str>int` leave errors. A mistake
 in the program (a wrong type, an empty stack, an index out of range, `fail`) stops it.
 

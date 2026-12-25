@@ -92,7 +92,11 @@ pub fn main(init: std.process.Init) !void {
     };
     if (files.len > 0) {
         for (files, 0..) |path, i| {
-            var src: []const u8 = try Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 << 20));
+            var src: []const u8 = Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(16 << 20)) catch |e| {
+                try out.print("pastiche: cannot read {s}: {s}\n", .{ path, @errorName(e) });
+                try out.flush();
+                std.process.exit(1);
+            };
             var last = false;
             if (std.mem.startsWith(u8, src, "#!")) {
                 // the line stays, empty, so that line numbers hold
@@ -120,14 +124,13 @@ pub fn main(init: std.process.Init) !void {
         }
         try out.flush();
         if (!interactive) {
+            // a task or a thread that failed said so and the rest went on
+            if (pastiche.background_failures.load(.monotonic) > 0) std.process.exit(1);
             return;
         }
     }
 
     // REPL
-    var in_buf: [4096]u8 = undefined;
-    var in_file: Io.File.Reader = .init(.stdin(), io, &in_buf);
-    const in = &in_file.interface;
     var cap: Io.Writer.Allocating = .init(std.heap.page_allocator);
     defer cap.deinit();
     // An error resets the VM; the vocabularies in use go back to what they were before the input.
@@ -147,7 +150,7 @@ pub fn main(init: std.process.Init) !void {
             }
             try prompt(out, vm.stack.items.len, vm.incomplete());
             try out.flush();
-            break :blk (in.takeDelimiter('\n') catch break) orelse break;
+            break :blk (try pastiche.readRawLine(vm.input, arena)) orelse break;
         };
         const owned = try arena.dupe(u8, stripPrompt(line));
         if (!vm.incomplete() and std.mem.trim(u8, owned, " \t\r").len == 0) continue;
@@ -173,7 +176,8 @@ pub fn main(init: std.process.Init) !void {
 /// The .pstc files of a folder, sorted; a path that is not a folder is a file itself.
 fn testFiles(a: std.mem.Allocator, io: Io, path: []const u8, into: *std.ArrayList([]const u8)) !void {
     var dir = Io.Dir.cwd().openDir(io, path, .{ .iterate = true }) catch |e| switch (e) {
-        error.NotDir => return into.append(a, path),
+        // a missing one is reported when it is read
+        error.NotDir, error.FileNotFound => return into.append(a, path),
         else => return e,
     };
     defer dir.close(io);
@@ -203,7 +207,12 @@ fn runTests(a: std.mem.Allocator, io: Io, out: *Io.Writer, named: []const [:0]co
         vm.heap = &heap;
         vm.io = io;
         try pastiche.loadPrelude(&vm);
-        const src = try Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20));
+        const src = Io.Dir.cwd().readFileAlloc(io, path, a, .limited(16 << 20)) catch |e| {
+            try out.print("pastiche: cannot read {s}: {s}\nFAIL {s}\n", .{ path, @errorName(e), path });
+            failed += 1;
+            continue;
+        };
+        const before = pastiche.background_failures.load(.monotonic);
         vm.dir = std.fs.path.dirname(path) orelse "";
         var ok = pastiche.run(&vm, src, path);
         if (ok and vm.incomplete()) {
@@ -212,6 +221,7 @@ fn runTests(a: std.mem.Allocator, io: Io, out: *Io.Writer, named: []const [:0]co
         }
         // `0 exit` is a pass too
         if (vm.quit) ok = vm.exit_code == 0;
+        if (pastiche.background_failures.load(.monotonic) != before) ok = false;
         try out.print("{s} {s}\n", .{ if (ok) "pass" else "FAIL", path });
         if (!ok) failed += 1;
     }

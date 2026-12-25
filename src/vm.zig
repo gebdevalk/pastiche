@@ -35,6 +35,7 @@ pub const Error = error{
     FileFailed,
     Quit,
     Failed,
+    TooDeep,
 } || Allocator.Error || Io.Writer.Error;
 
 /// Fixed capacity of the call-frame stack; deeper is `error.CallDepth`.
@@ -48,6 +49,33 @@ const marks_size = 64; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
 const gc_floor = 128 << 20;
 const locals_size = 16384; // locals frames, values (all live frames together)
+/// files loading files; deeper is a file that loads itself
+const max_loading = 64;
+
+/// How deep values may be nested in one another where they are walked (compared, hashed,
+/// copied). The walks recurse on the machine stack, which must not run out.
+const max_nesting = 10_000;
+threadlocal var nesting: u32 = 0;
+/// set by a walk that went too deep; the word that ran it then fails
+pub threadlocal var too_deep = false;
+
+/// One level down in a walk. False, and `too_deep` set, when that is one too many;
+/// otherwise `ascend` afterwards.
+pub fn descend() bool {
+    if (nesting >= max_nesting) {
+        too_deep = true;
+        return false;
+    }
+    nesting += 1;
+    return true;
+}
+pub fn ascend() void {
+    nesting -= 1;
+}
+
+/// What tasks and threads have failed with: they go on without the one that failed, so
+/// this is how the program's end knows.
+pub var background_failures: std.atomic.Value(usize) = .init(0);
 
 // ---------------------------------------------------------------- values --
 
@@ -96,7 +124,7 @@ pub const KeyContext = struct {
         return switch (k) {
             .int => |i| hashInt(i),
             .rat => |r| if (r.den == 1) hashInt(r.num) else hashFloat(number(k).?),
-            .float => |f| if (@floor(f) == f and @abs(f) < 0x1p62) hashInt(@intFromFloat(f)) else hashFloat(f),
+            .float => |f| if (@floor(f) == f and f >= -0x1p63 and f < 0x1p63) hashInt(@intFromFloat(f)) else hashFloat(f),
             .boolean => |b| if (b) 0x9e3779b1 else 0x85ebca6b,
             .str => |s| @truncate(std.hash.Wyhash.hash(2, s)),
             .kw => |s| @truncate(std.hash.Wyhash.hash(3, s)),
@@ -119,9 +147,13 @@ pub fn isKey(v: Value) bool {
     return switch (v) {
         .int, .rat, .float, .boolean, .str, .kw => true,
         // not one that holds something that could change, or that has no hash
-        .vec => |x| for (0..x.len) |i| {
-            if (!isKey(x.get(i))) break false;
-        } else true,
+        .vec => |x| blk: {
+            if (!descend()) break :blk false;
+            defer ascend();
+            break :blk for (0..x.len) |i| {
+                if (!isKey(x.get(i))) break false;
+            } else true;
+        },
         else => false,
     };
 }
@@ -140,8 +172,37 @@ pub fn number(v: Value) ?f64 {
     };
 }
 
+/// the whole number a value is exactly, if it is an int or a whole fraction
+pub fn wholeOf(v: Value) ?i64 {
+    return switch (v) {
+        .int => |i| i,
+        .rat => |r| if (r.den == 1) r.num else null,
+        else => null,
+    };
+}
+
+/// An int against a decimal, exactly: turning the int into a decimal would round a large
+/// one. Null for a decimal that is not a number.
+pub fn orderIntFloat(i: i64, f: f64) ?std.math.Order {
+    if (std.math.isNan(f)) return null;
+    if (f >= 0x1p63) return .lt;
+    if (f < -0x1p63) return .gt;
+    const below = @floor(f);
+    const whole: i64 = @intFromFloat(below);
+    if (i != whole) return std.math.order(i, whole);
+    return if (f > below) .lt else .eq;
+}
+
 pub fn valuesEqual(a: Value, b: Value) bool {
+    if (!descend()) return false;
+    defer ascend();
     if (a == .float or b == .float) {
+        if (b == .float) {
+            if (wholeOf(a)) |i| return orderIntFloat(i, b.float) == .eq;
+        }
+        if (a == .float) {
+            if (wholeOf(b)) |i| return orderIntFloat(i, a.float) == .eq;
+        }
         const x = number(a) orelse return false;
         const y = number(b) orelse return false;
         return x == y;
@@ -401,7 +462,7 @@ pub const Vm = struct {
     top: *Scope,
     def_word: ?*Word = null,
     /// what that word had before, put back if the definition is refused
-    def_old: struct { doc: []const u8, imm: bool } = undefined,
+    def_old: struct { doc: []const u8, imm: bool, new: bool, vocab: *Vocab } = undefined,
     /// The word most recently finished by `;`, for `immediate`.
     last_def: ?*Word = null,
     /// Between `<private` and `private>`: new words are private.
@@ -718,7 +779,8 @@ pub const Vm = struct {
                                 if (tail) self.popFrame();
                                 switch (w.impl) {
                                     .prim => |p| {
-                                        p(self) catch |e| return self.failure(w, if (tail) body else null, e);
+                                        p(self) catch |e| return self.failure(w, if (tail) body else null, depthError(e));
+                                        if (too_deep) return self.failure(w, if (tail) body else null, depthError(error.TooDeep));
                                         // call/if/times/while push a frame
                                         if (tail or frames.items.len != depth) continue :outer;
                                     },
@@ -802,6 +864,14 @@ pub const Vm = struct {
         return e;
     }
 
+    /// A walk that went too deep answers something; that is the error to report, not
+    /// what came of the answer.
+    fn depthError(e: Error) Error {
+        if (!too_deep) return e;
+        too_deep = false;
+        return error.TooDeep;
+    }
+
     /// Stop the running task once the primitive that asks has returned.
     pub fn pushPause(self: *Vm) Error!void {
         try self.pushFrame(.{ .kind = .pause });
@@ -833,7 +903,10 @@ pub const Vm = struct {
                 self.err_token = w.name;
                 return error.UndefinedWord;
             },
-            .prim => |p| try p(self),
+            .prim => |p| {
+                p(self) catch |e| return depthError(e);
+                if (too_deep) return depthError(error.TooDeep);
+            },
             .immediate => {
                 self.err_token = w.name;
                 return error.Syntax;
@@ -963,6 +1036,10 @@ pub const Vm = struct {
     /// `load`: run a file's source inside the program that asks for it. Its `use:` and
     /// `in:` end with it.
     pub fn load(self: *Vm, path: []const u8, src: []const u8) Error!void {
+        if (self.loading >= max_loading) {
+            self.err_token = "load: files load one another too deeply";
+            return error.CallDepth;
+        }
         const saved = try self.saveVocabs();
         const dir = self.dir;
         const private = self.private_mode;
@@ -1328,6 +1405,7 @@ pub const Vm = struct {
         if (self.builders.items.len != 0) return error.Syntax;
         const at = self.lex.?.tok_start;
         const name = try self.nextWordToken();
+        const new = !self.current.words.contains(name);
         const word = try self.getOrCreateWord(name);
         const doc = help.region(self.lex.?.src, at);
         // the comments above come along, but not code before the `:` on its line
@@ -1341,7 +1419,7 @@ pub const Vm = struct {
         try self.beginBody(.def);
         word.imm = false;
         self.def_word = word;
-        self.def_old = .{ .doc = old_doc, .imm = old_imm };
+        self.def_old = .{ .doc = old_doc, .imm = old_imm, .new = new, .vocab = self.current };
         if (!with_locals) return;
 
         // ( a b -- c ): inputs become locals, popped top-first.
@@ -1376,8 +1454,6 @@ pub const Vm = struct {
         errdefer {
             word.impl = old;
             self.restoreDef(word);
-            // a new word that is refused leaves no name behind
-            if (old == .undefined) _ = self.current.words.remove(word.name);
         }
         try self.checkTypes(word);
         word.pure = false;
@@ -1391,6 +1467,8 @@ pub const Vm = struct {
     fn restoreDef(self: *Vm, word: *Word) void {
         word.doc = self.def_old.doc;
         word.imm = self.def_old.imm;
+        // a new word that is refused leaves no name behind
+        if (self.def_old.new) _ = self.def_old.vocab.words.remove(word.name);
     }
 
     /// Refuse a definition that can never work (types.zig).
@@ -1521,6 +1599,7 @@ pub fn errorMessage(e: Error) []const u8 {
         error.FileFailed => "could not read the file",
         error.Quit => "quit",
         error.Failed => "failed",
+        error.TooDeep => "nested too deeply",
         error.OutOfMemory => "out of memory",
         error.WriteFailed => "write failed",
     };

@@ -623,6 +623,8 @@ fn eq(vm: *Vm) Error!void {
 fn lessThan(a: Value, b: Value) Error!bool {
     if (a == .int and b == .int) return a.int < b.int;
     if (a == .vec and b == .vec) { // lexicographic, the shorter first when one starts the other
+        if (!vm_mod.descend()) return error.TooDeep;
+        defer vm_mod.ascend();
         for (0..@min(a.vec.len, b.vec.len)) |i| {
             if (try lessThan(a.vec.get(i), b.vec.get(i))) return true;
             if (try lessThan(b.vec.get(i), a.vec.get(i))) return false;
@@ -631,8 +633,17 @@ fn lessThan(a: Value, b: Value) Error!bool {
     }
     if (a == .str and b == .str) return std.mem.lessThan(u8, a.str, b.str);
     if (a == .kw and b == .kw) return std.mem.lessThan(u8, a.kw, b.kw);
-    if (a == .float or b == .float)
-        return (vm_mod.number(a) orelse return error.TypeMismatch) < (vm_mod.number(b) orelse return error.TypeMismatch);
+    if (a == .float or b == .float) {
+        const x = vm_mod.number(a) orelse return error.TypeMismatch;
+        const y = vm_mod.number(b) orelse return error.TypeMismatch;
+        if (b == .float) {
+            if (vm_mod.wholeOf(a)) |i| return vm_mod.orderIntFloat(i, y) == .lt;
+        }
+        if (a == .float) {
+            if (vm_mod.wholeOf(b)) |i| return vm_mod.orderIntFloat(i, x) == .gt;
+        }
+        return x < y;
+    }
     return rational.less(try frac(a), try frac(b));
 }
 /// ( a b -- ? )
@@ -856,20 +867,26 @@ fn trimP(vm: *Vm) Error!void {
 /// ( -- line )  without its newline; `error.end-of-input` when there is no more
 fn readLine(vm: *Vm) Error!void {
     try vm.out.flush();
+    const line = try readRawLine(vm.input, vm.a) orelse return vm.push(.{ .@"error" = try vm.intern("end-of-input") });
+    try vm.push(.{ .str = line });
+}
+/// The next line of `fd`, without its newline and of any length; null at the end. A byte
+/// at a time, so that nothing past the line is taken: the prompt and `read-line` share
+/// their input.
+pub fn readRawLine(fd: std.posix.fd_t, a: std.mem.Allocator) Error!?[]u8 {
     var line: std.ArrayList(u8) = .empty;
     var byte: [1]u8 = undefined;
     while (true) {
-        // a byte at a time: nothing past the line is taken from the input
-        const n = std.c.read(vm.input, &byte, 1);
+        const n = std.c.read(fd, &byte, 1);
         if (n < 0) return error.FileFailed;
         if (n == 0) {
-            if (line.items.len == 0) return vm.push(.{ .@"error" = try vm.intern("end-of-input") });
+            if (line.items.len == 0) return null;
             break;
         }
         if (byte[0] == '\n') break;
-        try line.append(vm.a, byte[0]);
+        try line.append(a, byte[0]);
     }
-    try vm.push(.{ .str = line.items });
+    return line.items;
 }
 /// ( -- vec )  what the program was given on its command line
 fn argsP(vm: *Vm) Error!void {
@@ -1026,6 +1043,14 @@ fn assoc(vm: *Vm) Error!void {
 }
 
 threadlocal var prng: std.Random.DefaultPrng = .init(0x6d75);
+/// a seed for a new thread, drawn from this one's numbers: each thread has a sequence of
+/// its own, and after `seed` the same ones again
+pub fn drawSeed() u64 {
+    return prng.random().int(u64);
+}
+pub fn setSeed(s: u64) void {
+    prng = .init(s);
+}
 /// the next random number, in millionths: 0 to 999999
 fn randomMillionths() i64 {
     return prng.random().intRangeLessThan(i64, 0, 1_000_000);

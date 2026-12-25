@@ -50,6 +50,8 @@ const Copier = struct {
     }
 
     fn value(c: *Copier, v: Value) Error!Value {
+        if (!vm_mod.descend()) return error.TooDeep;
+        defer vm_mod.ascend();
         return switch (v) {
             .int, .rat, .float, .boolean, .ok, .nil => v,
             .str => |s| .{ .str = try c.a.dupe(u8, s) },
@@ -264,6 +266,8 @@ const Thread = struct {
     id: usize,
     parent: usize,
     clock: i128,
+    /// where its random numbers start
+    seed: u64,
     out_buf: [4096]u8 = undefined,
     out: union(enum) { file: Io.File.Writer, none: Io.Writer.Discarding } = undefined,
 
@@ -292,6 +296,9 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
     vm.io = from.io;
     try root.loadPrelude(vm);
     vm.dir = try vm.a.dupe(u8, from.dir);
+    const args = try vm.a.alloc([]const u8, from.args.len);
+    for (args, from.args) |*x, y| x.* = try vm.a.dupe(u8, y);
+    vm.args = args;
 
     var c: Copier = .{ .a = vm.a, .to = vm, .from = from };
     defer c.seen.deinit(gpa);
@@ -307,6 +314,7 @@ fn run(t: *Thread) void {
     self_id = t.id;
     parent_id = t.parent;
     prims.setClock(t.clock);
+    prims.setSeed(t.seed);
     const vm = &t.vm;
     vm.apply(t.body) catch |e| if (e != error.Quit) {
         vm.noteTrace();
@@ -314,6 +322,7 @@ fn run(t: *Thread) void {
         vm.err_token = if (vm.failed) |f| f.word else "?";
         vm.out.print("thread {d} ", .{t.id}) catch {};
         root.report(vm, e, "error", "");
+        _ = vm_mod.background_failures.fetchAdd(1, .monotonic);
     };
     vm.out.flush() catch {};
     t.destroy();
@@ -349,7 +358,7 @@ fn threadP(vm: *Vm) Error!void {
     }
 
     const t = try gpa.create(Thread);
-    t.* = .{ .id = id, .parent = self_id, .clock = prims.clock() };
+    t.* = .{ .id = id, .parent = self_id, .clock = prims.clock(), .seed = prims.drawSeed() };
     errdefer t.destroy();
     prepare(t, vm, q) catch |e| return switch (e) {
         error.OutOfMemory => error.OutOfMemory,

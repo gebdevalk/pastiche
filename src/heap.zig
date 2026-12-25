@@ -1,5 +1,6 @@
 //! The VM's memory: blocks of a few fixed sizes, reused as soon as they are freed, and a
-//! collector that runs only when asked (`gc`).
+//! collector that runs when asked (`gc`) and, between words, once the heap has grown
+//! enough (vm.zig).
 //!
 //! The collector is mark and sweep and moves nothing. Sweeping is lazy: a collection only
 //! finds what is live, and a chunk is swept when a block of its size is next wanted, so

@@ -215,6 +215,8 @@ const Saver = struct {
 
     fn value(s: *Saver, v: Value) Error!void {
         if (v != .quot) return;
+        if (!vm_mod.descend()) return error.TooDeep;
+        defer vm_mod.ascend();
         try s.calls(v.quot.code);
         for (v.quot.curried) |x| try s.value(x);
     }
