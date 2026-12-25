@@ -88,6 +88,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `delete-file` | `( path -- ok )` | remove a file |
 | `denominator` | `( n -- int )` | the lower part of a fraction |
 | `depth` | `( -- n )` | how many items are on the stack |
+| `deq` | `( vec -- vec' x )` | dequeue: the vector without its first item, and that item |
 | `difference` | `( a b -- set )` | in a and not in b |
 | `dip` | `( x quot -- x )` | Factor-style dataflow combinators |
 | `disj` | `( set x -- set' )` | without x |
@@ -181,7 +182,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `pick` | `( n -- x )` | copy the item n below the top: 0 pick is dup |
 | `pick-one` | `( ? a b -- a\|b )` | a when the flag is true, else b |
 | `poll` | `( -- x ? )` | a message if there is one |
-| `pop-last` | `( vec -- vec' x )` | a new vector without the last item, and that item |
+| `pop` | `( vec -- vec' x )` | a new vector without the last item, and that item |
 | `postpone` | `( -- )` | `postpone name`: when this word runs, it compiles name |
 | `print` | `( x -- )` | print |
 | `private` | `( -- )` | `use:` does not export the word just defined |

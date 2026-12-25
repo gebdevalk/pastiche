@@ -68,7 +68,7 @@ const kernel = [_]Entry{
     .{ ".s", "( -- )  show the stack" },
     .{ "conj", "( coll x -- coll' )  a vector with x at the end, or a set with x in it" },
     .{ "assoc", "( coll key x -- new )  an item of a vector or array, a key of a map or a field of a struct, replaced" },
-    .{ "pop-last", "( vec -- vec' x )  a new vector without the last item, and that item" },
+    .{ "pop", "( vec -- vec' x )  a new vector without the last item, and that item" },
     .{ "dissoc", "( map key -- map' )  a new map without the key" },
     .{ "[", "( -- )  start a vector: [ 1 2 3 ]" },
     .{ "]", "( -- )  end a vector" },

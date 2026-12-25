@@ -49,7 +49,7 @@ around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`.
 
-**Values never change.** `conj`, `assoc`, `dissoc` and `pop-last` give a new vector or map that
+**Values never change.** `conj`, `assoc`, `dissoc` and `pop` give a new vector or map that
 shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`). The one thing that does
 change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( vec i x -- vec' )`,
 `( map key -- val ? )`. A map's entries are in no particular order; `<map>` is the empty one and

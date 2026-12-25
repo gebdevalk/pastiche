@@ -115,7 +115,7 @@ test "vectors never change" {
     try expectOut("20 ", "[ 10 20 30 ] 1 nth .");
     try expectOut("[1 2] [1 2 3] ", "[ 1 2 ] dup 3 conj swap . .");
     try expectOut("[1 2] [9 2] ", "[ 1 2 ] dup 0 9 assoc swap . .");
-    try expectOut("[1] 2 [1 2] ", "[ 1 2 ] dup pop-last swap . . .");
+    try expectOut("[1] 2 [1 2] ", "[ 1 2 ] dup pop swap . . .");
     try expectOut("2 2 :Vec ", "[ 1 2 ] dup length . dup 1 nth . type-of .");
     try expectOut("true false ", "[ 1 2 ] [ 1 2 ] = . [ ] [ 1 ] = .");
     try expectOut("[2 4 6] ", "[ 1 2 3 ] '( 2 * ) map .");
@@ -126,7 +126,7 @@ test "vectors never change" {
     // across many leaves, and through a collection
     try expectOut("5000 0 4999 ", "5000 iota constant v gc v length . v 0 nth . v 4999 nth .");
     try expectErr(error.OutOfRange, "[ ] 0 nth");
-    try expectErr(error.OutOfRange, "[ ] pop-last");
+    try expectErr(error.OutOfRange, "[ ] pop");
 }
 
 test "boxes" {
@@ -160,7 +160,7 @@ test "errors" {
     try expectErr(error.Syntax, ")");
     try expectErr(error.TypeMismatch, "5 @");
     try expectErr(error.OutOfRange, "[ 1 ] 5 nth");
-    try expectErr(error.OutOfRange, "[ ] pop-last");
+    try expectErr(error.OutOfRange, "[ ] pop");
     try expectErr(error.OutOfRange, "{ 1 }");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
     try expectErr(error.Syntax, "]");
@@ -876,7 +876,7 @@ test "what a later quotation and a vector's items are is checked" {
     try expectErr(bad, ": f error.x '( 1 + ) catch ;");
     try expectErr(bad, ": f [ \"a\" \"b\" ] 0 nth 1 + ;");
     try expectErr(bad, ": f [ ] \"a\" conj 0 nth 1 + ;");
-    try expectErr(bad, ": f [ 1 2 ] pop-last nip \"x\" concat ;");
+    try expectErr(bad, ": f [ 1 2 ] pop nip \"x\" concat ;");
     try expectErr(bad, "union: U n num ; : f \"x\" U.n ;");
     // mixed items, and vectors a branch or a loop changes, are left alone
     try expectOut("2 ", ": f [ 1 \"a\" ] 0 nth 1 + ; f .");
@@ -1138,7 +1138,7 @@ test "a set holds each value once, and sets combine" {
     try expectOut("2 ", ": add ( s x -- s' ) conj ; #{ 1 } 2 add length .");
     try expectOut("3 ", "struct: C notes Set ; #C{ #{ 0 4 7 } } .notes length .");
     try expectOut("#{60} ", "variable v #{ 60 } v ! '( parent v @ send ) thread wait receive .");
-    try expectErr(error.TypeMismatch, "#{ [ 1 ] }");
+    try expectErr(error.TypeMismatch, "#{ { } }");
     try expectErr(error.TypeMismatch, "#{ 1 } [ 1 ] union");
     try expectErr(error.TypeMismatch, ": f \"x\" 1 conj ;");
     try expectErr(error.TypeMismatch, ": f [ 1 ] #{ 1 } union ;");
@@ -1198,4 +1198,24 @@ test "get, has?, add, remove and concat work on every collection they fit" {
     try expectErr(error.TypeMismatch, ": f \"a\" 1 concat ;");
     try expectErr(error.TypeMismatch, ": f [ 1 ] :a get ;");
     try expectErr(error.TypeMismatch, ": f [ \"a\" ] 0 get 1 + ;");
+}
+
+test "deq and pop shrink a vector and give the item" {
+    try expectOut("1 [2 3] 3 [1 2] [1 2 3] ", "[ 1 2 3 ] to v v deq . . v pop . . v .");
+    try expectOut("ann [\"bob\"] ", "variable q [ \"ann\" \"bob\" ] q ! q @ deq to who q ! who print \" \" print q @ .");
+    try expectErr(error.OutOfRange, "[ ] deq");
+}
+
+test "a vector of keys is a set's member and a map's key" {
+    const s = "#{ [ 0 4 7 ] [ 2 5 9 ] } to chords ";
+    try expectOut("true false 2 true ", s ++ "chords [ 0 4 7 ] has? . chords [ 7 4 0 ] has? . chords [ 2 5 9 ] add length . chords [ 0 4 7 ] remove [ 0 4 7 ] has? not .");
+    try expectOut("C Dm false nil ", "{ [ 0 4 7 ] \"C\" [ 2 5 9 ] \"Dm\" } to names names [ 0 4 7 ] get print \" \" print names [ 2 5 9 ] get print \" \" print names [ 1 ] at . .");
+    // equal numbers are one key, inside a vector as outside it
+    try expectOut("1 true ", "#{ [ 1 2 ] [ 1.0 2/1 ] } length . #{ [ [ 1 ] \"a\" :b ] } [ [ 1.0 ] \"a\" :b ] has? .");
+    // longer than one leaf, built in two ways
+    try expectOut("true ", "#{ 100 iota } 99 iota 99 add has? .");
+    try expectOut("true ", "#{ [ 1 2 ] } to a '( parent receive send ) thread to t t a send receive [ 1 2 ] has? . t wait");
+    try expectErr(error.TypeMismatch, "#{ [ 1 { } ] }");
+    try expectErr(error.TypeMismatch, "0 <box> to b #{ [ b ] }");
+    try expectErr(error.TypeMismatch, "{ [ '( ) ] 1 }");
 }

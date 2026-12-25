@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:38</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 11:04</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -299,9 +299,9 @@ true 60 100</code></pre>
 <p><code>at</code> leaves the value and then whether the key was there,
 so the flag prints first.</p>
 <p>Vectors and maps <strong>never change</strong>. <code>conj</code>,
-<code>assoc</code>, <code>dissoc</code> and <code>pop-last</code> give a
-new one and leave the old one as it was. The new one shares most of the
-old, so this is cheap.</p>
+<code>assoc</code>, <code>dissoc</code> and <code>pop</code> give a new
+one and leave the old one as it was. The new one shares most of the old,
+so this is cheap.</p>
 <pre class="forth"><code>v 4 conj . v . cr
 v 0 99 assoc . v . cr
 note :pitch 62 assoc :pitch at drop .  note :pitch at drop . cr
@@ -373,6 +373,27 @@ true false
 [60 64 67] [60 67]
 {:pitch 60}
 [60 64 67]</code></pre>
+<h2 id="stacks-and-queues">Stacks and queues</h2>
+<p>A vector serves as both. You put items in the same way, with
+<code>add</code>; the end you take from makes the difference.
+<code>first</code> and <code>last</code> only look. <code>deq</code> and
+<code>pop</code> give you the shorter vector and the item.</p>
+<pre class="forth"><code>[ &quot;ann&quot; &quot;bob&quot; ] &quot;cat&quot; add to line
+line first print &quot; &quot; print line last print cr
+line deq . . cr
+line pop . . cr
+line . cr</code></pre>
+<pre class="text"><code>ann cat
+ann [&quot;bob&quot; &quot;cat&quot;]
+cat [&quot;ann&quot; &quot;bob&quot;]
+[&quot;ann&quot; &quot;bob&quot; &quot;cat&quot;]</code></pre>
+<p>A vector never changes, so keep the shorter one if you want the item
+gone:</p>
+<pre class="forth"><code>variable waiting  [ &quot;ann&quot; &quot;bob&quot; ] waiting !
+waiting @ deq to who waiting !
+who print cr waiting @ . cr</code></pre>
+<pre class="text"><code>ann
+[&quot;bob&quot;]</code></pre>
 <h2 id="structs">Structs</h2>
 <p>A struct has named fields, each of a declared kind, and a name with a
 capital. <code>.field</code> reads one and <code>assoc</code> makes a
