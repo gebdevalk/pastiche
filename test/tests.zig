@@ -1709,3 +1709,32 @@ test "a chain of vector words runs as one loop, across words" {
     try expectErr(error.DivideByZero, ": k 100 iota '(0 swap /) map drop ; k");
     try expectErr(error.DivideByZero, ": l 100 iota '(50 - 1 swap /) map sum ; l .");
 }
+
+test "decimals run as machine code, to the same results and errors" {
+    try expectOut("1498.4999999998852 ",
+        \\: work ( num -- num )  n => 0.0 to a 0 n for i => a 1.5 + 0.999 * to a end a ;
+        \\3000000 work .
+    );
+    try expectOut("3.5 3 ", ": s ( num num -- num ) + ; 1.5 2 s . 1 2 s .");
+    try expectOut("false false false ", ": n ( num -- bool bool bool ) x => x x = x 1.0 < 1.0 x < ; 1000000000000000000000.0 to h 0 20 for i => h h * to h end h h - n . . .");
+    // a whole number and a decimal are compared exactly
+    try expectOut("false ", ": e ( num num -- bool ) = ; 9007199254740993 9007199254740992.0 e .");
+    try expectOut("2475.0 0 ", ": t ( [num] -- num ) 0 '+ fold ; 100 iota '(0.5 *) map t . [ ] t .");
+    try expectErr(error.DivideByZero, ": d ( num num -- num ) / ; 1.0 0.0 d .");
+}
+
+test "a struct that is only read is never built" {
+    try expectOut("2000003000000 ",
+        \\struct P x num y num ;
+        \\: work ( num -- num )  n => 0 to a 0 n for i => #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;
+        \\2000000 work .
+    );
+    // what a name holds is its own, whatever is read before it is given another
+    try expectOut("12 ",
+        \\struct P x num y num = 10 ;
+        \\: k ( num -- num ) to v #P{ x: v } to p p .x #P{ x: 2 y: 0 } to p p .x + p .y + ;
+        \\10 k .
+    );
+    try expectErr(error.OutOfRange, "struct B x u8 ; : m ( num -- num ) to v #B{ x: v } .x ; 7 m . 300 m .");
+}
+
