@@ -296,16 +296,14 @@ change them.
 [10 20 30] 105
 ```
 
-`curry` puts a value in front of a quotation, and `dip`, `keep` and `bi` rearrange the stack
-around one.
+`curry` puts a value in front of a quotation.
 
 ```forth
 5 '( * ) curry to times5   6 times5 call .
-7 '( 1 + ) '( 2 * ) bi . .
 ```
 
 ```text
-30 14 8
+30
 ```
 
 ## Text

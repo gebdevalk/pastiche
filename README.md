@@ -122,7 +122,7 @@ A definition's types are inferred as it is made, and `type name` shows them:
 A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
 gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
 
-- A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
+- A word that runs a quotation it is handed (`call`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
 - The kinds are `num bool str kw Vec Box Map Set record word Quot error ok`. Of a vector only a
   kind all its items share is tracked; what boxes and maps hold is not, and `match` is not checked.
