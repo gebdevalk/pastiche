@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:56</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 16:13</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -348,13 +348,20 @@ takes:</p>
 <pre><code>:: scale ( v k -- v&#39; )  v &#39;( k * ) map ;
 [ 1 2 3 ] &#39;( x | x x * ) map .
 
-5 0 &gt; &#39;( &quot;yes&quot; ) &#39;( &quot;no&quot; ) if print
-3 0 &#39;( i . ) loop                      \ 0 1 2, `j` and `k` are the loops around
+5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
+cond x 0 &gt; =&gt; &quot;+&quot; | x 0 &lt; =&gt; &quot;-&quot; | else =&gt; &quot;0&quot; end
+0 3 for i =&gt; i . end                      \ 0 1 2
+5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
+1 while dup 100 &lt; =&gt; 2 * end
 3 &#39;( &quot;la &quot; print ) times
 [ 1 2 3 ] &#39;( 2 * ) map .              \ also filter, fold, each</code></pre>
-<p><code>when</code>, <code>unless</code>, <code>while</code>,
-<code>dip</code>, <code>keep</code>, <code>bi</code> and
-<code>tri</code> are in <a href="words.html">words.md</a>.</p>
+<p><code>if</code>, <code>cond</code>, <code>while</code> and
+<code>for</code> are blocks closed by <code>end</code>. What is in one
+is part of the code around it: it can set that code's locals and use
+<code>try</code>. A quotation is for code that is handed to something,
+as to <code>map</code>. <code>dip</code>, <code>keep</code>,
+<code>bi</code> and <code>tri</code> are in <a
+href="words.html">words.md</a>.</p>
 <h2 id="types">Types</h2>
 <p>Built-in types of single values have lowercase names
 (<code>i64</code>, <code>ratio</code>, <code>str</code>). Types that
@@ -506,7 +513,7 @@ it.</p>
 <code>str&gt;int</code> work on strings. <code>length</code> and
 <code>substr</code> count bytes. <code>read-line</code> gives a line of
 input, or <code>error.end-of-input</code>:</p>
-<pre><code>: echo ( -- )  read-line dup error? &#39;( drop ) &#39;( print cr echo ) if ;</code></pre>
+<pre><code>: echo ( -- )  read-line dup error? if drop else print cr echo end ;</code></pre>
 <p><code>str&gt;num</code> reads a number as it is written in a program
 (<code>42</code>, <code>-0.7</code>, <code>3/4</code>).
 <code>upper</code> and <code>lower</code> change case,

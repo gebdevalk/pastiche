@@ -50,6 +50,19 @@ const Item = struct {
     elem: ?Kind = null,
 };
 
+/// Part of a body: what one side of a branch or one pass of a loop runs.
+const Range = struct { code: *const Code, from: usize, to: usize, locals: []?Item, index: bool = false };
+
+/// What a branch or a loop may run.
+const Path = union(enum) { quot: Item, range: Range };
+
+fn localsOf(p: Path) []?Item {
+    return switch (p) {
+        .quot => &.{},
+        .range => |r| r.locals,
+    };
+}
+
 /// a type variable: bound to another one, or possibly to a kind
 const Var = struct { parent: u32, kind: ?Kind };
 
@@ -262,7 +275,16 @@ const Checker = struct {
         defer c.depth -= 1;
         const locals = try c.a.alloc(?Item, code.nslots);
         @memset(locals, null);
-        for (code.ops) |op| {
+        try c.runRange(.{ .code = code, .from = 0, .to = code.ops.len, .locals = locals });
+    }
+
+    fn runRange(c: *Checker, r: Range) Stop!void {
+        const code = r.code;
+        const locals = r.locals;
+        var at = r.from;
+        while (at < r.to) {
+            const op = code.ops[at];
+            at += 1;
             c.steps += 1;
             if (c.steps > max_steps) return c.giveUp("too much to follow");
             switch (op) {
@@ -283,8 +305,47 @@ const Checker = struct {
                 },
                 .call => |w| try c.callWord(w),
                 // which arm runs is only known when it does
-                .match, .jump => return c.giveUp("`match` is not checked"),
+                .match => return c.giveUp("`match` is not checked"),
+                // over what the other side of a branch does, which has its own stretch
+                .jump, .back, .for_back => {},
+                .branch => |x| {
+                    _ = try c.popKind(.bool);
+                    try c.branch(
+                        .{ .range = .{ .code = code, .from = at, .to = at + x.to, .locals = locals } },
+                        .{ .range = .{ .code = code, .from = at + x.to, .to = at + x.end, .locals = locals } },
+                    );
+                    at += x.end;
+                },
+                .loop_top => |x| {
+                    // the test, its branch, the body and the way back
+                    const test_end = at + x.branch;
+                    try c.loop(
+                        .{ .range = .{ .code = code, .from = at, .to = test_end, .locals = locals } },
+                        .{ .range = .{ .code = code, .from = test_end + 1, .to = at + x.end, .locals = locals } },
+                    );
+                    at += x.end;
+                },
+                .for_start => |x| {
+                    if (x.stepped) _ = try c.popKind(.num);
+                    _ = try c.popKind(.num);
+                    _ = try c.popKind(.num);
+                },
+                .for_next => |x| {
+                    try c.loop(null, .{ .range = .{ .code = code, .from = at, .to = at + x.exit, .locals = locals, .index = true } });
+                    at += x.exit;
+                },
             }
+        }
+    }
+
+    fn follow(c: *Checker, p: Path) Stop!void {
+        switch (p) {
+            .quot => |q| try c.apply(q),
+            .range => |r| {
+                // a `for` hands its body the index
+                if (r.index) try c.push(try c.item(.num));
+                try c.runRange(r);
+            },
         }
     }
 
@@ -346,13 +407,17 @@ const Checker = struct {
 
     /// Either branch may run: only what both agree on holds afterwards. A branch that
     /// cannot work is taken to be one that is never taken; if neither can, it is an error.
-    fn branch(c: *Checker, then: Item, other: Item) Stop!void {
+    fn branch(c: *Checker, then: Path, other: Path) Stop!void {
         const before, const vars = try c.save();
+        // each way starts with the same locals, and what they end with is merged as the
+        // stack is: they ride on top of it
+        const locals = localsOf(then);
+        const had = try c.a.dupe(?Item, locals);
         var ends: [2]?State = .{ null, null };
         var bound: [2][]Var = undefined;
         var failed: ?Stop = null;
         var why: []const u8 = "";
-        for ([_]Item{ then, other }, 0..) |q, i| {
+        for ([_]Path{ then, other }, 0..) |p, i| {
             c.unbind(vars);
             c.state = .{
                 .stack = try before.stack.clone(c.a),
@@ -360,7 +425,9 @@ const Checker = struct {
                 .marks = try before.marks.clone(c.a),
                 .used = before.used,
             };
-            if (c.apply(q)) {
+            @memcpy(locals, had);
+            if (c.follow(p)) {
+                for (locals) |x| try c.push(x orelse try c.item(null));
                 ends[i] = c.state;
                 bound[i] = try c.a.dupe(Var, c.vars.items);
             } else |e| switch (e) {
@@ -384,7 +451,7 @@ const Checker = struct {
             const o = 1 - i;
             @memcpy(c.vars.items[0..bound[o].len], bound[o]);
             c.state = ends[o].?;
-            return;
+            return c.takeLocals(locals);
         };
         var x = ends[0].?;
         var y = ends[1].?;
@@ -413,14 +480,23 @@ const Checker = struct {
             };
         }
         c.state = x;
+        c.takeLocals(locals);
+    }
+
+    fn takeLocals(c: *Checker, locals: []?Item) void {
+        var i = locals.len;
+        while (i > 0) {
+            i -= 1;
+            locals[i] = c.state.stack.pop();
+        }
     }
 
     /// One pass of a loop body, which must leave the stack as high as it found it. It
     /// may run no times at all, so what it binds is forgotten.
-    fn pass(c: *Checker, q: Item, gives: usize) Stop!void {
+    fn pass(c: *Checker, p: Path, gives: usize) Stop!void {
         const height = c.state.stack.items.len;
         const used = c.state.used;
-        try c.apply(q);
+        try c.follow(p);
         const taken = c.state.used - used;
         // between brackets the count does not matter: they collect what there is
         if (c.state.marks.items.len != 0 and c.state.stack.items.len > height + taken + gives) {
@@ -431,18 +507,32 @@ const Checker = struct {
             return c.giveUp("a loop body changes how many values there are");
     }
 
-    fn loop(c: *Checker, body: Item) Stop!void {
-        try c.need(body.ty, .quot);
+    /// `test`, if there is one, leaves the flag that says whether to run `body` again.
+    fn loop(c: *Checker, condition: ?Path, body: Path) Stop!void {
         const before, const vars = try c.save();
+        const locals = localsOf(body);
+        const had = try c.a.dupe(?Item, locals);
+        if (condition) |t| {
+            try c.pass(t, 1);
+            _ = try c.popKind(.bool);
+        }
         try c.pass(body, 0);
         const after = c.state;
         const stack_kinds = try c.kinds(after.stack.items);
         const rstack_kinds = try c.kinds(after.rstack.items);
+        var local_kinds: std.ArrayList(?Kind) = .empty;
+        for (locals) |x| try local_kinds.append(c.a, if (x) |item_| c.kindOf(item_.ty) else null);
         c.unbind(vars);
         c.state = before;
         try c.level(&c.state, after.used);
         try c.forget(c.state.stack.items, after.stack.items, stack_kinds);
         try c.forget(c.state.rstack.items, after.rstack.items, rstack_kinds);
+        for (locals, had, local_kinds.items) |*x, was, k| {
+            const now = x.* orelse continue;
+            var first = [_]Item{was orelse try c.item(null)};
+            try c.forget(&first, &.{now}, &.{k});
+            x.* = first[0];
+        }
     }
 
     fn kinds(c: *Checker, items: []const Item) Stop![]?Kind {
@@ -561,39 +651,11 @@ const Checker = struct {
                 try c.push(.{ .ty = x.ty });
             },
             .call => try c.apply(try c.pop()),
-            .@"if" => {
-                const other = try c.pop();
-                const then = try c.pop();
-                _ = try c.popKind(.bool);
-                try c.need(then.ty, .quot);
-                try c.need(other.ty, .quot);
-                try c.branch(then, other);
-            },
             .times => {
                 const body = try c.pop();
                 _ = try c.popKind(.num);
-                try c.loop(body);
-            },
-            .count => {
-                const body = try c.pop();
-                _ = try c.popKind(.num);
-                _ = try c.popKind(.num);
-                try c.loop(body);
-            },
-            .count_by => {
-                const body = try c.pop();
-                _ = try c.popKind(.num);
-                _ = try c.popKind(.num);
-                _ = try c.popKind(.num);
-                try c.loop(body);
-            },
-            .@"while" => {
-                const body = try c.pop();
-                const cond = try c.pop();
                 try c.need(body.ty, .quot);
-                try c.pass(cond, 1);
-                _ = try c.popKind(.bool);
-                try c.loop(body);
+                try c.loop(null, .{ .quot = body });
             },
             .curry => {
                 const q = try c.popKind(.quot);
@@ -848,7 +910,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, times, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -856,8 +918,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "r>", .from_r },        .{ "r@", .fetch_r },          .{ "<", .compare },
     .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
     .{ "call", .call },
-    .{ "if", .@"if" },         .{ "times", .times },         .{ "loop", .count },
-    .{ "+loop", .count_by },   .{ "while", .@"while" },      .{ "curry", .curry },
+    .{ "times", .times },         .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
     .{ "mark>array", .close_array }, .{ "mark>buffer", .close_buffer }, .{ "skip", .skip },
@@ -875,8 +936,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "exact", "n -- n" },        .{ "floor", "n -- n" },     .{ "numerator", "n -- n" },
     .{ "denominator", "n -- n" },  .{ "sort", "v -- v" },      .{ "sort-by", "v v -- v" },
     .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
-    .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "i", "-- n" },
-    .{ "j", "-- n" },              .{ "k", "-- n" },           .{ "length", ". -- n" },
+    .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "length", ". -- n" },
     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
     .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
     .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },

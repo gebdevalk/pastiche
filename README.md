@@ -28,9 +28,8 @@ Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`x to 
 the locals around it, with the value they had when it was made, and cannot set them; `curry` puts
 a value in front of what it takes. `words` lists what is visible.
 
-`limit start '( … ) loop` is Forth's `do … loop`: it runs the body for each number from `start` up
-to, not including, `limit`, with `i` the number, `j` that of the loop around it and `k` of the one
-around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the body.
+`if … else … end`, `cond … end`, `while test => … end` and `start limit for i => … end` are
+blocks. What is in one is part of the word around it, so it can set that word's locals.
 
 ### Literals
 
@@ -127,7 +126,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
   checked wherever it is used with a known quotation.
 - The kinds are `num bool str kw Vec Box Map Set record word Quot error ok`. Of a vector only a
   kind all its items share is tracked; what boxes and maps hold is not, and `match` is not checked.
-- A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
+- A mistake in one branch of an `if` is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
 - Code at the prompt is not checked, only definitions; redefining a word does not recheck its callers.
 

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html" aria-current="page">internals</a></nav>
-<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 15:46</p>
+<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-25 16:13</p>
 <h1 id="which-zig-could-be-written-in-pastiche">Which Zig could be
 written in Pastiche?</h1>
 <p>A trial, not a change: the candidates were written in
@@ -207,8 +207,8 @@ strings</td>
 </tr>
 <tr class="odd">
 <td><code>dup</code> <code>drop</code> <code>swap</code>
-<code>pick</code> <code>&gt;r</code> <code>if</code> <code>call</code>
-<code>curry</code></td>
+<code>pick</code> <code>&gt;r</code> <code>call</code>
+<code>curry</code>, the blocks</td>
 <td>the base the rest is built on</td>
 </tr>
 <tr class="even">
@@ -233,28 +233,29 @@ strings</td>
 </tr>
 </tbody>
 </table>
-<p><code>times</code>, <code>while</code> and <code>loop</code> could be
-written as words that call themselves, but <code>i</code>,
-<code>j</code>, <code>k</code> and task interruption depend on the loop
-frames.</p>
+<p>The blocks (<code>if</code>, <code>cond</code>, <code>while</code>,
+<code>for</code>) are compiled into jumps, which only the compiler can
+make.</p>
 <h2 id="readability">Readability</h2>
 <p>It goes both ways. <code>gcd</code> is better in Pastiche:</p>
-<pre class="forth"><code>: gcd* ( a b -- g )  dup 0 = &#39;( drop abs ) &#39;( swap over mod gcd* ) if ;</code></pre>
+<pre class="forth"><code>: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;</code></pre>
 <p><code>split</code> was the worst case. When this trial was first made
 a quotation could not see the locals around it, and it took layers of
 <code>curry</code> to hand them in; that version was also 30 times
-slower than Zig. Quotations now read the locals around them, and it is
-about as readable as its 12 lines of Zig:</p>
+slower than Zig. With loops that are part of the word, it is about as
+readable as its 12 lines of Zig:</p>
 <pre class="forth"><code>:: split* ( s sep -- v )
-    [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
-    s length sep length - 1+  0
-    &#39;( i start @ &gt;=  s i sep length substr sep =  and
-       &#39;( out @  s start @  i start @ -  substr  add out !
-          i sep length + start ! ) when )
-    loop
-    out @  s start @ s length start @ - substr  add ;</code></pre>
-<p><code>merge</code> and <code>join*</code> in the trial code below
-were written before that and still use <code>curry</code>.</p>
+    [ ] to out   0 to start
+    0  s length sep length - 1+  for i =&gt;
+        i start &gt;=  s i sep length substr sep =  and
+        if
+            out  s start  i start -  substr  add to out
+            i sep length + to start
+        end
+    end
+    out  s start  s length start -  substr  add ;</code></pre>
+<p>The times above were measured with the trial code as first written;
+it has been rewritten since, for the language as it now is.</p>
 <h2 id="what-else-would-change">What else would change</h2>
 <ul>
 <li><strong>Type checking gets weaker.</strong> The checker has a
@@ -286,54 +287,59 @@ do not change the speed verdict.</p>
 <pre class="forth"><code>: over* ( a b -- a b a )  1 pick ;
 : r@*  ( -- x )  r&gt; dup &gt;r ;
 : cr*  ( -- )  10 emit ;
-: not* ( ? -- ? )  &#39;( false ) &#39;( true ) if ;
-: gcd* ( a b -- g )  dup 0 = &#39;( drop abs ) &#39;( swap over mod gcd* ) if ;
-:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = &#39;( drop ) &#39;( / ) if ;
+: not* ( ? -- ? )  if false else true end ;
+: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
+:: lcm* ( a b -- l )  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
 : catch* ( x quot -- x&#39; )
     over type-of dup :error =
-    &#39;( drop call ) &#39;( :ok = &#39;( 2drop ) &#39;( drop ) if ) if ;
+    if drop call else :ok = if 2drop else drop end end ;
 
 : blank? ( c -- ? )  dup &quot; &quot; = over &quot;\t&quot; = or swap &quot;\n&quot; = or ;
 : trim-left ( s -- s )
-    dup length 0 &gt; &#39;( dup 0 1 substr blank? ) &#39;( false ) if
-    &#39;( 1 over length 1- substr trim-left ) &#39;( ) if ;
+    dup length 0 &gt; if dup 0 1 substr blank? else false end
+    if 1 over length 1- substr trim-left end ;
 : trim-right ( s -- s )
-    dup length 0 &gt; &#39;( dup dup length 1- 1 substr blank? ) &#39;( false ) if
-    &#39;( 0 over length 1- substr trim-right ) &#39;( ) if ;
+    dup length 0 &gt; if dup dup length 1- 1 substr blank? else false end
+    if 0 over length 1- substr trim-right end ;
 : trim* ( s -- s )  trim-left trim-right ;
 
-:: join-rest ( v sep -- s )
-    v 0 get  v length 1  sep v &#39;( sep v | sep concat v i get concat ) curry curry loop ;
-: join* ( v sep -- s )  over length 0 = &#39;( 2drop &quot;&quot; ) &#39;( join-rest ) if ;
+:: join* ( v sep -- s )
+    &quot;&quot; to out
+    0 v length for i =&gt;
+        i 0 &gt; if out sep concat to out end
+        out v i get concat to out
+    end
+    out ;
 
-:: cut ( s start end out -- )  out @  s  start @  end  start @ -  substr  add  out ! ;
 :: split* ( s sep -- v )
-    [ ] &lt;box&gt; to out   0 &lt;box&gt; to start
-    s length sep length - 1+  0
-    &#39;( i start @ &gt;=  s i sep length substr sep =  and
-       &#39;( out @  s start @  i start @ -  substr  add out !
-          i sep length + start ! ) when )
-    loop
-    out @  s start @ s length start @ - substr  add ;
+    [ ] to out   0 to start
+    0  s length sep length - 1+  for i =&gt;
+        i start &gt;=  s i sep length substr sep =  and
+        if
+            out  s start  i start -  substr  add to out
+            i sep length + to start
+        end
+    end
+    out  s start  s length start -  substr  add ;
 
-:: slice ( v lo hi -- w )  [ ]  hi lo  v &#39;( v | v i get add ) curry  loop ;
-:: take ( v i out -- )  out @  v i @ get  add out !  1 i +! ;
-:: rest-of ( v i out -- )  out @  v i @ v length slice  concat  out ! ;
-:: merge ( a b -- c )
-    [ ] &lt;box&gt; to out   0 &lt;box&gt; to i   0 &lt;box&gt; to j
-    a i b j &#39;( a i b j | i @ a length &lt;  j @ b length &lt;  and ) curry curry curry curry
-    a i b j out &#39;( a i b j out |
-        b j @ get  a i @ get  &lt;
-        b j out &#39;( take ) curry curry curry
-        a i out &#39;( take ) curry curry curry
-        if ) curry curry curry curry curry
-    while
-    a i out rest-of   b j out rest-of
-    out @ ;
+:: slice ( v lo hi -- w )
+    [ ] to w
+    lo hi for i =&gt; w v i get add to w end
+    w ;
+:: merge* ( a b -- c )
+    [ ] to out   0 to i   0 to j
+    while i a length &lt;  j b length &lt;  and =&gt;
+        b j get  a i get  &lt;
+        if
+            out b j get add to out   j 1+ to j
+        else
+            out a i get add to out   i 1+ to i
+        end
+    end
+    out  a i a length slice concat  b j b length slice concat ;
 : sort* ( v -- v )
-    dup length 2 &lt;
-    &#39;( )
-    &#39;( dup 0 over length 2 / slice sort*  swap dup length 2 / over length slice sort*  merge )
-    if ;</code></pre>
+    dup length 2 &lt; not if
+        dup 0 over length 2 / slice sort*  swap dup length 2 / over length slice sort*  merge*
+    end ;</code></pre>
 </body>
 </html>
