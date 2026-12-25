@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:06</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:21</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -343,6 +343,21 @@ major 4 contains? .  major 3 contains? . cr
 <pre class="text"><code>true false
 true
 [0 7] [0 3 4 7] [4]</code></pre>
+<h2 id="arrays-and-buffers">Arrays and buffers</h2>
+<p>An array holds numbers of one size, packed side by side:
+<code>#u8[ ]</code> takes a byte for each. It never changes. A buffer,
+<code>*u8[ ]</code>, is changed in place.</p>
+<pre class="forth"><code>#u8[ 144 60 100 ] to msg
+msg . msg 1 nth . msg length . cr
+msg 1 64 assoc . msg . cr
+4 buffer u7 to b
+b 0 60 set!  b 1 64 set!
+b . b freeze . cr
+#u7[ 200 ]</code></pre>
+<pre class="text"><code>#u8[144 60 100] 60 3
+#u8[144 64 100] #u8[144 60 100]
+*u7[60 64 0 0] #u7[60 64 0 0]
+out of range (near &#39;]&#39;)</code></pre>
 <h2 id="structs">Structs</h2>
 <p>A struct has named fields, each of a declared kind, and a name with a
 capital. <code>.field</code> reads one and <code>assoc</code> makes a

@@ -1143,3 +1143,38 @@ test "a set holds each value once, and sets combine" {
     try expectErr(error.TypeMismatch, ": f \"x\" 1 conj ;");
     try expectErr(error.TypeMismatch, ": f [ 1 ] #{ 1 } union ;");
 }
+
+test "an array holds sized numbers and never changes" {
+    try expectOut("#u8[144 60 100] 60 3 :Array true ", "#u8[ 144 60 100 ] dup . dup 1 nth . dup length . dup type-of . is Array .");
+    try expectOut("#u8[64] #i16[-1 300] #f32[0.5 1.0] ", "#u8[ 60 4 + ] . #i16[ -1 300 ] . #f32[ 0.5 1.0 ] .");
+    try expectOut("#u8[1 2 3] #u8[1 9 3] #u8[2 3] 3 ", "#u8[ 1 2 3 ] to a a 1 9 assoc a . . a 1 skip . a 2 nth .");
+    try expectOut("#u7[5 6] [5 6] true false ", "[ 5 6 ] >array u7 dup . >vec . #u8[ 1 ] #u8[ 1 ] = . #u8[ 1 ] #u16[ 1 ] = .");
+    try expectOut("#u8[11 22] #u8[2 4] #f32[0.5 1.0] ", "#u8[ 10 20 ] #u8[ 1 2 ] array+ . #u8[ 1 2 ] 2 array* . #f32[ 1.0 2.0 ] 0.5 array* .");
+    try expectOut("#u64[5] 9223372036854775807 ", "#u64[ 5 ] . #i64[ 9223372036854775807 ] 0 nth .");
+    // as long as inference can see it, in a definition
+    try expectOut("2 9 ", ": f #u8[ 1 2 3 ] 1 skip ; f length . : g #u8[ 9 ] 0 nth ; g .");
+    try expectOut("#u8[3] ", ": h ( n -- a ) #u8[ rot ] ; : k #u8[ 1 2 + ] ; k .");
+    try expectErr(error.OutOfRange, "#u8[ 256 ]");
+    try expectErr(error.OutOfRange, "#u7[ 1 ] 0 200 assoc");
+    try expectErr(error.OutOfRange, "#u8[ 200 ] #u8[ 100 ] array+");
+    try expectErr(error.OutOfRange, "#u8[ 1 ] 1 nth");
+    try expectErr(error.TypeMismatch, "#f32[ 1 ]");
+    try expectErr(error.TypeMismatch, ": f #u8[ \"a\" ] ;");
+    try expectErr(error.TypeMismatch, ": f #u8[ 1 ] \"x\" concat ;");
+    try expectErr(error.UnknownWord, "#str[ 1 ]");
+}
+
+test "a buffer is changed in place, and freeze takes a copy of it" {
+    try expectOut("*u7[60 64 0 0] :Buffer #u7[60 64 0 0] *u7[1 64 0 0] ", "4 buffer u7 to b b 0 60 set! b 1 64 set! b . b type-of . b freeze to a b 0 1 set! a . b .");
+    try expectOut("*f32[0.5 0.5] 2 ", "2 buffer f32 dup 0.5 fill! dup . length .");
+    try expectOut("#u8[1 2] *u8[9 2] ", "#u8[ 1 2 ] to a a thaw dup 0 9 set! a . .");
+    // each run of a literal makes a new one, and two buffers are two things
+    try expectOut("*u8[1] *u8[0] false ", ": z *u8[ 0 ] ; z dup 0 1 set! . z . z z = .");
+    try expectOut("3 ", ": tally ( n -- x ) 1 buffer u8 to b '( b 0 b 0 nth 1+ set! ) times b 0 nth ; 3 tally .");
+    try expectOut("7 5 ", "*u8[ 5 ] to b '( b 0 7 set! parent b freeze send ) thread wait receive 0 nth . b 0 nth .");
+    try expectErr(error.TypeMismatch, "0 *u8[ 1 ] send");
+    try expectErr(error.TypeMismatch, "#u8[ 1 ] 0 1 set!");
+    try expectErr(error.OutOfRange, "2 buffer u8 2 1 set!");
+    try expectErr(error.OutOfRange, "2 buffer u8 0 256 set!");
+    try expectErr(error.TypeMismatch, "1 buffer u8 thaw");
+}

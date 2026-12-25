@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 10:06</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 10:21</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -106,6 +106,16 @@ fraction</td>
 <td>each value once, in no order</td>
 </tr>
 <tr class="even">
+<td><code>#u8[ 144 60 100 ]</code></td>
+<td><code>:Array</code></td>
+<td>sized numbers, packed</td>
+</tr>
+<tr class="odd">
+<td><code>*u8[ 0 0 ]</code></td>
+<td><code>:Buffer</code></td>
+<td>the same, changed in place</td>
+</tr>
+<tr class="even">
 <td><code>'( dup * )</code></td>
 <td><code>:Quot</code></td>
 <td>quotation</td>
@@ -182,6 +192,68 @@ new one.</p>
 <p><code>map</code>, <code>filter</code> and <code>each</code> take
 vectors, so go through <code>members</code>:
 <code>s members sort '( . ) each</code>.</p>
+<h3 id="arrays-and-buffers">Arrays and buffers</h3>
+<p>Both hold numbers of one size, side by side:
+<code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64</code>. A
+<code>u8</code> takes one byte, where a vector spends sixteen or more on
+each item. An <strong>array</strong> never changes; a
+<strong>buffer</strong> is changed in place, like a box, so fill one and
+<code>freeze</code> it.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>#u8[ ... ]</code>, <code>*u8[ ... ]</code></td>
+<td>an array, a buffer, of the values</td>
+</tr>
+<tr class="even">
+<td><code>64 buffer f32</code></td>
+<td>a buffer of 64 zeros</td>
+</tr>
+<tr class="odd">
+<td><code>v &gt;array u8</code>, <code>&gt;vec</code></td>
+<td>a vector's items as an array, and back</td>
+</tr>
+<tr class="even">
+<td><code>nth</code>, <code>length</code></td>
+<td>an item, how many</td>
+</tr>
+<tr class="odd">
+<td><code>assoc</code></td>
+<td>a copy of an array with one item changed</td>
+</tr>
+<tr class="even">
+<td><code>skip</code></td>
+<td>an array without its first n, sharing the memory</td>
+</tr>
+<tr class="odd">
+<td><code>array+</code>, <code>array*</code></td>
+<td>two arrays added, an array times a number: new arrays</td>
+</tr>
+<tr class="even">
+<td><code>set!</code>, <code>fill!</code></td>
+<td>change one item of a buffer, or all</td>
+</tr>
+<tr class="odd">
+<td><code>thaw</code>, <code>freeze</code></td>
+<td>a buffer copied from an array, and the other way</td>
+</tr>
+</tbody>
+</table>
+<p>A value that does not fit is refused, as in a struct field, and
+nothing is converted: <code>#f32[ 1.0 ]</code>, not
+<code>#f32[ 1 ]</code>. Sums and products that do not fit are
+<code>out of range</code> too. <code>array*</code> takes a whole number
+for whole-number arrays. An <code>f32</code> item keeps only 32 bits, so
+<code>0.1</code> comes back as <code>0.10000000149011612</code>.
+<code>map</code>, <code>filter</code> and <code>each</code> take
+vectors: go through <code>&gt;vec</code>. Arrays can be sent to threads;
+buffers, like boxes, cannot.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
 :: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;
@@ -211,7 +283,8 @@ takes:</p>
 <p>Built-in types of single values have lowercase names
 (<code>i64</code>, <code>ratio</code>, <code>str</code>). Types that
 hold other things have a capital: <code>Vec</code>, <code>Map</code>,
-<code>Set</code>, <code>Quot</code>, <code>Box</code>, and your own
+<code>Set</code>, <code>Quot</code>, <code>Box</code>,
+<code>Array</code>, <code>Buffer</code>, and your own
 (<code>Note</code>). <code>type-of</code> gives a value's type as a
 keyword (<code>:i64</code>, <code>:Note</code>), and
 <code>x is Map</code> tests one by name.</p>
@@ -253,7 +326,7 @@ keyword (<code>:i64</code>, <code>:Note</code>), and
 <td>a value of that type</td>
 </tr>
 <tr class="odd">
-<td><code>Vec Map Set Quot Box</code></td>
+<td><code>Vec Map Set Quot Box Array Buffer</code></td>
 <td>the same; what holds other things has a capital</td>
 </tr>
 <tr class="even">
@@ -402,7 +475,7 @@ wait</code></pre>
 <code>poll ( -- x ? )</code> does not wait, <code>self</code> and
 <code>parent</code> give numbers (the first thread is 0) and
 <code>wait ( id )</code> waits for a thread to end. Anything can be sent
-but quotations, words and boxes.</p>
+but quotations, words, boxes and buffers.</p>
 <p>A program ends when the first thread does, so <code>wait</code> for
 threads whose work you need. An error ends only its own thread and is
 printed. Two threads that each wait for the other hang. A thread takes a

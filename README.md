@@ -39,6 +39,7 @@ around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the
 | `[ 1 2 3 ]` | vector |
 | `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
 | `#{ 60 64 67 }` | set, each value once; `union intersect difference` |
+| `#u8[ 1 2 ]`, `*u8[ 1 2 ]` | array of sized numbers, and a buffer that can change |
 | `#Note{ 60 1/4 }` | struct, after `struct: Note pitch num dur num ;` |
 | `'( dup * )` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
@@ -60,7 +61,7 @@ Names are case sensitive. Single values have lowercase types (`num`, `str`); con
 **Tagged unions** are one of several variants: `union: Shape circle num none ;`,
 `2 Shape.circle`, and `match` picks a quotation by variant.
 
-**Structs** have named fields of a declared kind (`num bool str kw Vec Map Set error any`). `.pitch` reads a
+**Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
@@ -133,6 +134,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/edit.zig                          see, edit and save
     src/basics.zig                        text, files, system and assertion words
     src/sets.zig                          sets
+    src/arrays.zig                        arrays and buffers
     src/threads.zig                       threads, mailboxes, and the copying between them
     docs/threads.md                       how to use threads
     gui/browse.c                          the `browse` window (`zig build -Dgui`)
