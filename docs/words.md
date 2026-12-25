@@ -52,6 +52,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `\` | `( -- )` | a comment to the end of the line |
 | `]` | `( -- )` | end a vector |
 | `abs` |  | the value without its sign |
+| `add` | `( coll x -- coll' )` | a vector with x at the end, or a set with x in it |
 | `all?` | `( vec quot -- ? )` | is quot true of every item |
 | `and` | `( a b -- c )` | both |
 | `any?` | `( vec quot -- ? )` | is quot true of some item |
@@ -63,7 +64,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `array+` | `( a b -- c )` | two arrays added item by item |
 | `assert` | `( ? -- )` | fail unless true |
 | `assert=` | `( got expected -- )` | fail, showing both, unless they are equal |
-| `assoc` | `( coll key x -- new )` | an item of a vector, a key of a map or a field of a struct, replaced |
+| `assoc` | `( coll key x -- new )` | an item of a vector or array, a key of a map or a field of a struct, replaced |
 | `at` | `( map key -- val ? )` | val is nil when the key is missing |
 | `at-or` | `( map key default -- v )` | the value under key, or default |
 | `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
@@ -76,7 +77,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `clock-start` | `( -- )` | now is time 0 for `sleep-until` |
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
-| `concat` | `( a b -- c )` | two strings joined |
+| `concat` | `( a b -- c )` | two strings, vectors, arrays, maps or sets joined |
 | `conj` | `( coll x -- coll' )` | a vector with x at the end, or a set with x in it |
 | `constant` | `( n "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
 | `contains?` | `( coll x -- ? )` | whether x is in a vector or set, or a part of a string |
@@ -117,6 +118,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `freeze` | `( buf -- array )` | a copy that cannot |
 | `gc` | `( -- )` | free what nothing can reach any more |
 | `gcd` | `( a b -- g )` | greatest common divisor |
+| `get` | `( coll key -- x )` | at a position, under a key or in a field; an error if nothing |
+| `has?` | `( coll x -- ? )` | a member of a vector, set or array, a key of a map, a part of a string |
 | `help` | `( -- )` | `help name` shows what a word does |
 | `i` | `( -- n )` | the index of the loop running now (loop, +loop) |
 | `ident?` | `( str -- ? )` | a name: a letter, then letters, digits and _ |
@@ -192,6 +195,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `read-line` | `( -- line )` | a line of input, or error.end-of-input |
 | `receive` | `( -- x )` | the next message, waiting for it |
 | `refer` | `( -- )` | `refer name as k` allows k/word |
+| `remove` | `( coll x -- coll' )` | without a set's member, a map's key, or a vector's items equal to x |
 | `replace` | `( s old new -- s' )` | every old part replaced by new |
 | `require` | `( path -- )` | `load` a file the first time only |
 | `reverse` | `( vec -- vec' )` | the items in the opposite order |
@@ -205,7 +209,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `send` | `( id x -- )` | put a copy of x in that thread's mailbox |
 | `set!` | `( buf i x -- )` | change one item |
 | `set-box` | `( x box -- )` | change what it holds |
-| `skip` | `( vec n -- vec' )` | all but the first n items, without copying |
+| `skip` | `( seq n -- seq' )` | a vector or array without its first n, without copying |
 | `sleep` | `( ms -- )` | wait; in a task only the task waits |
 | `sleep-until` | `( ms -- )` | wait until ms after `clock-start`, without drifting |
 | `sort` | `( vec -- sorted )` | in the order of `<` |

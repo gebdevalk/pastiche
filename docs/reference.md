@@ -88,6 +88,24 @@ A value that does not fit is refused, as in a struct field, and nothing is conve
 `0.1` comes back as `0.10000000149011612`. `map`, `filter` and `each` take vectors: go
 through `>vec`. Arrays can be sent to threads; buffers, like boxes, cannot.
 
+### Words for every collection
+
+Five words do what fits the collection they are given. The collection lies deepest.
+
+| Word | `Vec` | `Map` | `Set` | `Array`, `Buffer` | struct |
+|---|---|---|---|---|---|
+| `get ( coll key -- x )` | at a position | under a key | | at a position | a field |
+| `has? ( coll x -- ? )` | an item | a key | a member | an item | |
+| `add ( coll x -- coll' )` | at the end | | put in | | |
+| `remove ( coll x -- coll' )` | every item equal to x | the key | the member | | |
+| `concat ( a b -- c )` | joined | joined, `b` wins | both | arrays of one kind | |
+
+`get` stops the program if there is nothing there; `at-or` gives a default instead. `has?`
+and `concat` work on strings too: a part of one, and two joined. `join` is for something
+else: it puts a separator between the strings of a vector.
+
+The narrower words remain: `nth`, `at`, `assoc`, `conj`, `disj`, `dissoc`, `union`.
+
 ## Words and locals
 
     : square ( x -- y )  dup * ;

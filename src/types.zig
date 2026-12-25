@@ -612,6 +612,39 @@ const Checker = struct {
                 c.state.stack.shrinkRetainingCapacity(mark);
                 try c.push(try c.item(if (op == .close_array) .array else .buffer));
             },
+            .get => {
+                const key = try c.pop();
+                const coll = try c.pop();
+                try c.among(coll.ty, &.{ .vec, .array, .buffer, .map, .record });
+                var kind: ?Kind = null;
+                if (c.kindOf(coll.ty)) |k| switch (k) {
+                    .vec, .array, .buffer => {
+                        try c.need(key.ty, .num);
+                        kind = if (k == .vec) coll.elem else .num;
+                    },
+                    else => {},
+                };
+                if (coll.of) |t| if (key.name) |n| {
+                    const i = t.find(n) orelse return c.noField(t, n);
+                    kind = fieldKind(t.kinds[i]);
+                };
+                try c.push(try c.item(kind));
+            },
+            .remove => {
+                const x = try c.pop();
+                const coll = try c.pop();
+                try c.among(coll.ty, &.{ .vec, .set, .map });
+                _ = x;
+                try c.push(.{ .ty = coll.ty, .elem = coll.elem });
+            },
+            .concat => {
+                const b = try c.pop();
+                const a = try c.pop();
+                // two of a kind
+                try c.unify(a.ty, b.ty);
+                try c.among(a.ty, &.{ .str, .vec, .array, .map, .set });
+                try c.push(.{ .ty = a.ty, .elem = if (a.elem == b.elem) a.elem else null });
+            },
             .skip => {
                 _ = try c.popKind(.num);
                 const v = try c.pop();
@@ -803,7 +836,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, fail, catch_, spawn, nth, conj, pop_last, variant };
+const Op = enum { make, field, assoc, dup, drop, swap, over, pick, to_r, from_r, fetch_r, compare, logic, same_type, call, @"if", times, count, count_by, @"while", curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, nth, conj, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -816,6 +849,8 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
     .{ "mark>array", .close_array }, .{ "mark>buffer", .close_buffer }, .{ "skip", .skip },
+    .{ "get", .get },          .{ "add", .conj },             .{ "remove", .remove },
+    .{ "concat", .concat },
     .{ "mark>struct", .make }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "nth", .nth },               .{ "conj", .conj },
@@ -831,7 +866,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
     .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "i", "-- n" },
     .{ "j", "-- n" },              .{ "k", "-- n" },           .{ "length", ". -- n" },
-    .{ "concat", "s s -- s" },     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
+    .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
     .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
     .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
     .{ "random", "-- n" },         .{ "seed", "n --" },        .{ "<box>", ". -- x" },
@@ -843,7 +878,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "fill!", "u n --" },        .{ "array+", "r r -- r" },   .{ "array*", "r n -- r" },
     .{ "members", "e -- v" },      .{ "disj", "e . -- e" },  .{ "union", "e e -- e" },
     .{ "intersect", "e e -- e" },  .{ "difference", "e e -- e" },
-    .{ "subset?", "e e -- b" },    .{ "contains?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
+    .{ "subset?", "e e -- b" },    .{ "contains?", ". . -- b" }, .{ "has?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
     .{ "at", "m . -- . b" },       .{ "dissoc", "m . -- m" },  .{ "keys", "m -- v" },
  .{ "words", "--" },         .{ "vocabs", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },

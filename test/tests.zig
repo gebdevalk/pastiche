@@ -1178,3 +1178,24 @@ test "a buffer is changed in place, and freeze takes a copy of it" {
     try expectErr(error.OutOfRange, "2 buffer u8 0 256 set!");
     try expectErr(error.TypeMismatch, "1 buffer u8 thaw");
 }
+
+test "get, has?, add, remove and concat work on every collection they fit" {
+    const s = "struct: P x num ; ";
+    try expectOut("2 2 2 5 7 ", s ++ "[ 1 2 ] 1 get . #u8[ 1 2 ] 1 get . *u8[ 1 2 ] 1 get . { :a 5 } :a get . #P{ 7 } :x get .");
+    try expectOut("true true true true true true false ",
+        "[ 1 2 ] 2 has? . #{ 1 } 1 has? . #u8[ 9 ] 9 has? . *u8[ 9 ] 9 has? . { :a 1 } :a has? . \"abc\" \"b\" has? . [ ] 1 has? .");
+    try expectOut("[1 2] #{3} [1 3] #{} {:b 2} ", "[ 1 ] 2 add . #{ } 3 add . [ 1 2 3 2 ] 2 remove . #{ 1 } 1 remove . { :a 1 :b 2 } :a remove .");
+    try expectOut("ab [1 2 3] #u8[1 2] true true ",
+        "\"a\" \"b\" concat print \" \" print [ 1 ] [ 2 3 ] concat . #u8[ 1 ] #u8[ 2 ] concat . " ++
+        "{ :a 1 } { :a 2 :b 3 } concat { :a 2 :b 3 } = . #{ 1 2 } #{ 2 3 } concat #{ 1 2 3 } = .");
+    // inside definitions, where types are inferred
+    try expectOut("3 2 [1 2] ", ": f [ 1 2 3 ] 2 get ; f . : g #{ 1 } 2 add length ; g . : h ( a b -- c ) concat ; [ 1 ] [ 2 ] h .");
+    try expectErr(error.OutOfRange, "[ 1 ] 1 get");
+    try expectErr(error.OutOfRange, "{ :a 1 } :b get");
+    try expectErr(error.TypeMismatch, "1 0 get");
+    try expectErr(error.TypeMismatch, "\"a\" [ 1 ] concat");
+    try expectErr(error.TypeMismatch, "#u8[ 1 ] #u16[ 1 ] concat");
+    try expectErr(error.TypeMismatch, ": f \"a\" 1 concat ;");
+    try expectErr(error.TypeMismatch, ": f [ 1 ] :a get ;");
+    try expectErr(error.TypeMismatch, ": f [ \"a\" ] 0 get 1 + ;");
+}

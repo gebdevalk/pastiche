@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 10:21</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 10:38</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -254,6 +254,71 @@ for whole-number arrays. An <code>f32</code> item keeps only 32 bits, so
 <code>map</code>, <code>filter</code> and <code>each</code> take
 vectors: go through <code>&gt;vec</code>. Arrays can be sent to threads;
 buffers, like boxes, cannot.</p>
+<h3 id="words-for-every-collection">Words for every collection</h3>
+<p>Five words do what fits the collection they are given. The collection
+lies deepest.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th><code>Vec</code></th>
+<th><code>Map</code></th>
+<th><code>Set</code></th>
+<th><code>Array</code>, <code>Buffer</code></th>
+<th>struct</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>get ( coll key -- x )</code></td>
+<td>at a position</td>
+<td>under a key</td>
+<td></td>
+<td>at a position</td>
+<td>a field</td>
+</tr>
+<tr class="even">
+<td><code>has? ( coll x -- ? )</code></td>
+<td>an item</td>
+<td>a key</td>
+<td>a member</td>
+<td>an item</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>add ( coll x -- coll' )</code></td>
+<td>at the end</td>
+<td></td>
+<td>put in</td>
+<td></td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>remove ( coll x -- coll' )</code></td>
+<td>every item equal to x</td>
+<td>the key</td>
+<td>the member</td>
+<td></td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>concat ( a b -- c )</code></td>
+<td>joined</td>
+<td>joined, <code>b</code> wins</td>
+<td>both</td>
+<td>arrays of one kind</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><code>get</code> stops the program if there is nothing there;
+<code>at-or</code> gives a default instead. <code>has?</code> and
+<code>concat</code> work on strings too: a part of one, and two joined.
+<code>join</code> is for something else: it puts a separator between the
+strings of a vector.</p>
+<p>The narrower words remain: <code>nth</code>, <code>at</code>,
+<code>assoc</code>, <code>conj</code>, <code>disj</code>,
+<code>dissoc</code>, <code>union</code>.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( x -- y )  dup * ;
 :: between ( x lo hi -- ? )  x lo &gt;=  x hi &lt;=  and ;

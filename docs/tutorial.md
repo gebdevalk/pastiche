@@ -415,6 +415,26 @@ b . b freeze . cr
 out of range (near ']')
 ```
 
+## The same words for every collection
+
+`get`, `has?`, `add`, `remove` and `concat` do what fits the collection they are given.
+
+```forth
+[ 60 64 67 ] 1 get .   { :pitch 60 } :pitch get . cr
+[ 60 64 67 ] 64 has? .  #{ 0 4 7 } 3 has? . cr
+[ 60 64 ] 67 add .  [ 60 64 67 ] 64 remove . cr
+{ :pitch 60 :vel 90 } :vel remove . cr
+[ 60 ] [ 64 67 ] concat . cr
+```
+
+```text
+64 60
+true false
+[60 64 67] [60 67]
+{:pitch 60}
+[60 64 67]
+```
+
 ## Structs
 
 A struct has named fields, each of a declared kind, and a name with a capital. `.field` reads one and `assoc` makes a
