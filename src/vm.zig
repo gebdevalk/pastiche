@@ -287,6 +287,19 @@ pub const Op = union(enum) {
     match: *Match,
     /// go on so many ops further: from the end of an arm to the end of its `match`
     jump: u32,
+    /// `if` and each test of `cond`: take a flag and, if it is false, go `to` ops further.
+    /// What runs when it is true ends there; what runs when it is false ends at `end`.
+    branch: struct { to: u32, end: u32 },
+    /// where a `while` starts: how far on its branch and its end are. It does nothing
+    loop_top: struct { branch: u32, end: u32 },
+    /// go back to the test of a `while`
+    back: u32,
+    /// `for`: take the step if `stepped`, the limit and the start into three slots
+    for_start: struct { slot: u32, stepped: bool },
+    /// push the index, or leave the loop
+    for_next: struct { slot: u32, exit: u32 },
+    /// step the index and go back to `for_next`
+    for_back: struct { slot: u32, back: u32 },
 };
 
 /// The arms of a `match`. Offsets count from the op after it, so that ops put in front of
@@ -309,7 +322,7 @@ pub const Match = struct {
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
 pub const Frame = struct {
-    kind: enum(u8) { code, times, while_cond, while_test, counted, pause, timed } = .code,
+    kind: enum(u8) { code, times, pause, timed } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
@@ -396,22 +409,33 @@ const Scope = struct {
 
 const Capture = struct { from: u32, to: u32 };
 
-/// A `match` that has not reached its `end`.
-const OpenMatch = struct {
-    table: *Match,
-    /// where the `match` op is in the body
+/// A `match`, `if`, `cond`, `while` or `for` that has not reached its `end`.
+const Block = struct {
+    kind: enum { match, @"if", cond, @"while", @"for" },
+    /// where its first op is in the body
     at: usize,
     braces: usize,
+    /// what comes next: a test before `=>`, what runs, or what runs after `else`
+    part: enum { @"test", body, other } = .body,
+    /// where the test being read starts
+    test_at: usize = 0,
+    /// branches to be told where their other side and their end are
+    branches: std.ArrayList(usize) = .empty,
+    /// the jumps over what follows, to be told where the end is
+    jumps: std.ArrayList(usize) = .empty,
+    // of a `match`
+    table: ?*Match = null,
     arms: std.ArrayList(Match.Arm) = .empty,
     other: ?u32 = null,
-    /// the jumps out of the arms, to be told where the end is
-    jumps: std.ArrayList(usize) = .empty,
+    /// of a `for`
+    slot: u32 = 0,
+    index: []const u8 = "",
 };
 
 const Builder = struct {
     /// `block` is a `match` outside any body: it runs at its `end`
     kind: enum { def, quote, block },
-    matches: std.ArrayList(OpenMatch) = .empty,
+    blocks: std.ArrayList(Block) = .empty,
     ops: std.ArrayList(Op) = .empty,
     lines: std.ArrayList(u32) = .empty,
     scope: *Scope,
@@ -851,8 +875,12 @@ pub const Vm = struct {
     /// Run `ops` to completion at the current frame. Re-entrant: it only
     /// drives the frames it pushed.
     fn run(self: *Vm, ops: []const Op) Error!void {
+        return self.runCode(&.{ .ops = ops, .nslots = 0 });
+    }
+
+    fn runCode(self: *Vm, code: *const Code) Error!void {
         const floor = self.frames.items.len;
-        try self.pushFrame(.{ .a = .{ .code = &.{ .ops = ops, .nslots = 0 } } });
+        try self.enter(code);
         self.execute(floor) catch |e| {
             self.noteTrace();
             return e;
@@ -895,35 +923,165 @@ pub const Vm = struct {
         return arm.at;
     }
 
-    // ---- match ... end ----
-
-    /// `match`: the arms follow, up to `end`. Outside any body they are kept until then.
-    pub fn openMatch(self: *Vm) Error!void {
-        if (self.builders.items.len == 0) {
-            try self.builders.append(self.a, .{ .kind = .block, .scope = self.top, .braces = self.braces.items.len });
-        }
-        const table = try self.a.create(Match);
-        table.* = .{ .arms = &.{}, .other = null };
-        try self.emit(.{ .match = table });
-        const b = &self.builders.items[self.builders.items.len - 1];
-        try b.matches.append(self.a, .{ .table = table, .at = b.ops.items.len - 1, .braces = self.braces.items.len });
+    fn startFor(self: *Vm, slot: u32, stepped: bool) Error!void {
+        const step: i64 = if (stepped) try self.popInt() else 1;
+        if (step == 0) return error.OutOfRange;
+        const limit = try self.popInt();
+        const at = self.fp + slot;
+        self.ls.items[at] = .{ .int = try self.popInt() };
+        self.ls.items[at + 1] = .{ .int = limit };
+        self.ls.items[at + 2] = .{ .int = step };
     }
 
-    /// Inside a `match`: is `w` the start of an arm, or its `end`? If so it is dealt with.
-    fn matchWord(self: *Vm, w: []const u8) Error!bool {
+    // ---- blocks: match, if, cond, while and for, up to `end` ----
+
+    /// The body a block goes into. Outside any, one is kept until the block ends. At the
+    /// prompt it shares the locals there; in a file it has its own, as a definition does.
+    fn blockBody(self: *Vm) Error!*Builder {
+        if (self.builders.items.len == 0) {
+            const scope = if (self.loading == 0) self.top else blk: {
+                const own = try self.a.create(Scope);
+                own.* = .{};
+                break :blk own;
+            };
+            try self.builders.append(self.a, .{ .kind = .block, .scope = scope, .braces = self.braces.items.len });
+        }
+        return &self.builders.items[self.builders.items.len - 1];
+    }
+
+    fn openBlock(self: *Vm, block: Block, first: Op) Error!void {
+        _ = try self.blockBody();
+        try self.emit(first);
+        const b = &self.builders.items[self.builders.items.len - 1];
+        var open = block;
+        open.at = b.ops.items.len - 1;
+        open.braces = self.braces.items.len;
+        open.test_at = b.ops.items.len;
+        try b.blocks.append(self.a, open);
+    }
+
+    pub fn openMatch(self: *Vm) Error!void {
+        const table = try self.a.create(Match);
+        table.* = .{ .arms = &.{}, .other = null };
+        try self.openBlock(.{ .kind = .match, .at = 0, .braces = 0, .table = table }, .{ .match = table });
+    }
+
+    pub fn openIf(self: *Vm) Error!void {
+        try self.openBlock(.{ .kind = .@"if", .at = 0, .braces = 0 }, .{ .branch = .{ .to = 0, .end = 0 } });
+        const b = &self.builders.items[self.builders.items.len - 1];
+        const open = &b.blocks.items[b.blocks.items.len - 1];
+        try open.branches.append(self.a, open.at);
+    }
+
+    pub fn openCond(self: *Vm) Error!void {
+        // nothing of its own to emit: a jump that goes nowhere holds its place
+        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0, .part = .@"test" }, .{ .jump = 0 });
+    }
+
+    pub fn openWhile(self: *Vm) Error!void {
+        try self.openBlock(.{ .kind = .@"while", .at = 0, .braces = 0, .part = .@"test" }, .{ .loop_top = .{ .branch = 0, .end = 0 } });
+    }
+
+    /// `for name =>`, or `+for name =>` with a step
+    pub fn openFor(self: *Vm, stepped: bool) Error!void {
+        const lx = self.lex.?;
+        const name = try self.nextWordToken();
+        const name_at = lx.tok_start;
+        const arrow = try self.nextWordToken();
+        if (!std.mem.eql(u8, arrow, "=>")) return self.badBlock("for: it is written `0 10 for i => ... end`");
+
+        const body = try self.blockBody();
+        // three slots no program can name, apart for each loop inside another
+        var depth: usize = 0;
+        for (body.blocks.items) |x| {
+            if (x.kind != .@"for") continue;
+            depth += 1;
+            // the inner loop would change what the outer one calls it
+            if (std.mem.eql(u8, x.index, name)) return self.badBlock("for: the loop around this one has that name");
+        }
+        var slot: u32 = 0;
+        for (0..3) |i| {
+            const hidden = try std.fmt.allocPrint(self.a, " for {d} {d}", .{ depth, i });
+            const got = try body.scope.declare(self.a, hidden);
+            if (i == 0) slot = got;
+        }
+        try self.growTop(body.scope);
+        try self.openBlock(.{ .kind = .@"for", .at = 0, .braces = 0, .slot = slot, .index = name }, .{ .for_start = .{ .slot = slot, .stepped = stepped } });
+        try self.emit(.{ .for_next = .{ .slot = slot, .exit = 0 } });
+        errdefer lx.tok_start = name_at;
+        try self.bindLocal(name, name_at);
+    }
+
+    /// The top frame grows as its locals are declared.
+    fn growTop(self: *Vm, scope: *const Scope) Error!void {
+        if (scope != self.top) return;
+        while (self.ls.items.len < self.top.names.items.len) {
+            if (self.ls.items.len == self.ls.capacity) return error.StackOverflow;
+            self.ls.appendAssumeCapacity(.nil);
+        }
+    }
+
+    /// Inside a block: is `w` one of the words that divide it? If so it is dealt with.
+    fn blockWord(self: *Vm, w: []const u8) Error!bool {
         if (self.builders.items.len == 0) return false;
         const b = &self.builders.items[self.builders.items.len - 1];
-        if (b.matches.items.len == 0) return false;
-        const m = &b.matches.items[b.matches.items.len - 1];
-        if (self.braces.items.len != m.braces) return false;
+        if (b.blocks.items.len == 0) return false;
+        const open = &b.blocks.items[b.blocks.items.len - 1];
+        if (self.braces.items.len != open.braces) return false;
         if (std.mem.eql(u8, w, "end")) {
-            try self.closeMatch(b);
+            try self.closeBlock(b);
             return true;
         }
+        switch (open.kind) {
+            .match => return self.armHeader(b, open, w),
+            .@"if" => {
+                if (!std.mem.eql(u8, w, "else")) return false;
+                if (open.part == .other) return self.badBlock("if: two `else`");
+                try open.jumps.append(self.a, b.ops.items.len);
+                try self.emit(.{ .jump = 0 });
+                b.ops.items[open.at].branch.to = @intCast(b.ops.items.len - open.at - 1);
+                open.part = .other;
+                return true;
+            },
+            .cond => {
+                if (std.mem.eql(u8, w, "=>")) {
+                    if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("cond: a test comes before `=>`");
+                    try open.branches.append(self.a, b.ops.items.len);
+                    try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
+                    open.part = .body;
+                } else if (std.mem.eql(u8, w, "|")) {
+                    if (open.part != .body) return self.badBlock("cond: `|` comes after `test => ...`");
+                    try open.jumps.append(self.a, b.ops.items.len);
+                    try self.emit(.{ .jump = 0 });
+                    const last = open.branches.getLast();
+                    b.ops.items[last].branch.to = @intCast(b.ops.items.len - last - 1);
+                    open.part = .@"test";
+                    open.test_at = b.ops.items.len;
+                } else if (std.mem.eql(u8, w, "else")) {
+                    if (open.part != .@"test" or b.ops.items.len != open.test_at) return self.badBlock("cond: `else =>` comes after a `|`");
+                    if (!std.mem.eql(u8, try self.nextWordToken(), "=>")) return self.badBlock("cond: it is written `else =>`");
+                    open.part = .other;
+                } else return false;
+                return true;
+            },
+            .@"while" => {
+                if (!std.mem.eql(u8, w, "=>")) return false;
+                if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("while: it is written `while test => ... end`");
+                try open.branches.append(self.a, b.ops.items.len);
+                try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
+                open.part = .body;
+                return true;
+            },
+            .@"for" => return false,
+        }
+    }
+
+    /// An arm of a `match` starts `:variant =>` or `:variant name =>`; a keyword alone is a
+    /// value.
+    fn armHeader(self: *Vm, b: *Builder, m: *Block, w: []const u8) Error!bool {
         const other = std.mem.eql(u8, w, "else");
         if (!other and !(w.len > 1 and w[0] == ':')) return false;
 
-        // an arm starts `:variant =>` or `:variant name =>`; a keyword alone is a value
         const lx = self.lex.?;
         const pos = lx.pos;
         const tok_start = lx.tok_start;
@@ -945,41 +1103,68 @@ pub const Vm = struct {
         }
 
         if (m.arms.items.len == 0 and m.other == null) {
-            if (b.ops.items.len != m.at + 1) return self.badMatch("match: the first arm comes right after `match`");
+            if (b.ops.items.len != m.at + 1) return self.badBlock("match: the first arm comes right after `match`");
         } else {
             try m.jumps.append(self.a, b.ops.items.len);
             try self.emit(.{ .jump = 0 });
         }
         const at: u32 = @intCast(b.ops.items.len - m.at - 1);
         if (other) {
-            if (m.other != null) return self.badMatch("match: two `else` arms");
+            if (m.other != null) return self.badBlock("match: two `else` arms");
             m.other = at;
         } else {
             const variant = try self.intern(w[1..]);
-            for (m.arms.items) |a| if (a.name.ptr == variant.ptr) return self.badMatch("match: two arms for one variant");
+            for (m.arms.items) |a| if (a.name.ptr == variant.ptr) return self.badBlock("match: two arms for one variant");
             try m.arms.append(self.a, .{ .name = variant, .at = at, .bound = name != null });
         }
         if (name) |n| {
             errdefer lx.tok_start = name_at;
-            try self.setLocal(n, name_at);
+            try self.bindLocal(n, name_at);
         }
         return true;
     }
 
-    fn closeMatch(self: *Vm, b: *Builder) Error!void {
-        var m = b.matches.pop().?;
-        if (m.arms.items.len == 0 and m.other == null) return self.badMatch("match without an arm: `:variant => ...`");
-        for (m.jumps.items) |j| b.ops.items[j] = .{ .jump = @intCast(b.ops.items.len - j - 1) };
-        m.table.* = .{ .arms = try m.arms.toOwnedSlice(self.a), .other = m.other };
-        if (b.kind == .block and b.matches.items.len == 0) {
-            const ops = b.ops.items;
+    fn closeBlock(self: *Vm, b: *Builder) Error!void {
+        var open = b.blocks.pop().?;
+        const ops = &b.ops;
+        switch (open.kind) {
+            .match => {
+                if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `:variant => ...`");
+                open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other };
+            },
+            .cond => {
+                if (open.part == .@"test") return self.badBlock("cond: a case is `test => ...`");
+            },
+            .@"while" => {
+                if (open.part == .@"test") return self.badBlock("while: it is written `while test => ... end`");
+                try self.emit(.{ .back = @intCast(ops.items.len - open.at) });
+                const branch = open.branches.items[0];
+                ops.items[open.at].loop_top = .{ .branch = @intCast(branch - open.at - 1), .end = @intCast(ops.items.len - open.at - 1) };
+            },
+            .@"for" => {
+                const next = open.at + 1;
+                try self.emit(.{ .for_back = .{ .slot = open.slot, .back = @intCast(ops.items.len + 1 - next) } });
+                ops.items[next].for_next.exit = @intCast(ops.items.len - next - 1);
+            },
+            .@"if" => {},
+        }
+        for (open.branches.items) |at| {
+            const branch = &ops.items[at].branch;
+            branch.end = @intCast(ops.items.len - at - 1);
+            // one with nothing after it goes to the end
+            if (branch.to == 0) branch.to = branch.end;
+        }
+        for (open.jumps.items) |j| ops.items[j] = .{ .jump = @intCast(ops.items.len - j - 1) };
+        if (b.kind == .block and b.blocks.items.len == 0) {
+            const code = try self.a.create(Code);
+            code.* = .{ .ops = ops.items, .nslots = if (b.scope == self.top) 0 else @intCast(b.scope.names.items.len) };
             _ = self.builders.pop();
             // only read, so nothing of it runs
-            if (!self.dry) try self.run(ops);
+            if (!self.dry) try self.runCode(code);
         }
     }
 
-    fn badMatch(self: *Vm, why: []const u8) Error {
+    fn badBlock(self: *Vm, why: []const u8) Error {
         self.err_token = why;
         return error.Syntax;
     }
@@ -1108,6 +1293,36 @@ pub const Vm = struct {
                                 self.ls.items[self.fp + i] = v;
                             },
                             .jump => |n| ip += n,
+                            .branch => |x| {
+                                if (!try self.popBool()) ip += x.to;
+                            },
+                            .loop_top => {},
+                            .for_start => |x| try self.startFor(x.slot, x.stepped),
+                            .for_next => |x| {
+                                const at = self.fp + x.slot;
+                                const i = self.ls.items[at].int;
+                                const limit = self.ls.items[at + 1].int;
+                                if (if (self.ls.items[at + 2].int > 0) i >= limit else i <= limit) {
+                                    ip += x.exit;
+                                } else try self.push(.{ .int = i });
+                            },
+                            // going round again is where a long loop lets go of memory
+                            // and of the processor
+                            .back, .for_back => {
+                                if (op == .back) {
+                                    ip -= op.back;
+                                } else {
+                                    const at = self.fp + op.for_back.slot;
+                                    // a step past the largest number ends the loop
+                                    self.ls.items[at].int = std.math.add(i64, self.ls.items[at].int, self.ls.items[at + 2].int) catch blk: {
+                                        break :blk self.ls.items[at + 1].int;
+                                    };
+                                    ip -= op.for_back.back;
+                                }
+                                f.ip = ip;
+                                try self.maybeCollect();
+                                if (self.running != null and try tasks_mod.interrupt(self)) continue :outer;
+                            },
                             .match => |m| ip += self.pickArm(m) catch |e| {
                                 f.ip = ip;
                                 return self.failure(self.kernel.words.get("match").?, f.a.code, e);
@@ -1137,36 +1352,6 @@ pub const Vm = struct {
                     }
                     f.b.n -= 1;
                     try self.callClosure(f.a.q);
-                },
-                // `loop`: the next index, until it reaches the limit (kept with the step
-                // in two local slots)
-                .counted => {
-                    try self.maybeCollect();
-                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
-                    const limit = self.ls.items[f.base].int;
-                    const step = self.ls.items[f.base + 1].int;
-                    if (f.ip != 0) f.b.n = std.math.add(i64, f.b.n, step) catch {
-                        self.popFrame();
-                        continue;
-                    };
-                    f.ip = 1;
-                    if (if (step > 0) f.b.n >= limit else f.b.n <= limit) {
-                        self.popFrame();
-                    } else try self.callClosure(f.a.q);
-                },
-                // `while`, part 1: run the condition
-                .while_cond => {
-                    try self.maybeCollect();
-                    if (self.running != null and try tasks_mod.interrupt(self)) continue;
-                    f.kind = .while_test;
-                    try self.callClosure(f.a.q);
-                },
-                // `while`, part 2: the condition left a bool
-                .while_test => {
-                    if (try self.popBool()) {
-                        f.kind = .while_cond;
-                        try self.callClosure(f.b.body);
-                    } else self.popFrame();
                 },
             }
         }
@@ -1266,35 +1451,6 @@ pub const Vm = struct {
     /// Schedule `q` to run `n` times.
     pub fn repeat(self: *Vm, n: i64, q: *Closure) Error!void {
         try self.pushFrame(.{ .kind = .times, .a = .{ .q = q }, .b = .{ .n = n } });
-    }
-
-    /// Schedule `q` to run for each number from `start` by `step` up to, not including, `limit`.
-    pub fn counted(self: *Vm, limit: i64, start: i64, step: i64, q: *Closure) Error!void {
-        const base = self.ls.items.len;
-        if (self.ls.capacity - base < 2) return error.StackOverflow;
-        try self.pushFrame(.{ .kind = .counted, .a = .{ .q = q }, .b = .{ .n = start }, .locals = true, .base = @intCast(base), .saved_fp = @intCast(self.fp) });
-        self.ls.appendAssumeCapacity(.{ .int = limit });
-        self.ls.appendAssumeCapacity(.{ .int = step });
-    }
-
-    /// The index of the `loop` running `out` levels outside the innermost; null when there
-    /// is none.
-    pub fn loopIndex(self: *const Vm, out: usize) ?i64 {
-        var left = out;
-        var n = self.frames.items.len;
-        while (n > 0) {
-            n -= 1;
-            const f = &self.frames.items[n];
-            if (f.kind != .counted) continue;
-            if (left == 0) return f.b.n;
-            left -= 1;
-        }
-        return null;
-    }
-
-    /// Schedule `while cond body`.
-    pub fn loopWhile(self: *Vm, cond: *Closure, body: *Closure) Error!void {
-        try self.pushFrame(.{ .kind = .while_cond, .a = .{ .q = cond }, .b = .{ .body = body } });
     }
 
     /// Push a frame for `code`, reserving its locals.
@@ -1522,7 +1678,7 @@ pub const Vm = struct {
     /// locals, ordinary words, and numbers.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
-        if (try self.matchWord(w)) return;
+        if (try self.blockWord(w)) return;
         if (try self.fieldWord(w)) return;
         // `#note{` opens a struct
         // `#u8[` opens an array, `*u8[` a buffer
@@ -1725,7 +1881,7 @@ pub const Vm = struct {
         var b = self.builders.pop().?;
         // a bracket opened in a body is closed in it
         if (self.braces.items.len != b.braces) return error.Syntax;
-        if (b.matches.items.len != 0) return self.badMatch("match without its `end`");
+        if (b.blocks.items.len != 0) return self.badBlock("a block without its `end`");
         // a jump onto a jump goes straight on, so a call before it is seen to be the last
         var i = b.ops.items.len;
         while (i > 0) {
@@ -1759,7 +1915,8 @@ pub const Vm = struct {
     fn reachLocal(self: *Vm, level: usize, name: []const u8) Allocator.Error!?u32 {
         const scope = if (level == 0) self.top else self.builders.items[level - 1].scope;
         if (scope.find(name)) |i| return i;
-        if (level == 0 or self.builders.items[level - 1].kind == .def) return null;
+        const body = if (level == 0) null else &self.builders.items[level - 1];
+        if (body == null or body.?.kind == .def or (body.?.kind == .block and body.?.scope != self.top)) return null;
         const from = try self.reachLocal(level - 1, name) orelse return null;
         const to = try scope.declare(self.a, name);
         try self.builders.items[level - 1].captures.append(self.a, .{ .from = from, .to = to });
@@ -1814,14 +1971,13 @@ pub const Vm = struct {
     /// `to name`: set the local from the stack, declaring it the first time.
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
-        try self.setLocal(name, self.lex.?.tok_start);
-    }
-
-    fn setLocal(self: *Vm, name: []const u8, offset: usize) Error!void {
-        try self.checkName(name);
-        const scope = self.currentScope();
-        const at_top = self.builders.items.len == 0 or self.builders.items[self.builders.items.len - 1].kind == .block;
-        const own = scope.find(name);
+        // the names at the top belong to the prompt and the file it started with
+        const outside = self.builders.items.len == 0 or self.builders.items[self.builders.items.len - 1].kind == .block;
+        if (self.loading != 0 and outside) {
+            self.err_token = "to at the top of a loaded file";
+            return error.Syntax;
+        }
+        const own = self.currentScope().find(name);
         const borrowed = if (own) |i| borrowed: {
             const body = self.builders.getLastOrNull() orelse break :borrowed false;
             for (body.captures.items) |c| if (c.to == i) break :borrowed true;
@@ -1831,27 +1987,25 @@ pub const Vm = struct {
             self.err_token = "to: a quotation cannot change a local from outside; use a box";
             return error.Syntax;
         }
-        // the names at the top belong to the prompt and the file it started with
-        if (self.loading != 0 and at_top) {
-            self.err_token = "to at the top of a loaded file";
-            return error.Syntax;
-        }
+        try self.bindLocal(name, self.lex.?.tok_start);
+    }
+
+    /// Set the local `name` of this body from the stack: `to`, and the names a `match` arm
+    /// or a `for` gives.
+    fn bindLocal(self: *Vm, name: []const u8, offset: usize) Error!void {
+        try self.checkName(name);
+        const scope = self.currentScope();
+        const own = scope.find(name);
         if (own == null) try self.warnIfHides(name, offset);
         const idx = try scope.declare(self.a, name);
-        if (at_top) {
-            // top-level frame grows as locals are declared
-            while (self.ls.items.len < self.top.names.items.len) {
-                if (self.ls.items.len == self.ls.capacity) return error.StackOverflow;
-                self.ls.appendAssumeCapacity(.nil);
-            }
-        }
+        try self.growTop(scope);
         return self.emit(.{ .local_set = idx });
     }
 
     /// Words that end the search for a `|`: the quotation ends or nests, or a
     /// comment starts.
     fn isHeaderStop(w: []const u8) bool {
-        for ([_][]const u8{ "(", "\\", ")", "'(", "'[" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "=>", "cond" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
         return false;
     }
 
