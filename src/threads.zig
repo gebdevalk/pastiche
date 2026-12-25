@@ -4,6 +4,7 @@
 const std = @import("std");
 const Io = std.Io;
 const vm_mod = @import("vm.zig");
+const jit = @import("jit.zig");
 const root = @import("root.zig");
 const prims = @import("prims.zig");
 const records = @import("record.zig");
@@ -287,6 +288,7 @@ const Thread = struct {
     }
 
     fn destroy(t: *Thread) void {
+        jit.release(&t.vm);
         t.heap.deinit();
         gpa.destroy(t);
     }

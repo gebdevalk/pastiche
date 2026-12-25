@@ -1650,3 +1650,16 @@ test "a definition that takes a built-in word's name is warned about" {
     try testing.expectEqual(3, vm.warnings.items.len);
     try testing.expect(std.mem.indexOf(u8, vm.warnings.items[1].message, "hides") != null);
 }
+
+test "a word of whole numbers runs as machine code, to the same results and errors" {
+    try expectOut("6765 ", ": fib  dup 2 kernel/< not if dup 1 - fib swap 2 - fib + end ; 20 fib .");
+    try expectOut("499500 -3 3 ", ": s ( num -- num ) n => 0 to t 0 n for i => t i + to t end t ; 1000 s . -7 2 / . 7 2 / .");
+    try expectOut("10000000 ", ": up ( num num -- num ) i n => i n < if i 1 + n up else i end ; 0 10000000 up .");
+    // what is out of the ordinary is left to the interpreter
+    try expectErr(error.OutOfRange, ": sq dup * ; 4000000000 sq .");
+    try expectErr(error.DivideByZero, ": q ( num num -- num ) / ; 1 0 q .");
+    try expectErr(error.CallDepth, ": deep ( num -- num ) n => n 0 = if 0 else n 1 - deep 1 + end ; 100000 deep .");
+    try expectOut("6.25 true ", ": sq dup * ; 2.5 sq . : n ( bool -- bool ) not ; false n .");
+    // a word redefined is compiled again
+    try expectOut("3 21 ", ": r 1 + ; : twice r r ; 1 twice . : r 10 + ; 1 twice .");
+}

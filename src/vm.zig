@@ -20,6 +20,7 @@ const tasks_mod = @import("tasks.zig");
 const basics = @import("basics.zig");
 const types = @import("types.zig");
 const signature = @import("signature.zig");
+const jit = @import("jit.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
 
@@ -377,6 +378,8 @@ pub const Word = struct {
     hits: coverage.Hits = undefined,
     /// the signature it was defined with, which binds it and its callers
     sig: ?*const signature.Sig = null,
+    /// its machine code, made when it is first called (jit.zig)
+    jit: jit.State = .untried,
     impl: union(enum) {
         undefined,
         prim: Prim,
@@ -493,6 +496,11 @@ pub const Vm = struct {
     /// spawned and not yet at their end (tasks.zig)
     tasks: std.ArrayList(*tasks_mod.Task) = .empty,
     running: ?*tasks_mod.Task = null,
+    /// compile what can be to machine code; `PASTICHE_JIT=0` leaves it all interpreted
+    native: bool = true,
+    /// the slots native code works on
+    jit_stack: []i64 = &.{},
+    jit_code: std.ArrayList([]align(std.heap.page_size_min) u8) = .empty,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
     /// what the program was started with, and how it is to end
@@ -635,6 +643,7 @@ pub const Vm = struct {
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
+        if (std.c.getenv("PASTICHE_JIT")) |v| vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
         try @import("prims.zig").register(&vm);
         return vm;
     }
@@ -1411,7 +1420,11 @@ pub const Vm = struct {
                 self.err_token = w.name;
                 return error.Syntax;
             },
-            .code => |c| try self.enter(c),
+            .code => |c| {
+                // a debugger, coverage and tasks all need to see each op go by
+                if (self.native and !coverage.enabled and self.watch == null and self.running == null and jit.call(self, w)) return;
+                try self.enter(c);
+            },
             .closure => |c| try self.callClosure(c),
         }
     }

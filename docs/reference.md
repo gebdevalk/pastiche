@@ -262,6 +262,15 @@ Then only the numbers of values are compared, with a warning when they differ. N
 checked: what a box or map holds unless a signature says it, so such a value is accepted
 wherever it goes, and code at the prompt or at the top of a file.
 
+## Machine code
+
+On x86-64 Linux, a word that only computes with whole numbers and flags is compiled to
+machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
+locals, `if`, `cond`, `while`, `for`, and calls of words that are the same. It gives the same
+results and errors: when something is out of the ordinary, such as a number too large, the
+interpreter runs the word again from the start. Everything else is interpreted, as are tasks,
+the debugger and the profiler, and code outside a definition. `PASTICHE_JIT=0` turns it off.
+
 ## Pure words
 
     : cube  dup dup * * ; pure
