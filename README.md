@@ -21,7 +21,7 @@ lists every word.
 ## The language
 
 Stack words, `: name ... ;` and `:: name ( a b -- c ) ... ;` with locals (`x to name`), quotations
-`'( x | ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
+`'( x => ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
 `exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
 `refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation reads
@@ -37,9 +37,9 @@ blocks. What is in one is part of the word around it, so it can set that word's 
 |---|---|
 | `[ 1 2 3 ]` | vector |
 | `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
-| `#{ 60 64 67 }` | set, each value once; `union intersect difference` |
+| `#{ 60 64 67 }` | set, each value once; `concat intersect difference` |
 | `#u8[ 1 2 ]`, `*u8[ 1 2 ]` | array of sized numbers, and a buffer that can change |
-| `#Note{ 60 1/4 }` | struct, after `struct: Note pitch num dur num ;` |
+| `#Note{ 60 1/4 }` | struct, after `struct Note pitch num dur num ;` |
 | `'( dup * )` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
@@ -57,7 +57,7 @@ again) and inner lists, as `'[ ]` or `( )`.
 
 Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 
-**Tagged unions** are one of several variants: `union: Shape circle num none ;`,
+**Tagged unions** are one of several variants: `union Shape circle num none ;`,
 `2 Shape.circle`, and `match :circle r => ... end` runs the arm for the variant.
 
 **Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a

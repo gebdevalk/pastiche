@@ -96,7 +96,7 @@ Numbers, booleans, strings, keywords, errors, vectors, maps, structs and tagged 
 Quotations, words, boxes and buffers cannot: they belong to one program.
 
 ```forth
-struct: Note pitch num dur num ;
+struct Note pitch num dur num ;
 '( parent #Note{ 60 1/4 } send  parent [ :a { :b "c" } ] send ) thread to t
 receive .pitch . receive . cr
 t wait
@@ -148,7 +148,7 @@ add them up, or send something that says which is which.
 
 ```forth
 : part ( from -- sum )  1000 iota sum + ;
-4 iota '( n | '( parent n part send ) thread ) map to workers
+4 iota '( n => '( parent n part send ) thread ) map to workers
 0  4 '( receive + ) times  . cr
 workers 'wait each
 ```
@@ -160,7 +160,7 @@ workers 'wait each
 Sorting by a tag puts the answers back in order:
 
 ```forth
-3 iota '( n | '( parent [ n n n * ] send ) thread drop ) each
+3 iota '( n => '( parent [ n n n * ] send ) thread drop ) each
 3 iota '( drop receive ) map  dup '( 0 get ) map  sort-by  . cr
 ```
 

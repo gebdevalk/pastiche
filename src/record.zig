@@ -1,9 +1,9 @@
-//! Structs: named fields of declared kinds, never changed. `struct: Note pitch u7 dur ratio ;`
+//! Structs: named fields of declared kinds, never changed. `struct Note pitch u7 dur ratio ;`
 //! declares one, `#Note{ 60 1/4 }` makes one, `.pitch` reads a field and `assoc` makes a
 //! changed copy.
 //!
 //! Tagged unions are one of several variants, each with a value of a declared kind or with
-//! none: `union: Shape circle num none ;`, `5 Shape.circle`, and `match` picks by variant.
+//! none: `union Shape circle num none ;`, `5 Shape.circle`, and `match` picks by variant.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Value = vm_mod.Value;

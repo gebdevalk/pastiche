@@ -73,20 +73,6 @@ fn members(vm: *Vm) Error!void {
     try vm.push(.{ .vec = v });
 }
 
-/// ( a b -- set )  in either
-fn unionP(vm: *Vm) Error!void {
-    const b = try pop(vm);
-    const a = try pop(vm);
-    // add the fewer to the more
-    const big = if (a.count >= b.count) a else b;
-    const small = if (a.count >= b.count) b else a;
-    var out = big.*;
-    const es = try entries(vm, small);
-    defer vm.a.free(es);
-    for (es) |e| out = try out.put(vm.a, e.key, .ok);
-    try vm.push(try value(vm, out));
-}
-
 /// those of `a` that are in `b`, or with `keep` false those that are not
 fn filtered(vm: *Vm, a: *const Map, b: *const Map, keep: bool) Error!Value {
     var out = a.*;
@@ -136,7 +122,6 @@ pub const words = [_]Entry{
     .{ "mark>set", markSet },
     .{ ">set", toSet },
     .{ "members", members },
-    .{ "union", unionP },
     .{ "intersect", intersect },
     .{ "difference", difference },
     .{ "subset?", subset },
