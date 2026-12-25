@@ -14,8 +14,34 @@ pub const Hits = if (enabled) *u64 else void;
 const alloc = std.heap.page_allocator;
 var counters: std.StringArrayHashMapUnmanaged(*u64) = .empty;
 
+/// threads make words too
+var mutex: std.c.pthread_mutex_t = .{};
+/// how many counters, the first ones made, are of the library's words
+var library: ?usize = null;
+
+extern "c" fn atexit(run: *const fn () callconv(.c) void) c_int;
+
+/// Called when the prelude is in: the words so far are the library, and those made later
+/// are a program's own. The report is printed as the program ends, after every test.
+pub fn seal() void {
+    _ = std.c.pthread_mutex_lock(&mutex);
+    defer _ = std.c.pthread_mutex_unlock(&mutex);
+    if (library != null) return;
+    library = counters.count();
+    _ = atexit(atEnd);
+}
+
+fn atEnd() callconv(.c) void {
+    var aw: Io.Writer.Allocating = .init(alloc);
+    defer aw.deinit();
+    report(&aw.writer, &.{ "kernel", "math" }) catch return;
+    std.debug.print("\n{s}", .{aw.written()});
+}
+
 /// The counter of `vocab:name`, made on first use.
 pub fn counter(vocab: []const u8, name: []const u8) std.mem.Allocator.Error!*u64 {
+    _ = std.c.pthread_mutex_lock(&mutex);
+    defer _ = std.c.pthread_mutex_unlock(&mutex);
     const key = try std.fmt.allocPrint(alloc, "{s}/{s}", .{ vocab, name });
     const entry = try counters.getOrPut(alloc, key);
     if (entry.found_existing) {
@@ -37,12 +63,11 @@ pub fn report(w: *Io.Writer, vocabs: []const []const u8) Io.Writer.Error!void {
         defer missed.deinit(alloc);
         var n: usize = 0;
         var hit: usize = 0;
-        var it = counters.iterator();
-        while (it.next()) |e| {
-            const key = e.key_ptr.*;
+        const count = library orelse counters.count();
+        for (counters.keys()[0..count], counters.values()[0..count]) |key, hits| {
             if (!std.mem.startsWith(u8, key, v) or key.len <= v.len or key[v.len] != '/') continue;
             n += 1;
-            if (e.value_ptr.*.* > 0) hit += 1 else missed.append(alloc, key[v.len + 1 ..]) catch {};
+            if (hits.* > 0) hit += 1 else missed.append(alloc, key[v.len + 1 ..]) catch {};
         }
         std.mem.sort([]const u8, missed.items, {}, struct {
             fn less(_: void, a: []const u8, b: []const u8) bool {
