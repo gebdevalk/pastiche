@@ -1401,3 +1401,27 @@ test "a field keeps the type it was declared with" {
     // copied to another thread the check is the same
     try expectOut("3 ", old ++ "self to me '( parent #W{ #N{ 3 } } send ) thread receive .n .x . wait");
 }
+
+test "a union variant that looks like a misspelled kind is warned about" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    try vm.eval("struct: Note x i64 ;\nunion: E\n  note strr ;");
+    try testing.expectEqual(1, vm.warnings.items.len);
+    try testing.expectEqual(3, vm.warnings.items[0].line);
+    try testing.expectEqual(8, vm.warnings.items[0].column);
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "kind of `note`: str?") != null);
+    // each of these is one too: a type in small letters, a size there is none of, swapped letters
+    for ([_][]const u8{ "union: A x note ;", "union: B x i46 ;", "union: C x nmu ;", "union: D x vec ;" }) |src| {
+        const had = vm.warnings.items.len;
+        try vm.eval(src);
+        try testing.expectEqual(had + 1, vm.warnings.items.len);
+    }
+    // plain variants, a variant with a kind, and the first word of all are not
+    const had = vm.warnings.items.len;
+    try vm.eval("union: F none some num ; union: G strr stop go rest ; union: H x num strr num ; union: I on off ;");
+    try testing.expectEqual(had, vm.warnings.items.len);
+}

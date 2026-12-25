@@ -4,6 +4,7 @@
 //! allocator handed to `Vm.init`, normally a `Heap` (heap.zig): what is freed is used
 //! again at once, and `gc` collects the rest when the user asks.
 const std = @import("std");
+const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const lexer = @import("lexer.zig");
@@ -515,6 +516,37 @@ pub const Vm = struct {
     /// the text `eval` was reading when it failed, and where the failing token began
     err_src: []const u8 = "",
     err_offset: usize = 0,
+    /// what was accepted but looks like a mistake
+    warnings: std.ArrayList(Warning) = .empty,
+
+    pub const Warning = struct {
+        /// empty at the prompt
+        file: []const u8,
+        /// where in its source, and as a line and a column counted from 1
+        offset: usize,
+        line: usize,
+        column: usize,
+        message: []const u8,
+    };
+
+    /// Note a doubtful piece of the source at `offset`, and say it on the error output. A
+    /// built program says nothing to its user, and a language server shows it itself.
+    pub fn warn(self: *Vm, offset: usize, message: []const u8) Error!void {
+        const src = if (self.lex) |lx| lx.src else "";
+        const off = @min(offset, src.len);
+        const start = if (std.mem.lastIndexOfScalar(u8, src[0..off], '\n')) |n| n + 1 else 0;
+        const w: Warning = .{
+            .file = self.file,
+            .offset = off,
+            .line = std.mem.count(u8, src[0..off], "\n") + 1,
+            .column = off - start + 1,
+            .message = message,
+        };
+        try self.warnings.append(self.a, w);
+        if (builtin.is_test or self.dry or self.bundle != null) return;
+        self.out.flush() catch {};
+        std.debug.print("{s}{s}{d}:{d}: warning: {s}\n", .{ w.file, if (w.file.len > 0) ":" else "", w.line, w.column, w.message });
+    }
 
     pub fn init(a: Allocator, out: *Io.Writer) !Vm {
         const top = try a.create(Scope);

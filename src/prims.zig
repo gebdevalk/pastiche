@@ -246,6 +246,44 @@ fn isTypeP(vm: *Vm) Error!void {
     const v = try vm.pop();
     try vm.push(.{ .boolean = if (kindWritten(name)) |k| k.admits(v) else std.mem.eql(u8, name, typeOfName(v)) });
 }
+/// one letter more, fewer or different, or two changed places
+fn oneOff(a: []const u8, b: []const u8) bool {
+    if (a.len > b.len) return oneOff(b, a);
+    if (b.len - a.len > 1) return false;
+    var i: usize = 0;
+    while (i < a.len and a[i] == b[i]) i += 1;
+    if (a.len != b.len) return std.mem.eql(u8, a[i..], b[i + 1 ..]);
+    if (i == a.len) return true;
+    if (std.mem.eql(u8, a[i + 1 ..], b[i + 1 ..])) return true;
+    return i + 1 < a.len and a[i] == b[i + 1] and a[i + 1] == b[i] and std.mem.eql(u8, a[i + 2 ..], b[i + 2 ..]);
+}
+/// The kind or type a word was probably meant to be, if it looks like one.
+fn kindLike(vm: *Vm, word: []const u8) ?[]const u8 {
+    var buf: [64]u8 = undefined;
+    var other: [64]u8 = undefined;
+    if (word.len == 0 or word.len > buf.len) return null;
+    // a number's size that there is none of: i46, u9, f16
+    if (word.len > 1 and std.mem.indexOfScalar(u8, "iuf", word[0]) != null) {
+        for (word[1..]) |c| {
+            if (!std.ascii.isDigit(c)) break;
+        } else return "a number's size, as in i64, u8 or f32";
+    }
+    const low = std.ascii.lowerString(&buf, word);
+    for (std.enums.values(vm_mod.records.FieldKind)) |k| {
+        if (k == .none or k == .record) continue;
+        const name = vm_mod.records.typeName(k);
+        const l = std.ascii.lowerString(&other, name);
+        // in two letters anything is one off
+        if (std.mem.eql(u8, low, l) or (l.len > 2 and low.len > 2 and oneOff(low, l))) return name;
+    }
+    var declared = vm.structs.keyIterator();
+    while (declared.next()) |name| {
+        if (name.len > other.len) continue;
+        const l = std.ascii.lowerString(&other, name.*);
+        if (std.mem.eql(u8, low, l) or (l.len > 2 and low.len > 2 and oneOff(low, l))) return name.*;
+    }
+    return null;
+}
 /// `union: Name  variant kind  bare ... ;`: declare a tagged union, and the word
 /// `Name.variant` that makes each one
 fn unionP(vm: *Vm) Error!void {
@@ -257,8 +295,12 @@ fn unionP(vm: *Vm) Error!void {
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     var of_types: std.ArrayList(?*const records.Type) = .empty;
     var word = try vm.nextWordToken();
+    // the variant before took no kind, so this word stands where its kind would
+    var bare: ?[]const u8 = null;
     while (!std.mem.eql(u8, word, ";")) {
         vm.err_token = word;
+        const here = word;
+        const offset = vm.lex.?.tok_start;
         // a kind here would be read as the last variant's
         if (word[0] == ':' or kindWritten(word) != null) return error.Syntax;
         // capitals are for types: one here is a type that is not there
@@ -280,6 +322,11 @@ fn unionP(vm: *Vm) Error!void {
             try kinds.append(vm.a, .none);
             try of_types.append(vm.a, null);
         }
+        const takes_none = kinds.items[kinds.items.len - 1] == .none;
+        if (takes_none) if (bare) |before| if (kindLike(vm, here)) |meant| {
+            try vm.warn(offset, try std.fmt.allocPrint(vm.a, "`{s}` is read as a variant of {s} with no value; was it meant as the kind of `{s}`: {s}?", .{ here, name, before, meant }));
+        };
+        bare = if (takes_none) here else null;
     }
     if (fields.items.len == 0) return error.Syntax;
     const t = try vm.a.create(records.Type);
