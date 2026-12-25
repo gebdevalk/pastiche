@@ -19,7 +19,7 @@ const clean: std.StaticStringMap(void) = .initComptime(blk: {
         "floor",  "numerator",    "denominator", "=",           "<",           "and",     "or",
         "not",    "nil",          "true",      "false",         "call",        "if",      "times",
         "while",  "loop",         "+loop",     "i",             "j",           "k",       "curry",
-        "length", "concat",       "substr",    ">str",          "str>int",     "mark",    "mark>vec",
+        "length", "concat", "get", "has?", "add", "remove",       "substr",    ">str",          "str>int",     "mark",    "mark>vec",
         "mark>map", "mark>set", ">set", "members", "disj", "union", "intersect",
         "difference", "mark>array", "mark>buffer", "new-buffer", "buffer",
         "to-array", ">array", ">vec", "thaw", "freeze", "array+", "array*", "subset?", "contains?", "mark>struct", "field",    "variant",       "match",       "nth",     "conj",

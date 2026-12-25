@@ -134,6 +134,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/edit.zig                          see, edit and save
     src/basics.zig                        text, files, system and assertion words
     src/sets.zig                          sets
+    src/collections.zig                   get, has?, add, remove and concat
     src/arrays.zig                        arrays and buffers
     src/threads.zig                       threads, mailboxes, and the copying between them
     docs/threads.md                       how to use threads

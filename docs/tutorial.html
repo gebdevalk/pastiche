@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:21</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-25 10:38</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -358,6 +358,21 @@ b . b freeze . cr
 #u8[144 64 100] #u8[144 60 100]
 *u7[60 64 0 0] #u7[60 64 0 0]
 out of range (near &#39;]&#39;)</code></pre>
+<h2 id="the-same-words-for-every-collection">The same words for every
+collection</h2>
+<p><code>get</code>, <code>has?</code>, <code>add</code>,
+<code>remove</code> and <code>concat</code> do what fits the collection
+they are given.</p>
+<pre class="forth"><code>[ 60 64 67 ] 1 get .   { :pitch 60 } :pitch get . cr
+[ 60 64 67 ] 64 has? .  #{ 0 4 7 } 3 has? . cr
+[ 60 64 ] 67 add .  [ 60 64 67 ] 64 remove . cr
+{ :pitch 60 :vel 90 } :vel remove . cr
+[ 60 ] [ 64 67 ] concat . cr</code></pre>
+<pre class="text"><code>64 60
+true false
+[60 64 67] [60 67]
+{:pitch 60}
+[60 64 67]</code></pre>
 <h2 id="structs">Structs</h2>
 <p>A struct has named fields, each of a declared kind, and a name with a
 capital. <code>.field</code> reads one and <code>assoc</code> makes a
