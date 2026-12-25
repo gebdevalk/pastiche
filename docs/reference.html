@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:29</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 15:46</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -435,13 +435,21 @@ variant that looks like a misspelled kind of the one before it
 (<code>note strr</code>) is accepted with a warning that says where.</p>
 <p>A variant has a value of a kind, or none. <code>Name.variant</code>
 makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
-<code>match</code> takes a map from variants to quotations and runs the
-one for the value, which gets what the variant carries:</p>
+<code>match ... end</code> runs the arm for the value's variant:</p>
 <pre><code>: area ( shape -- n )
-    { :circle &#39;( dup * 3 * )  :square &#39;( dup * )  :none &#39;( 0 ) } match ;
+    match
+        :circle r =&gt; r r * 3 *
+        :square   =&gt; dup *
+        :none     =&gt; 0
+    end ;
 2 Shape.circle area .                  \ 12</code></pre>
-<p>Every variant needs an arm, unless <code>:else</code> takes the rest;
-its quotation gets the whole union. A missing arm, or one that names no
+<p>An arm starts <code>:variant =&gt;</code>, with what the variant
+carries on the stack, or <code>:variant name =&gt;</code>, which puts it
+in a local. A keyword that no <code>=&gt;</code> follows is an ordinary
+value. An arm is part of the code around it, not a quotation: it can set
+that code's locals and use <code>try</code>.</p>
+<p>Every variant needs an arm, unless <code>else =&gt;</code> takes the
+rest; it gets the whole union. A missing arm, or one that names no
 variant, stops the program, whichever variant was matched.</p>
 <h3 id="what-is-checked">What is checked</h3>
 <p>A definition's types are inferred as it is made;

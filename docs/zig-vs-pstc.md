@@ -59,7 +59,7 @@ figures are within a few nanoseconds of noise.
 | `tasks` | swapping stacks |
 | `types`, `pure`, `help` | reading compiled words and listing them |
 | `struct:` `union:` | a primitive that makes a type |
-| `match` | a primitive that gives a value's variant name |
+| `match` | a jump to another place in the body |
 
 `times`, `while` and `loop` could be written as words that call themselves, but `i`, `j`, `k`
 and task interruption depend on the loop frames.

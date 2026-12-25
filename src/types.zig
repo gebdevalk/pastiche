@@ -280,6 +280,8 @@ const Checker = struct {
                     locals[i] = try c.pop();
                 },
                 .call => |w| try c.callWord(w),
+                // which arm runs is only known when it does
+                .match, .jump => return c.giveUp("`match` is not checked"),
             }
         }
     }

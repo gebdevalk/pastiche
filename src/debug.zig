@@ -92,6 +92,8 @@ pub const Watch = struct {
             .@"try" => try out.writeAll("try"),
             .local_get => try out.writeAll("(read a local)"),
             .local_set => try out.writeAll("(set a local)"),
+            .match => try out.writeAll("match"),
+            .jump => try out.writeAll("(leave the match)"),
         }
         while (true) {
             try out.writeAll("\ndebug> ");

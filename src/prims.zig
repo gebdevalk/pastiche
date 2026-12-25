@@ -82,7 +82,6 @@ const table = [_]Entry{
     .{ "mark>struct", markStruct },
     .{ "field", fieldP },
     .{ "variant", variantP },
-    .{ "match", matchP },
     .{ "pop", popLast },
     // vectors and maps
     .{ "assoc", assoc },
@@ -156,6 +155,7 @@ const immediates = [_]Entry{
     .{ "edit", edit.edit },
     .{ "save", edit.save },
     .{ "try", tryP },
+    .{ "match", matchP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
@@ -355,37 +355,6 @@ fn variantP(vm: *Vm) Error!void {
     r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
     try vm.push(.{ .record = r });
 }
-/// ( union map -- ... )  run the quotation under the variant's keyword, on the value it
-/// carries. Every variant needs one, unless `:else` takes the rest and gets the union.
-fn matchP(vm: *Vm) Error!void {
-    const arms = try popMap(vm);
-    const x = try vm.pop();
-    const r = switch (x) {
-        .record => |r| if (r.type.is_union) r else return error.TypeMismatch,
-        else => return error.TypeMismatch,
-    };
-    const other = arms.get(.{ .kw = try vm.intern("else") });
-    var named: usize = 0;
-    var mine: ?Value = null;
-    for (r.type.fields, 0..) |f, i| {
-        const arm = arms.get(.{ .kw = f });
-        if (arm != null) named += 1 else if (other == null) {
-            vm.err_token = try std.fmt.allocPrint(vm.a, "match: no arm for {s}.{s}", .{ r.type.name, f });
-            return error.Failed;
-        }
-        if (i == r.tag) mine = arm;
-    }
-    if (arms.count != named + @intFromBool(other != null)) {
-        vm.err_token = try std.fmt.allocPrint(vm.a, "match: an arm that is no variant of {s}", .{r.type.name});
-        return error.Failed;
-    }
-    const arm = mine orelse other.?;
-    if (arm != .quot) return error.TypeMismatch;
-    if (mine != null) {
-        for (r.values) |v| try vm.push(v);
-    } else try vm.push(x);
-    try vm.callClosure(arm.quot);
-}
 /// `struct: Name  field kind ... ;`: declare a struct, and `.field` for each field
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
@@ -431,6 +400,10 @@ fn structP(vm: *Vm) Error!void {
     try vm.structs.put(vm.a, name, t);
     try vm.noteType(name, vm.lex.?.src[from..vm.lex.?.pos]);
     vm.said = vm.lex.?.pos;
+}
+
+fn matchP(vm: *Vm) Error!void {
+    try vm.openMatch();
 }
 
 fn tryP(vm: *Vm) Error!void {

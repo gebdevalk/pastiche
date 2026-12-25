@@ -283,6 +283,26 @@ pub const Op = union(enum) {
     call: *Word,
     local_get: u32,
     local_set: u32,
+    /// `match`: take a union and go on at the arm for its variant
+    match: *Match,
+    /// go on so many ops further: from the end of an arm to the end of its `match`
+    jump: u32,
+};
+
+/// The arms of a `match`. Offsets count from the op after it, so that ops put in front of
+/// a body leave them right.
+pub const Match = struct {
+    arms: []const Arm,
+    /// where `else` starts, if it has one
+    other: ?u32,
+
+    pub const Arm = struct {
+        /// the variant, interned
+        name: []const u8,
+        at: u32,
+        /// the arm names what the variant carries, so it must carry something
+        bound: bool,
+    };
 };
 
 /// One activation on the call-frame stack. `code` frames run ops; the other
@@ -376,8 +396,22 @@ const Scope = struct {
 
 const Capture = struct { from: u32, to: u32 };
 
+/// A `match` that has not reached its `end`.
+const OpenMatch = struct {
+    table: *Match,
+    /// where the `match` op is in the body
+    at: usize,
+    braces: usize,
+    arms: std.ArrayList(Match.Arm) = .empty,
+    other: ?u32 = null,
+    /// the jumps out of the arms, to be told where the end is
+    jumps: std.ArrayList(usize) = .empty,
+};
+
 const Builder = struct {
-    kind: enum { def, quote },
+    /// `block` is a `match` outside any body: it runs at its `end`
+    kind: enum { def, quote, block },
+    matches: std.ArrayList(OpenMatch) = .empty,
     ops: std.ArrayList(Op) = .empty,
     lines: std.ArrayList(u32) = .empty,
     scope: *Scope,
@@ -816,6 +850,131 @@ pub const Vm = struct {
         };
     }
 
+    /// Take the union `match` is given, push what its arm starts with, and say how far on
+    /// that arm is. Every variant needs an arm unless `else` takes the rest.
+    fn pickArm(self: *Vm, m: *const Match) Error!u32 {
+        const x = try self.pop();
+        const r = switch (x) {
+            .record => |r| if (r.type.is_union) r else return error.TypeMismatch,
+            else => return error.TypeMismatch,
+        };
+        var named: usize = 0;
+        var mine: ?Match.Arm = null;
+        for (r.type.fields, 0..) |f, i| {
+            const arm = for (m.arms) |a| {
+                if (a.name.ptr == f.ptr) break a;
+            } else null;
+            if (arm != null) named += 1 else if (m.other == null) {
+                self.err_token = try std.fmt.allocPrint(self.a, "match: no arm for {s}.{s}", .{ r.type.name, f });
+                return error.Failed;
+            }
+            if (i == r.tag) mine = arm;
+        }
+        if (m.arms.len != named) {
+            self.err_token = try std.fmt.allocPrint(self.a, "match: an arm that is no variant of {s}", .{r.type.name});
+            return error.Failed;
+        }
+        const arm = mine orelse {
+            try self.push(x);
+            return m.other.?;
+        };
+        if (arm.bound and r.values.len == 0) {
+            self.err_token = try std.fmt.allocPrint(self.a, "match: {s}.{s} has no value to name", .{ r.type.name, arm.name });
+            return error.Failed;
+        }
+        for (r.values) |value| try self.push(value);
+        return arm.at;
+    }
+
+    // ---- match ... end ----
+
+    /// `match`: the arms follow, up to `end`. Outside any body they are kept until then.
+    pub fn openMatch(self: *Vm) Error!void {
+        if (self.builders.items.len == 0) {
+            try self.builders.append(self.a, .{ .kind = .block, .scope = self.top, .braces = self.braces.items.len });
+        }
+        const table = try self.a.create(Match);
+        table.* = .{ .arms = &.{}, .other = null };
+        try self.emit(.{ .match = table });
+        const b = &self.builders.items[self.builders.items.len - 1];
+        try b.matches.append(self.a, .{ .table = table, .at = b.ops.items.len - 1, .braces = self.braces.items.len });
+    }
+
+    /// Inside a `match`: is `w` the start of an arm, or its `end`? If so it is dealt with.
+    fn matchWord(self: *Vm, w: []const u8) Error!bool {
+        if (self.builders.items.len == 0) return false;
+        const b = &self.builders.items[self.builders.items.len - 1];
+        if (b.matches.items.len == 0) return false;
+        const m = &b.matches.items[b.matches.items.len - 1];
+        if (self.braces.items.len != m.braces) return false;
+        if (std.mem.eql(u8, w, "end")) {
+            try self.closeMatch(b);
+            return true;
+        }
+        const other = std.mem.eql(u8, w, "else");
+        if (!other and !(w.len > 1 and w[0] == ':')) return false;
+
+        // an arm starts `:variant =>` or `:variant name =>`; a keyword alone is a value
+        const lx = self.lex.?;
+        const pos = lx.pos;
+        const tok_start = lx.tok_start;
+        var name: ?[]const u8 = null;
+        var name_at: usize = 0;
+        const header = header: {
+            var t = (try lx.next(self.a)) orelse break :header false;
+            if (t != .word) break :header false;
+            if (std.mem.eql(u8, t.word, "=>")) break :header true;
+            name = t.word;
+            name_at = lx.tok_start;
+            t = (try lx.next(self.a)) orelse break :header false;
+            break :header t == .word and std.mem.eql(u8, t.word, "=>");
+        };
+        if (!header) {
+            lx.pos = pos;
+            lx.tok_start = tok_start;
+            return false;
+        }
+
+        if (m.arms.items.len == 0 and m.other == null) {
+            if (b.ops.items.len != m.at + 1) return self.badMatch("match: the first arm comes right after `match`");
+        } else {
+            try m.jumps.append(self.a, b.ops.items.len);
+            try self.emit(.{ .jump = 0 });
+        }
+        const at: u32 = @intCast(b.ops.items.len - m.at - 1);
+        if (other) {
+            if (m.other != null) return self.badMatch("match: two `else` arms");
+            m.other = at;
+        } else {
+            const variant = try self.intern(w[1..]);
+            for (m.arms.items) |a| if (a.name.ptr == variant.ptr) return self.badMatch("match: two arms for one variant");
+            try m.arms.append(self.a, .{ .name = variant, .at = at, .bound = name != null });
+        }
+        if (name) |n| {
+            errdefer lx.tok_start = name_at;
+            try self.setLocal(n, name_at);
+        }
+        return true;
+    }
+
+    fn closeMatch(self: *Vm, b: *Builder) Error!void {
+        var m = b.matches.pop().?;
+        if (m.arms.items.len == 0 and m.other == null) return self.badMatch("match without an arm: `:variant => ...`");
+        for (m.jumps.items) |j| b.ops.items[j] = .{ .jump = @intCast(b.ops.items.len - j - 1) };
+        m.table.* = .{ .arms = try m.arms.toOwnedSlice(self.a), .other = m.other };
+        if (b.kind == .block and b.matches.items.len == 0) {
+            const ops = b.ops.items;
+            _ = self.builders.pop();
+            // only read, so nothing of it runs
+            if (!self.dry) try self.run(ops);
+        }
+    }
+
+    fn badMatch(self: *Vm, why: []const u8) Error {
+        self.err_token = why;
+        return error.Syntax;
+    }
+
     /// Note the chain of definitions that was running, innermost first, and what was left
     /// on the stack. Nothing is noted for an error outside any definition.
     pub fn noteTrace(self: *Vm) void {
@@ -914,7 +1073,8 @@ pub const Vm = struct {
                                 const body = f.a.code;
                                 // the last call of a body: the frame goes first, so a
                                 // word that ends by calling itself runs in constant depth
-                                const tail = ip == ops.len;
+                                const tail = ip == ops.len or
+                                    (ops[ip] == .jump and ip + 1 + ops[ip].jump == ops.len);
                                 if (tail) self.popFrame();
                                 switch (w.impl) {
                                     .prim => |p| {
@@ -937,6 +1097,11 @@ pub const Vm = struct {
                             .local_set => |i| {
                                 const v = try self.pop();
                                 self.ls.items[self.fp + i] = v;
+                            },
+                            .jump => |n| ip += n,
+                            .match => |m| ip += self.pickArm(m) catch |e| {
+                                f.ip = ip;
+                                return self.failure(self.kernel.words.get("match").?, f.a.code, e);
                             },
                         }
                     }
@@ -1348,6 +1513,7 @@ pub const Vm = struct {
     /// locals, ordinary words, and numbers.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
+        if (try self.matchWord(w)) return;
         // `#note{` opens a struct
         // `#u8[` opens an array, `*u8[` a buffer
         if (w.len > 2 and (w[0] == '#' or w[0] == '*') and w[w.len - 1] == '[') {
@@ -1469,6 +1635,15 @@ pub const Vm = struct {
         var b = self.builders.pop().?;
         // a bracket opened in a body is closed in it
         if (self.braces.items.len != b.braces) return error.Syntax;
+        if (b.matches.items.len != 0) return self.badMatch("match without its `end`");
+        // a jump onto a jump goes straight on, so a call before it is seen to be the last
+        var i = b.ops.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (b.ops.items[i] != .jump) continue;
+            const to = i + 1 + b.ops.items[i].jump;
+            if (to < b.ops.items.len and b.ops.items[to] == .jump) b.ops.items[i].jump += 1 + b.ops.items[to].jump;
+        }
         const code = try self.a.create(Code);
         code.* = .{
             .ops = try b.ops.toOwnedSlice(self.a),
@@ -1549,8 +1724,13 @@ pub const Vm = struct {
     /// `to name`: set the local from the stack, declaring it the first time.
     pub fn declareLocal(self: *Vm) Error!void {
         const name = try self.nextWordToken();
+        try self.setLocal(name, self.lex.?.tok_start);
+    }
+
+    fn setLocal(self: *Vm, name: []const u8, offset: usize) Error!void {
         try self.checkName(name);
         const scope = self.currentScope();
+        const at_top = self.builders.items.len == 0 or self.builders.items[self.builders.items.len - 1].kind == .block;
         const own = scope.find(name);
         const borrowed = if (own) |i| borrowed: {
             const body = self.builders.getLastOrNull() orelse break :borrowed false;
@@ -1562,13 +1742,13 @@ pub const Vm = struct {
             return error.Syntax;
         }
         // the names at the top belong to the prompt and the file it started with
-        if (self.loading != 0 and self.builders.items.len == 0) {
+        if (self.loading != 0 and at_top) {
             self.err_token = "to at the top of a loaded file";
             return error.Syntax;
         }
-        if (own == null) try self.warnIfHides(name, self.lex.?.tok_start);
+        if (own == null) try self.warnIfHides(name, offset);
         const idx = try scope.declare(self.a, name);
-        if (self.builders.items.len == 0) {
+        if (at_top) {
             // top-level frame grows as locals are declared
             while (self.ls.items.len < self.top.names.items.len) {
                 if (self.ls.items.len == self.ls.capacity) return error.StackOverflow;

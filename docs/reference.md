@@ -187,16 +187,23 @@ variant that looks like a misspelled kind of the one before it (`note strr`) is 
 a warning that says where.
 
 A variant has a value of a kind, or none. `Name.variant` makes one:
-`2 Shape.circle`, `Shape.none`. `match` takes a map from variants to quotations and runs the
-one for the value, which gets what the variant carries:
+`2 Shape.circle`, `Shape.none`. `match ... end` runs the arm for the value's variant:
 
     : area ( shape -- n )
-        { :circle '( dup * 3 * )  :square '( dup * )  :none '( 0 ) } match ;
+        match
+            :circle r => r r * 3 *
+            :square   => dup *
+            :none     => 0
+        end ;
     2 Shape.circle area .                  \ 12
 
-Every variant needs an arm, unless `:else` takes the rest; its quotation gets the whole
-union. A missing arm, or one that names no variant, stops the program, whichever variant was
-matched.
+An arm starts `:variant =>`, with what the variant carries on the stack, or
+`:variant name =>`, which puts it in a local. A keyword that no `=>` follows is an ordinary
+value. An arm is part of the code around it, not a quotation: it can set that code's locals
+and use `try`.
+
+Every variant needs an arm, unless `else =>` takes the rest; it gets the whole union. A
+missing arm, or one that names no variant, stops the program, whichever variant was matched.
 
 ### What is checked
 

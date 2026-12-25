@@ -164,7 +164,7 @@ const kernel = [_]Entry{
     .{ "intersect", "( a b -- set )  in both" },
     .{ "difference", "( a b -- set )  in a and not in b" },
     .{ "subset?", "( a b -- ? )  whether every member of a is in b" },
-    .{ "match", "( union map -- ... )  run the quotation for the variant, `:else` for the rest" },
+    .{ "match", "( union -- ... )  `match :a => ... :b x => ... else => ... end`: run the arm for the variant" },
     .{ "variant", "( x of -- union )  what a `Name.variant` word runs" },
     .{ "pure", "( -- )  check that the word just defined has no effect" },
     .{ "see", "( -- )  `see name` shows the source of a word, `see Name` of a type" },

@@ -154,7 +154,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `mark>set` | `( x ... -- set )` | the values since the mark |
 | `mark>struct` | `( ... of -- struct )` | the fields since the mark |
 | `mark>vec` | `( ... -- vec )` | what was pushed since the mark |
-| `match` | `( union map -- ... )` | run the quotation for the variant, `:else` for the rest |
+| `match` | `( union -- ... )` | `match :a => ... :b x => ... else => ... end`: run the arm for the variant |
 | `max` |  | the larger of two |
 | `mem` | `( -- n )` | bytes in use |
 | `members` | `( set -- vec )` | in no particular order; `sort` puts them in one |

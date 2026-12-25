@@ -59,7 +59,7 @@ again) and inner lists, as `'[ ]` or `( )`.
 Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 
 **Tagged unions** are one of several variants: `union: Shape circle num none ;`,
-`2 Shape.circle`, and `match` picks a quotation by variant.
+`2 Shape.circle`, and `match :circle r => ... end` runs the arm for the variant.
 
 **Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
