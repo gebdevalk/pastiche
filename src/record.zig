@@ -39,6 +39,8 @@ pub const FieldKind = enum {
     any,
     /// a union's variant that carries no value; not written
     none,
+    /// a struct or union of a declared type, written by its name (`Type.of` has it)
+    record,
     i8,
     i16,
     i32,
@@ -69,6 +71,7 @@ pub const FieldKind = enum {
             .@"error" => v == .@"error",
             .any => true,
             .none => false,
+            .record => v == .record,
             .ratio => v == .rat,
             .f64 => v == .float,
             .f32 => blk: {
@@ -99,6 +102,14 @@ pub const Type = struct {
     kinds: []const FieldKind,
     /// a tagged union: `fields` are its variants
     is_union: bool = false,
+    /// for a field or variant of kind `record`, the name of the type it takes
+    of: []const []const u8 = &.{},
+
+    /// May field or variant `i` hold `v`?
+    pub fn check(t: *const Type, i: usize, v: Value) error{ TypeMismatch, OutOfRange }!void {
+        try t.kinds[i].check(v);
+        if (t.kinds[i] == .record and !std.mem.eql(u8, v.record.type.name, t.of[i])) return error.TypeMismatch;
+    }
 
     pub fn find(t: *const Type, field: []const u8) ?usize {
         for (t.fields, 0..) |f, i| if (f.ptr == field.ptr) return i;

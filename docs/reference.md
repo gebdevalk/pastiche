@@ -11,6 +11,9 @@ there. `3 4 + .` prints `7`. Every word is listed in [words.md](words.md); at th
     pastiche -i a.pstc             run, then go on at the prompt
     pastiche a.pstc -- x y         `args` gives [ "x" "y" ]
 
+For projects (`new`, `run`, `check`, `build`, dependencies), calling C and the language
+server, see [Projects in Pastiche](projects.md).
+
 A file that starts with `#!` is a script: all that follows its name is its arguments.
 `exit` ends the program with a status. An error in a file says `file:line:column` and ends
 with status 1.
@@ -157,6 +160,7 @@ A field's kind is one of:
 | `bool str kw error` | a value of that type |
 | `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
 | `any` | anything |
+| the name of a struct or union | a value of that type, as in `struct: Cue at i64 note Note ;` |
 
 A value is checked when it is stored: a number too big is `out of range`, another type is a
 `type mismatch`. The sizes are for stored data only: on the stack a whole number is an `i64`
@@ -347,6 +351,9 @@ stack:
 `'( ) in q` is a quotation written in `q`. A word that ends by calling another is gone from
 the chain, as its frame is dropped before the call. The stack is still emptied after the
 report.
+
+`break name`, `unbreak name` and `'( ... ) debug` step through a program, and
+`'( ... ) profile` lists the words that took the time.
 
 `'( ... ) time` runs a quotation and prints how long it took. `.s` shows the stack, `see`
 the source of a word.

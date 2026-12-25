@@ -16,6 +16,7 @@ pub const Heap = @import("heap.zig").Heap;
 const help = @import("help.zig");
 const prims = @import("prims.zig");
 const tasks_mod = @import("tasks.zig");
+const basics = @import("basics.zig");
 const types = @import("types.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
@@ -39,16 +40,16 @@ pub const Error = error{
 } || Allocator.Error || Io.Writer.Error;
 
 /// Fixed capacity of the call-frame stack; deeper is `error.CallDepth`.
-const max_depth = 5000;
+const max_depth = 50_000;
 
 /// Fixed capacities, allocated once in `Vm.init`; none of these ever grows
 /// (overflow is `error.StackOverflow`).
-const stack_size = 1024; // data stack, values
-const rstack_size = 256; // return stack (`>r`), values
-const marks_size = 64; // open `{` marks
+const stack_size = 16384; // data stack, values
+const rstack_size = 4096; // return stack (`>r`), values
+const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
 const gc_floor = 128 << 20;
-const locals_size = 16384; // locals frames, values (all live frames together)
+const locals_size = 131072; // locals frames, values (all live frames together)
 /// files loading files; deeper is a file that loads itself
 const max_loading = 64;
 
@@ -266,6 +267,9 @@ pub const Code = struct {
     name: []const u8 = "",
     /// a `'( )` and not the definition's own body
     quote: bool = false,
+    /// the file it was read from, "" for the prompt, and the line of each op
+    file: []const u8 = "",
+    lines: []const u32 = &.{},
 };
 
 /// The word that failed, and the body its frame was running if that was dropped first.
@@ -307,12 +311,21 @@ pub const Vocab = struct {
 /// What `saveVocabs` captures, so a file's `use:` and `in:` can be undone.
 pub const VocabState = struct { current: *Vocab, order: []*Vocab };
 
+/// Files by the name they were asked for. Its memory is its own, not the VM's heap.
+pub const Found = struct {
+    a: Allocator,
+    files: std.StringArrayHashMapUnmanaged([]const u8) = .empty,
+};
+
 pub const Prim = *const fn (vm: *Vm) Error!void;
 
 pub const Word = struct {
     name: []const u8,
     /// Set by `immediate`: a word defined in the language that runs while compiling.
     imm: bool = false,
+    /// where it was defined, "" for the prompt and the library's own
+    file: []const u8 = "",
+    line: u32 = 0,
     /// Visible to its own vocabulary only: `use:` does not export it.
     private: bool = false,
     /// The text that defined it, for `see`, `edit` and `save`.
@@ -365,6 +378,7 @@ const Capture = struct { from: u32, to: u32 };
 const Builder = struct {
     kind: enum { def, quote },
     ops: std.ArrayList(Op) = .empty,
+    lines: std.ArrayList(u32) = .empty,
     scope: *Scope,
     /// the locals of bodies around a quotation that it reads: where each is out there,
     /// and where in here
@@ -441,6 +455,32 @@ pub const Vm = struct {
     failed: ?Failure = null,
     /// the files `require` has loaded
     required: std.StringHashMapUnmanaged(void) = .empty,
+    /// folders searched for modules and `require`, after the asking file's own: a
+    /// project's sources and dependencies
+    search: []const []const u8 = &.{},
+    /// the files a standalone program carries, by their name from a source folder
+    bundle: ?*const std.StringHashMapUnmanaged([]const u8) = null,
+    /// where each file found is noted, when a program is being built
+    found: ?*Found = null,
+    /// the file being read, "" at the prompt
+    file: []const u8 = "",
+    /// a place in that file and its line, so lines are counted from the last one asked
+    line_at: struct { src: [*]const u8 = "", off: usize = 0, line: u32 = 1 } = .{},
+    /// set while a program is profiled or debugged (debug.zig)
+    watch: ?*@import("debug.zig").Watch = null,
+    /// the terminal, when `out` collects what is printed to show it later
+    console: ?*Io.Writer = null,
+    capture: ?*Io.Writer.Allocating = null,
+    /// the C functions declared (ffi.zig)
+    foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
+    /// read the source without running it: what a language server does (lsp.zig)
+    dry: bool = false,
+    /// the last string at the top of a source only read, for `require` and `load`
+    dry_string: ?[]const u8 = null,
+    /// a source that only describes something (project.pstc): no calls into C
+    data_only: bool = false,
+    /// the modules being loaded, outermost first
+    modules: std.ArrayList([]const u8) = .empty,
     /// where the last error happened, for the report
     trace_note: []const u8 = "",
 
@@ -627,7 +667,7 @@ pub const Vm = struct {
     /// `refer name as alias`: make `alias/word` mean `name:word`. It adds
     /// nothing to the search order.
     pub fn referVocab(self: *Vm, name: []const u8, alias: []const u8) Error!void {
-        const v = try self.findVocab(name);
+        const v = try self.moduleVocab(name);
         // `1/2` must stay a number
         if (std.mem.indexOfScalar(u8, alias, '/') != null or std.fmt.parseInt(i64, alias, 10) != error.InvalidCharacter) {
             self.err_token = alias;
@@ -645,7 +685,7 @@ pub const Vm = struct {
 
     /// `use: name`: search `name` first (after the current vocabulary).
     pub fn useVocab(self: *Vm, name: []const u8) Error!void {
-        const v = try self.findVocab(name);
+        const v = try self.moduleVocab(name);
         if (v == self.kernel) return; // always searched, always last
         self.dropFromOrder(v);
         try self.order.insert(self.a, 0, v);
@@ -658,6 +698,54 @@ pub const Vm = struct {
         if (v == self.kernel) return error.Syntax;
         self.dropFromOrder(v);
         if (self.current == v) self.current = self.kernel;
+    }
+
+    /// The vocabulary `name`; when there is none yet, the module of that name is loaded:
+    /// `music.chords` is the file music/chords.pstc. A module starts with the kernel
+    /// alone in view, and its words go into its own vocabulary.
+    fn moduleVocab(self: *Vm, name: []const u8) Error!*Vocab {
+        for (self.modules.items) |m| if (std.mem.eql(u8, m, name)) {
+            self.err_token = try std.fmt.allocPrint(self.a, "modules use one another: {s}, at {s}", .{
+                try std.mem.join(self.a, ", ", self.modules.items), name,
+            });
+            return error.Failed;
+        };
+        if (self.vocabs.get(name)) |v| return v;
+        const path = try self.modulePath(name) orelse return self.findVocab(name);
+        const file = try basics.locate(self, path, .module) orelse return self.findVocab(name);
+        if (self.builders.items.len != 0 or self.braces.items.len != 0) {
+            self.err_token = try std.fmt.allocPrint(self.a, "use: {s} loads a file, so it cannot stand inside a definition", .{name});
+            return error.Failed;
+        }
+        const saved = try self.saveVocabs();
+        const private = self.private_mode;
+        const v = try self.a.create(Vocab);
+        v.* = .{ .name = try self.a.dupe(u8, name) };
+        try self.vocabs.put(self.a, v.name, v);
+        // one that fails leaves nothing, so it can be mended and used again
+        errdefer _ = self.vocabs.remove(v.name);
+        try self.modules.append(self.a, v.name);
+        defer _ = self.modules.pop();
+        self.current = v;
+        self.order.clearRetainingCapacity();
+        self.private_mode = false;
+        defer {
+            self.private_mode = private;
+            self.restoreVocabs(saved);
+        }
+        try self.load(file.path, file.src);
+        return v;
+    }
+
+    /// `a.b` as the file a/b.pstc; null for what cannot name a module
+    fn modulePath(self: *Vm, name: []const u8) Error!?[]const u8 {
+        var parts = std.mem.splitScalar(u8, name, '.');
+        while (parts.next()) |p| {
+            if (p.len == 0 or std.mem.indexOfScalar(u8, p, '/') != null) return null;
+        }
+        const path = try std.mem.concat(self.a, u8, &.{ name, ".pstc" });
+        std.mem.replaceScalar(u8, path[0..name.len], '.', '/');
+        return path;
     }
 
     /// `in: name`: define into `name` (created if new).
@@ -703,14 +791,29 @@ pub const Vm = struct {
         self.trace_note = self.traceText() catch return;
     }
 
+    /// The line of the token last read.
+    fn line(self: *Vm) u32 {
+        const lx = self.lex orelse return 0;
+        const at = &self.line_at;
+        if (at.src != lx.src.ptr) at.* = .{ .src = lx.src.ptr };
+        const off = @min(lx.tok_start, lx.src.len);
+        if (off >= at.off) {
+            at.line += @intCast(std.mem.count(u8, lx.src[at.off..off], "\n"));
+        } else at.line -= @intCast(std.mem.count(u8, lx.src[off..at.off], "\n"));
+        at.off = off;
+        return at.line;
+    }
+
     fn traceText(self: *Vm) ![]const u8 {
-        var chain: std.ArrayList(*const Code) = .empty;
-        if (self.failed) |f| if (f.body) |b| if (b.name.len > 0) try chain.append(self.a, b);
+        // each body that was running, and how far it had come
+        const Step = struct { code: *const Code, at: usize };
+        var chain: std.ArrayList(Step) = .empty;
+        if (self.failed) |f| if (f.body) |b| if (b.name.len > 0) try chain.append(self.a, .{ .code = b, .at = b.ops.len });
         var n = self.frames.items.len;
         while (n > 0) {
             n -= 1;
             const f = &self.frames.items[n];
-            if (f.kind == .code and f.a.code.name.len > 0) try chain.append(self.a, f.a.code);
+            if (f.kind == .code and f.a.code.name.len > 0) try chain.append(self.a, .{ .code = f.a.code, .at = f.ip });
         }
         if (chain.items.len == 0) return "";
 
@@ -721,9 +824,10 @@ pub const Vm = struct {
         var i: usize = 0;
         var shown: usize = 0;
         while (i < chain.items.len) : (shown += 1) {
-            const code = chain.items[i];
+            const code = chain.items[i].code;
+            const at = chain.items[i].at;
             var same: usize = 1;
-            while (i + same < chain.items.len and chain.items[i + same] == code) same += 1;
+            while (i + same < chain.items.len and chain.items[i + same].code == code) same += 1;
             if (shown > 0) try w.writeAll(" \u{2190} ");
             if (shown == 8) {
                 try w.writeAll("...");
@@ -732,6 +836,7 @@ pub const Vm = struct {
             if (code.quote) try w.writeAll("'( ) in ");
             try w.writeAll(code.name);
             if (same > 1) try w.print(" (x{d})", .{same});
+            if (code.file.len > 0 and at > 0 and at <= code.lines.len) try w.print(" ({s}:{d})", .{ code.file, code.lines[at - 1] });
             i += same;
         }
         const values = self.stack.items;
@@ -759,8 +864,10 @@ pub const Vm = struct {
                     const ops = f.a.code.ops;
                     const depth = frames.items.len;
                     var ip = f.ip;
+                    if (self.watch) |watch| watch.enter(f.a.code);
                     while (ip < ops.len) {
                         const op = ops[ip];
+                        if (self.watch) |watch| try watch.before(self, f.a.code, ip);
                         ip += 1;
                         switch (op) {
                             .push => |v| try self.push(v),
@@ -781,6 +888,7 @@ pub const Vm = struct {
                                     .prim => |p| {
                                         p(self) catch |e| return self.failure(w, if (tail) body else null, depthError(e));
                                         if (too_deep) return self.failure(w, if (tail) body else null, depthError(error.TooDeep));
+                                        if (self.watch) |watch| watch.after(body);
                                         // call/if/times/while push a frame
                                         if (tail or frames.items.len != depth) continue :outer;
                                     },
@@ -1042,6 +1150,8 @@ pub const Vm = struct {
         }
         const saved = try self.saveVocabs();
         const dir = self.dir;
+        const file = self.file;
+        self.file = path;
         const private = self.private_mode;
         const open = .{ self.builders.items.len, self.braces.items.len, self.data.open.items.len };
         self.dir = std.fs.path.dirname(path) orelse "";
@@ -1049,6 +1159,7 @@ pub const Vm = struct {
         defer {
             self.loading -= 1;
             self.dir = dir;
+            self.file = file;
             self.private_mode = private;
             self.restoreVocabs(saved);
         }
@@ -1093,6 +1204,8 @@ pub const Vm = struct {
     /// Note where a word or type came from. `text` is a copy that stays.
     pub fn noteDefined(self: *Vm, word: *Word, text: []const u8) void {
         word.source = text;
+        word.file = self.file;
+        word.line = self.line();
         const prelude = if (self.lex) |lx| lx.static else false;
         if (!prelude and word.seq == 0) {
             self.defined += 1;
@@ -1137,10 +1250,48 @@ pub const Vm = struct {
     }
 
     /// Append to the open body, or (at top level) run immediately.
+    /// A word that stands for one not made, when the source is only read.
+    pub fn stub(self: *Vm, word: *Word) Error!void {
+        const code = try self.a.create(Code);
+        code.* = .{ .ops = try self.a.dupe(Op, &.{.{ .push = .nil }}), .nslots = 0 };
+        word.impl = .{ .code = code };
+    }
+
     pub fn emit(self: *Vm, op: Op) Error!void {
-        if (self.builders.items.len == 0) return self.run(&.{op});
+        if (self.builders.items.len == 0) return if (self.dry) self.readTop(op) else self.run(&.{op});
         const b = &self.builders.items[self.builders.items.len - 1];
         try b.ops.append(self.a, op);
+        try b.lines.append(self.a, self.line());
+    }
+
+    /// What stands outside definitions, when the source is only read. Nothing runs but
+    /// what tells which words there are.
+    fn readTop(self: *Vm, op: Op) Error!void {
+        switch (op) {
+            .push => |v| if (v == .str) {
+                self.dry_string = v.str;
+            },
+            .call => |w| {
+                if (self.kernel.words.get(w.name) != w) return;
+                const is = struct {
+                    fn f(name: []const u8, comptime any: []const []const u8) bool {
+                        inline for (any) |x| if (std.mem.eql(u8, name, x)) return true;
+                        return false;
+                    }
+                }.f;
+                if (is(w.name, &.{ "require", "load" })) {
+                    if (self.dry_string) |s| try self.run(&.{ .{ .push = .{ .str = s } }, op });
+                } else if (is(w.name, &.{ "private", "<private", "private>", "immediate" })) {
+                    try self.run(&.{op});
+                } else if (is(w.name, &.{ "constant", "variable" })) {
+                    const word = try self.getOrCreateWord(try self.nextWordToken());
+                    try self.stub(word);
+                    word.file = self.file;
+                    word.line = self.line();
+                }
+            },
+            else => {},
+        }
     }
 
     fn feed(self: *Vm, tok: Token) Error!void {
@@ -1180,9 +1331,20 @@ pub const Vm = struct {
         if (found) |word| {
             if (word.impl == .immediate) {
                 if (coverage.enabled) word.hits.* += 1;
+                // these write files, start an editor or print
+                if (self.dry) inline for (.{ "see", "edit", "save", "help", "apropos" }) |quiet| {
+                    if (std.mem.eql(u8, word.name, quiet)) {
+                        _ = try self.lex.?.next(self.a);
+                        return;
+                    }
+                };
                 return word.impl.immediate(self);
             }
-            if (word.imm) return self.run(&.{.{ .call = word }});
+            if (word.imm) {
+                // a program's own word that runs while compiling is not run when only reading
+                if (self.dry and word.seq != 0) return;
+                return self.run(&.{.{ .call = word }});
+            }
         }
 
         // ---- locals ----
@@ -1278,6 +1440,8 @@ pub const Vm = struct {
         const code = try self.a.create(Code);
         code.* = .{
             .ops = try b.ops.toOwnedSlice(self.a),
+            .lines = try b.lines.toOwnedSlice(self.a),
+            .file = self.file,
             .nslots = @intCast(b.scope.names.items.len),
             .name = if (self.def_word) |w| w.name else "",
             .quote = b.kind == .quote,
@@ -1390,7 +1554,10 @@ pub const Vm = struct {
         const body = &self.builders.items[n - 1];
         const captures = body.captures.items;
         // what it reads from outside is handed to it as `curry` would: taken first
-        for (captures) |c| try body.ops.insert(self.a, 0, .{ .local_set = c.to });
+        for (captures) |c| {
+            try body.ops.insert(self.a, 0, .{ .local_set = c.to });
+            try body.lines.insert(self.a, 0, if (body.lines.items.len > 0) body.lines.items[0] else self.line());
+        }
         const code = try self.finishBody();
         // the code is a constant; the values are those of the moment it is made
         const cl = try self.a.create(Closure);

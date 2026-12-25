@@ -25,8 +25,8 @@
   <link rel="stylesheet" href="../docs/docs.css" />
 </head>
 <body>
-<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 11:33</p>
+<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 13:11</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -38,6 +38,9 @@ href="words.html">words.md</a>; at the prompt <code>help name</code> and
 pastiche a.pstc b.pstc          run files, in order
 pastiche -i a.pstc             run, then go on at the prompt
 pastiche a.pstc -- x y         `args` gives [ &quot;x&quot; &quot;y&quot; ]</code></pre>
+<p>For projects (<code>new</code>, <code>run</code>, <code>check</code>,
+<code>build</code>, dependencies), calling C and the language server,
+see <a href="projects.html">Projects in Pastiche</a>.</p>
 <p>A file that starts with <code>#!</code> is a script: all that follows
 its name is its arguments. <code>exit</code> ends the program with a
 status. An error in a file says <code>file:line:column</code> and ends
@@ -399,6 +402,11 @@ keyword (<code>:i64</code>, <code>:Note</code>), and
 <td><code>any</code></td>
 <td>anything</td>
 </tr>
+<tr class="odd">
+<td>the name of a struct or union</td>
+<td>a value of that type, as in
+<code>struct: Cue at i64 note Note ;</code></td>
+</tr>
 </tbody>
 </table>
 <p>A value is checked when it is stored: a number too big is
@@ -590,6 +598,9 @@ error: divide by zero (near &#39;outer&#39;)
 word that ends by calling another is gone from the chain, as its frame
 is dropped before the call. The stack is still emptied after the
 report.</p>
+<p><code>break name</code>, <code>unbreak name</code> and
+<code>'( ... ) debug</code> step through a program, and
+<code>'( ... ) profile</code> lists the words that took the time.</p>
 <p><code>'( ... ) time</code> runs a quotation and prints how long it
 took. <code>.s</code> shows the stack, <code>see</code> the source of a
 word.</p>

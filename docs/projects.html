@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Projects in Pastiche</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="../docs/docs.css" />
+</head>
+<body>
+<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html" aria-current="page">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
+<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 13:11</p>
+<h1 id="projects-in-pastiche">Projects in Pastiche</h1>
+<h2 id="install">Install</h2>
+<p>From a copy of the source, with Zig 0.16.0:</p>
+<pre><code>zig build -p ~/.local</code></pre>
+<p>This puts <code>pastiche</code> in <code>~/.local/bin</code>. Linux
+is what it is written and tested for.</p>
+<h2 id="a-project">A project</h2>
+<pre><code>pastiche new tune
+cd tune
+pastiche run</code></pre>
+<p><code>new</code> makes:</p>
+<pre><code>project.pstc        what the project is
+src/main.pstc       where it starts: `: main ( -- ) ... ;`
+src/greet.pstc      a module
+tests/greet.pstc    its tests
+.gitignore</code></pre>
+<p><code>project.pstc</code> is one map, written in Pastiche:</p>
+<pre><code>{ :name &quot;tune&quot;
+  :version &quot;0.1.0&quot;
+  :main &quot;main&quot;            \ the module that has `main`
+  :source [ &quot;src&quot; ]
+  :test &quot;tests&quot; }</code></pre>
+<p>Only <code>:name</code> is needed. The commands work from any folder
+inside the project.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Command</th>
+<th>Does</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>pastiche run [args]</code></td>
+<td>loads the main module and calls <code>main</code>; <code>args</code>
+gives the arguments</td>
+</tr>
+<tr class="even">
+<td><code>pastiche test [names]</code></td>
+<td>runs the test files</td>
+</tr>
+<tr class="odd">
+<td><code>pastiche check</code></td>
+<td>loads and type-checks every module, without calling
+<code>main</code></td>
+</tr>
+<tr class="even">
+<td><code>pastiche build</code></td>
+<td>writes <code>build/&lt;name&gt;</code>, a program that runs by
+itself</td>
+</tr>
+<tr class="odd">
+<td><code>pastiche fetch</code></td>
+<td>brings in what the project depends on</td>
+</tr>
+<tr class="even">
+<td><code>pastiche fmt [--check] [paths]</code></td>
+<td>sets the indentation; with <code>--check</code> only says which
+files differ</td>
+</tr>
+<tr class="odd">
+<td><code>pastiche lsp</code></td>
+<td>the language server, for an editor</td>
+</tr>
+<tr class="even">
+<td><code>pastiche</code></td>
+<td>a prompt that can <code>use:</code> the project's modules</td>
+</tr>
+</tbody>
+</table>
+<p><code>check</code> runs what stands outside definitions in each
+module, as loading does.</p>
+<h2 id="modules">Modules</h2>
+<p>A file is a module, and its name is the vocabulary it makes:
+<code>src/music/chords.pstc</code> is <code>music.chords</code>.
+<code>use: music.chords</code> loads it the first time and searches it
+from then on; <code>refer music.chords as c</code> gives
+<code>c/word</code>. Words are public unless <code>private</code> says
+otherwise.</p>
+<p>A module is looked for in the project's source folders, those of its
+dependencies, the folders of <code>$PASTICHE_PATH</code>, and
+<code>~/.local/share/pastiche/lib</code>. Modules that use one another
+in a circle are refused. <code>check</code> reports a module name that
+two source folders have.</p>
+<h2 id="dependencies">Dependencies</h2>
+<p>A dependency is another project: a folder, or a git repository at one
+commit.</p>
+<pre><code>{ :name &quot;tune&quot;
+  :deps [ { :name &quot;chords&quot; :git &quot;https://example.org/chords.git&quot;
+            :rev &quot;0123456789abcdef0123456789abcdef01234567&quot; }
+          { :name &quot;drums&quot; :path &quot;../drums&quot; } ] }</code></pre>
+<p><code>pastiche fetch</code> clones into <code>deps/</code> and checks
+out the commit. The commit is written in full, so what is built does not
+change under you; to move on, write the new one and fetch again. What a
+dependency depends on comes with it, and two different dependencies of
+one name are an error. Their code runs as your program does: use what
+you trust.</p>
+<h2 id="a-program-that-runs-by-itself">A program that runs by
+itself</h2>
+<p><code>pastiche build</code> copies the interpreter and adds the
+modules the program loads. The result needs no source and no installed
+Pastiche, and all its arguments are the program's. It is not compiled to
+machine code, and C libraries it calls must be on the machine that runs
+it. A module loaded only while running (by <code>load</code> on a name
+made then) is not packed in.</p>
+<h2 id="calling-c">Calling C</h2>
+<p><code>c-function</code> makes a word from a function of a shared
+library:</p>
+<pre><code>c-function cos &quot;libm.so.6&quot; &quot;cos&quot; ( f64 -- f64 )
+c-function strlen &quot;&quot; &quot;strlen&quot; ( str -- u64 )
+0 cos .                 \ 1.0
+&quot;four&quot; strlen .         \ 4</code></pre>
+<p>The first string is the library (empty for the C library the program
+has), the second the function. The types are
+<code>i32 i64 u32 u64 f32 f64 str ptr</code>, with at most one
+result.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Takes</th>
+<th>Gives</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>i32 i64 u32 u64</code></td>
+<td>a whole number that fits</td>
+<td>a whole number</td>
+</tr>
+<tr class="even">
+<td><code>f32 f64</code></td>
+<td>any number</td>
+<td>a decimal</td>
+</tr>
+<tr class="odd">
+<td><code>str</code></td>
+<td>a string; C gets a copy</td>
+<td>a string, or <code>nil</code> for no pointer</td>
+</tr>
+<tr class="even">
+<td><code>ptr</code></td>
+<td>a buffer (C may write in it), an address, or <code>nil</code></td>
+<td>an address, as a whole number</td>
+</tr>
+</tbody>
+</table>
+<p>Limits: at most six whole numbers and pointers and eight decimals; no
+variadic functions (<code>printf</code>), no structs by value, no
+callbacks from C; x86-64 and arm64. Nothing checks that the declaration
+matches the function: a wrong one can crash the program. A function that
+keeps a pointer to a buffer after it returns must not be given one.</p>
+<h2 id="finding-mistakes-and-time">Finding mistakes and time</h2>
+<p>An error says where it was, with the file and line of each step:</p>
+<pre><code>in / ← inner (src/main.pstc:4) ← outer (src/main.pstc:7)</code></pre>
+<p><code>break name</code> stops whenever that word is called, and
+<code>'( ... ) debug</code> steps through a quotation: Enter or
+<code>s</code> for the next step, <code>n</code> over a call,
+<code>c</code> to go on, <code>q</code> to stop.
+<code>unbreak name</code> takes a break away.
+<code>'( ... ) profile</code> lists the words that took the time,
+<code>'( ... ) time</code> says how long it took.</p>
+<h2 id="in-an-editor">In an editor</h2>
+<p><code>pastiche lsp</code> speaks the Language Server Protocol on its
+standard input and output: mistakes as you type, completion, what a word
+does, going to its definition, and formatting. It reads your code
+without running it. So it does not see words that are only made by
+running something, and words of your own that run while compiling are
+skipped.</p>
+<p>In Helix, <code>languages.toml</code>:</p>
+<pre><code>[language-server.pastiche]
+command = &quot;pastiche&quot;
+args = [&quot;lsp&quot;]
+
+[[language]]
+name = &quot;pastiche&quot;
+scope = &quot;source.pastiche&quot;
+file-types = [&quot;pstc&quot;]
+language-servers = [&quot;pastiche&quot;]</code></pre>
+<p>The <a href="../editor/vscode-pastiche/README.html">VS Code
+extension</a> does not start the server yet.</p>
+<h2 id="what-is-stable">What is stable</h2>
+<p>The version is below 1.0: any word and any syntax may still change
+between versions. A program that must keep working should keep the
+Pastiche it was written for, and pin its dependencies by commit as
+above.</p>
+</body>
+</html>

@@ -126,8 +126,10 @@ const Copier = struct {
         };
         const fields = try c.a.alloc([]const u8, t.fields.len);
         for (fields, t.fields) |*f, x| f.* = try c.name(x);
+        const of = try c.a.alloc([]const u8, t.of.len);
+        for (of, t.of) |*o, x| o.* = try c.a.dupe(u8, x);
         const out = try c.a.create(records.Type);
-        out.* = .{ .name = try c.a.dupe(u8, t.name), .fields = fields, .kinds = try c.a.dupe(records.FieldKind, t.kinds), .is_union = t.is_union };
+        out.* = .{ .of = of,  .name = try c.a.dupe(u8, t.name), .fields = fields, .kinds = try c.a.dupe(records.FieldKind, t.kinds), .is_union = t.is_union };
         try c.note(t, out);
         return out;
     }
@@ -145,7 +147,7 @@ const Copier = struct {
         const out = try c.a.create(Code);
         try c.note(x, out);
         const ops = try c.a.alloc(vm_mod.Op, x.ops.len);
-        out.* = .{ .ops = ops, .nslots = x.nslots, .name = try c.a.dupe(u8, x.name), .quote = x.quote };
+        out.* = .{ .ops = ops, .nslots = x.nslots, .name = try c.a.dupe(u8, x.name), .quote = x.quote, .file = try c.a.dupe(u8, x.file), .lines = try c.a.dupe(u32, x.lines) };
         for (ops, x.ops) |*o, op| o.* = switch (op) {
             .push => |v| .{ .push = try c.value(v) },
             .call => |w| .{ .call = try c.word(w) },
@@ -178,6 +180,8 @@ const Copier = struct {
         // noted first: a word may call itself
         try c.note(w, out);
         out.imm = w.imm;
+        out.file = try to.a.dupe(u8, w.file);
+        out.line = w.line;
         out.private = w.private;
         out.pure = w.pure;
         out.seq = w.seq;
@@ -289,11 +293,17 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
     vm.* = try Vm.init(t.heap.allocator(), t.writer());
     vm.heap = &t.heap;
     vm.io = from.io;
+    vm.data_only = from.data_only;
     try root.loadPrelude(vm);
     vm.dir = try vm.a.dupe(u8, from.dir);
     const args = try vm.a.alloc([]const u8, from.args.len);
     for (args, from.args) |*x, y| x.* = try vm.a.dupe(u8, y);
     vm.args = args;
+
+    // made once and never changed, outside any heap: both may read them
+    vm.search = from.search;
+    for (from.foreign.items) |f| try vm.foreign.append(vm.a, f);
+    vm.bundle = from.bundle;
 
     var c: Copier = .{ .a = vm.a, .to = vm, .from = from };
     defer c.seen.deinit(gpa);
