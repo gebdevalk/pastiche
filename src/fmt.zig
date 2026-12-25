@@ -6,7 +6,7 @@ const Allocator = std.mem.Allocator;
 
 const step = 4;
 
-const Kind = enum { open, data_open, define, close, semicolon, plain };
+const Kind = enum { open, data_open, define, close, match_open, match_end, arrow, semicolon, plain };
 
 /// A piece of the source: a word, a string or a comment.
 const Piece = struct {
@@ -18,7 +18,9 @@ const Piece = struct {
     closes: u32 = 0,
 };
 
-const Frame = struct { line: usize, data: bool, define: bool };
+const Frame = struct { line: usize, data: bool, define: bool, match: bool = false,
+    /// a `match` past its first `=>`: a line that starts no arm goes on with one
+    armed: bool = false };
 
 fn is(a: []const u8, comptime any: []const []const u8) bool {
     inline for (any) |b| if (std.mem.eql(u8, a, b)) return true;
@@ -54,6 +56,12 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     p.kind = .close;
                 } else if (!in_data and is(w, &.{ ":", "::", "struct:", "union:" })) {
                     p.kind = .define;
+                } else if (!in_data and std.mem.eql(u8, w, "match")) {
+                    p.kind = .match_open;
+                } else if (!in_data and std.mem.eql(u8, w, "end")) {
+                    p.kind = .match_end;
+                } else if (!in_data and std.mem.eql(u8, w, "=>")) {
+                    p.kind = .arrow;
                 } else if (!in_data and std.mem.eql(u8, w, ";")) {
                     p.kind = .semicolon;
                 } else if (in_data) {
@@ -68,6 +76,7 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
             .open => try data.append(a, false),
             .data_open => try data.append(a, true),
             .close => _ = data.pop(),
+            .match_open, .match_end, .arrow => {},
             else => for (0..p.opens) |_| try data.append(a, true),
         }
         try out.append(a, p);
@@ -79,6 +88,14 @@ fn apply(a: Allocator, stack: *std.ArrayList(Frame), p: Piece, line: usize) !voi
     switch (p.kind) {
         .open, .data_open, .define => try stack.append(a, .{ .line = line, .data = p.kind == .data_open, .define = p.kind == .define }),
         .close => _ = stack.pop(),
+        .match_open => try stack.append(a, .{ .line = line, .data = false, .define = false, .match = true }),
+        // elsewhere `end` is a name like any other
+        .match_end => if (stack.getLastOrNull()) |f| {
+            if (f.match) _ = stack.pop();
+        },
+        .arrow => if (stack.items.len > 0 and stack.items[stack.items.len - 1].match) {
+            stack.items[stack.items.len - 1].armed = true;
+        },
         // `;` ends the definition, and whatever a mistake left open in it
         .semicolon => while (stack.pop()) |f| if (f.define) break,
         .plain => for (0..p.opens) |_| try stack.append(a, .{ .line = line, .data = true, .define = false }),
@@ -126,7 +143,14 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
             if (!kept) {
                 // a line that starts by closing stands where the opening line stood
                 var height = stack.items.len;
+                var ends_match = false;
                 for (here) |p| {
+                    // `end ;` stands under its `match`
+                    if (p.kind == .match_end and height > 0 and stack.items[height - 1].match) {
+                        height -= 1;
+                        ends_match = true;
+                        break;
+                    }
                     if (p.kind == .close) {
                         height -|= 1;
                     } else if (p.kind == .semicolon) {
@@ -136,7 +160,16 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
                         }
                     } else break;
                 }
-                try out.appendNTimes(a, ' ', step * levels(stack.items[0..height]));
+                var depth = levels(stack.items[0..height]);
+                for (stack.items[0..height], 0..) |frame, at| {
+                    if (!frame.armed) continue;
+                    // the line that starts an arm stands at the arm's own place
+                    const starts = !ends_match and at == height - 1 and for (here) |p| {
+                        if (p.kind == .arrow) break true;
+                    } else false;
+                    if (!starts) depth += 1;
+                }
+                try out.appendNTimes(a, ' ', step * depth);
             }
             try out.appendSlice(a, text);
             try out.append(a, '\n');
@@ -157,6 +190,22 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
         if (!std.mem.eql(u8, was, is_now)) return error.WouldChange;
     }
     return out.items;
+}
+
+test "match arms and their end" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const src =
+        \\: f ( u -- )
+        \\    match
+        \\        :a => 1
+        \\        :b x =>
+        \\            x
+        \\    end ;
+        \\: g ( end -- ) end . ;
+        \\
+    ;
+    try std.testing.expectEqualStrings(src, try format(arena.allocator(), src));
 }
 
 test "indentation follows what is open, and nothing else changes" {

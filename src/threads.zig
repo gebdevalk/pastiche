@@ -147,8 +147,18 @@ const Copier = struct {
         for (ops, x.ops) |*o, op| o.* = switch (op) {
             .push => |v| .{ .push = try c.value(v) },
             .call => |w| .{ .call = try c.word(w) },
-            .@"try", .local_get, .local_set => op,
+            .@"try", .local_get, .local_set, .jump => op,
+            .match => |m| .{ .match = try c.match(m) },
         };
+        return out;
+    }
+
+    fn match(c: *Copier, m: *const vm_mod.Match) Error!*vm_mod.Match {
+        const arms = try c.a.dupe(vm_mod.Match.Arm, m.arms);
+        // variants are compared as interned in the thread that runs them
+        for (arms) |*arm| arm.name = (try c.value(.{ .kw = arm.name })).kw;
+        const out = try c.a.create(vm_mod.Match);
+        out.* = .{ .arms = arms, .other = m.other };
         return out;
     }
 

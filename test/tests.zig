@@ -872,17 +872,42 @@ test "load runs a file, and files it loads are found from where it is" {
 
 test "a tagged union is one of its variants, and match picks by it" {
     const shape = "union: Shape circle num label str none ; " ++
-        ": show ( s -- ) { :circle '( dup * . ) :label '( print ) :none '( \"-\" print ) } match ; ";
+        ": show ( s -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
     try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
     try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
         "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
-    try expectOut("1 Shape.none ", shape ++ "Shape.none { :circle '( drop ) :else '( 1 . . ) } match");
+    try expectOut("1 Shape.none ", shape ++ "Shape.none match :circle => drop else => 1 . . end");
     try expectErr(error.TypeMismatch, shape ++ "\"x\" Shape.circle");
-    try expectErr(error.Failed, shape ++ "Shape.none { :circle '( ) :label '( ) } match");
-    try expectErr(error.Failed, shape ++ "Shape.none { :square '( ) :else '( ) } match");
+    try expectErr(error.Failed, shape ++ "Shape.none match :circle => :label => end");
+    try expectErr(error.Failed, shape ++ "Shape.none match :square => else => end");
     try expectErr(error.TypeMismatch, shape ++ "#Shape{ 1 }");
     try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
     try expectErr(error.Syntax, "union: shape a ;");
+}
+
+test "match arms are code in the body around them" {
+    const u = "union: U n i64 none ; ";
+    // an arm may name the value, and change a local of the definition
+    try expectOut("6 0 ", u ++ ": f ( u -- n ) 0 to t match :n x => x 1+ to t :none => end t ; 5 U.n f . U.none f .");
+    // a keyword that no `=>` follows is a value; `else` is given the union
+    try expectOut(":a U.none ", u ++ ": f ( u -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
+    // nested, in a quotation that reads a local from around it, and at the top
+    try expectOut("8 ", u ++ ": f ( a u -- x ) to u to a '( u match :n => a + :none => a end ) call ; 3 5 U.n f .");
+    try expectOut("3 ", u ++ "1 U.n match :n => 2 U.n match :n => + :none => end :none => 0 end .");
+    try expectOut("7 ", u ++ "7 U.n match :n v => v to kept :none => end kept .");
+    // `try` leaves the word from inside an arm
+    try expectOut("error.no 1 ", u ++ ": f ( u -- x ) match :n => drop error.no try 2 :none => 1 end ; 0 U.n f . U.none f .");
+    // the last call of an arm is the last call of the word
+    try expectOut("done", u ++ ": f ( u -- ) match :n => dup 0 = '( drop \"done\" print ) '( 1- U.n f ) if :none => end ; " ++
+        ": g ( u -- ) match :n => dup 0 = '( drop U.none ) '( 1- U.n ) if g :none => \"done\" print end ; 1000000 U.n g");
+    try expectErr(error.Syntax, u ++ ": f match :n => ;");
+    try expectErr(error.Syntax, u ++ ": f match 1 :n => end ;");
+    try expectErr(error.Syntax, u ++ ": f match end ;");
+    try expectErr(error.Syntax, u ++ ": f match :n => :n => end ;");
+    try expectErr(error.Failed, u ++ "U.none match :n => :none x => end");
+    try expectErr(error.TypeMismatch, "1 match :n => end");
+    try expectErr(error.UnknownWord, "=>");
+    try expectErr(error.UnknownWord, "end");
 }
 
 test "what a later quotation and a vector's items are is checked" {
@@ -1363,7 +1388,7 @@ test "fractions have 64-bit parts and the stacks are larger" {
 
 test "structs inside unions and structs" {
     const types = "struct: Note pitch u7 dur ratio ; struct: Cue at i64 note Note ; union: Event note Note cue Cue rest ; ";
-    try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note { :note '( .pitch . ) :cue '( drop ) :else '( drop ) } match");
+    try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note match :note => .pitch . :cue => drop else => drop end");
     try expectOut("62 ", types ++ "#Cue{ 0 #Note{ 62 1/8 } } .note .pitch .");
     try expectOut("true ", types ++ "#Note{ 60 1/4 } Event.note is Event .");
     try expectErr(error.TypeMismatch, types ++ "5 Event.note");
@@ -1372,7 +1397,7 @@ test "structs inside unions and structs" {
     try expectErr(error.TypeMismatch, types ++ "#Cue{ 0 #Note{ 1 1/4 } } :note 5 assoc");
     try expectErr(error.UnknownWord, "struct: A x Nothing ;");
     // a copy in another thread is checked the same
-    try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive { :note '( .pitch . ) :else '( drop ) } match wait");
+    try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive match :note => .pitch . else => drop end wait");
 }
 
 test "square roots of large numbers" {
@@ -1382,7 +1407,7 @@ test "square roots of large numbers" {
 
 test "a union may hold itself" {
     const tree = "union: Tree leaf num node Tree ; ";
-    try expectOut("1 ", tree ++ ": depth ( t -- n ) { :leaf '( drop 0 ) :node '( depth 1+ ) } match ; 1 Tree.leaf Tree.node depth .");
+    try expectOut("1 ", tree ++ ": depth ( t -- n ) match :leaf => drop 0 :node => depth 1+ end ; 1 Tree.leaf Tree.node depth .");
     try expectErr(error.TypeMismatch, tree ++ "5 Tree.node");
 }
 
