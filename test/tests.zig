@@ -1574,6 +1574,24 @@ test "a definition names its inputs before =>" {
     try expectOut("0 1 2 ", "0 2 for _ => 0 2 for _ => end end 0 3 for i => i . end");
 }
 
+test "a stack comment that does not match the code is warned about" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var aw: std.Io.Writer.Allocating = .init(arena.allocator());
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    try root.loadPrelude(&vm);
+    // right, passing through, no comment, open counts, prose, and code that cannot be followed
+    try vm.eval(": a ( x y -- z ) + ; : b ( x y -- x z ) 1 + ; : c 1 ; : d ( ... -- n ) 1 ;");
+    try vm.eval(": e ( not an effect ) 1 ; : f ( q -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
+    try testing.expectEqual(0, vm.warnings.items.len);
+    try vm.eval(": h ( a -- b ) + ;");
+    try testing.expectEqual(1, vm.warnings.items.len);
+    try testing.expectEqual(5, vm.warnings.items[0].column);
+    try testing.expectEqualStrings("`h` says ( a -- b ) but the code does ( num num -- num )", vm.warnings.items[0].message);
+    try vm.eval(": i ( a b -- c ) a b => a b ; : j ( x -- ) drop 1 ; : k \\ note\n ( -- ) 1 ;");
+    try testing.expectEqual(4, vm.warnings.items.len);
+}
+
 test "a value cannot be a name" {
     for ([_][]const u8{
         ": 5 6 ;",                ": 1/2 6 ;",            ": -0.5 6 ;",        ": :k 6 ;",

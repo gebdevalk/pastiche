@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:08</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:21</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -119,7 +119,7 @@ fraction</td>
 <td>the same, changed in place</td>
 </tr>
 <tr class="even">
-<td><code>'( dup * )</code></td>
+<td><code>'(dup *)</code></td>
 <td><code>:Quot</code></td>
 <td>quotation</td>
 </tr>
@@ -340,14 +340,14 @@ warning.</p>
 reach where the local is, and Pastiche warns where the local is
 made.</p>
 <h2 id="quotations-and-control">Quotations and control</h2>
-<p><code>'( ... )</code> holds code back; <code>call</code> runs it, and
-<code>'word</code> is short for <code>'( word )</code>. A quotation
-reads the locals around it, with the value they had when it was made,
-and cannot set them. Names before <code>=&gt;</code> take its inputs
-from the stack, and <code>curry</code> puts a value in front of what it
+<p><code>'(...)</code> holds code back; <code>call</code> runs it, and
+<code>'word</code> is short for <code>'(word)</code>. A quotation reads
+the locals around it, with the value they had when it was made, and
+cannot set them. Names before <code>=&gt;</code> take its inputs from
+the stack, and <code>curry</code> puts a value in front of what it
 takes:</p>
-<pre><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;( k * ) map ;
-[ 1 2 3 ] &#39;( x =&gt; x x * ) map .
+<pre><code>: scale ( v k -- v&#39; )  v k =&gt;  v &#39;(k *) map ;
+[ 1 2 3 ] &#39;(x =&gt; x x *) map .
 
 5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
 cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&gt; &quot;0&quot; end
@@ -355,7 +355,7 @@ cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&
 5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
 1 while dup 100 &lt; =&gt; 2 * end
 0 3 for _ =&gt; &quot;la &quot; print end
-[ 1 2 3 ] &#39;( 2 * ) map .              \ also filter, fold, each</code></pre>
+[ 1 2 3 ] &#39;(2 *) map .              \ also filter, fold, each</code></pre>
 <p><code>if</code>, <code>cond</code>, <code>while</code> and
 <code>for</code> are blocks closed by <code>end</code>. What is in one
 is part of the code around it: it can set that code's locals and use
@@ -476,8 +476,16 @@ variant, stops the program, whichever variant was matched.</p>
 items of a vector when they are all of one kind, and quotations handed
 to <code>spawn</code> and <code>catch</code>. It is gradual: what cannot
 be followed is left unchecked, and <code>type</code> says why. Not
-checked: what boxes and maps hold, <code>match</code>, code at the
-prompt, and the <code>( a -- b )</code> you write.</p>
+checked: what boxes and maps hold, <code>match</code>, and code at the
+prompt.</p>
+<p>The <code>( a -- b )</code> that starts a definition is checked too.
+When the code takes or leaves a different number of values, the
+definition still stands and you get a warning:</p>
+<pre><code>: h ( a -- b ) + ;     \ warning: `h` says ( a -- b ) but the code does ( num num -- num )</code></pre>
+<p>Only the numbers are compared, not the names or kinds, and a value
+that only passes through is not seen. A comment with <code>...</code> or
+without <code>--</code> is not checked, nor is a word the checker cannot
+follow.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs
@@ -491,10 +499,10 @@ made once; redefining a word it calls does not repeat it.</p>
 fail leaves its result or an error; with nothing to give it leaves
 <code>ok</code>.</p>
 <pre><code>: announce ( path -- ok )  path =&gt;  path read-file try  print  ok ;
-&quot;no-such-file&quot; announce  &#39;( drop &quot;nothing to read\n&quot; print ) catch</code></pre>
+&quot;no-such-file&quot; announce  &#39;(drop &quot;nothing to read\n&quot; print) catch</code></pre>
 <p><code>try</code> leaves the word at once when the top is an error,
 keeping the stack as it is, and drops an <code>ok</code>. It stands
-directly in a definition, not in <code>'( )</code> or <code>[ ]</code>.
+directly in a definition, not in <code>'()</code> or <code>[ ]</code>.
 <code>catch</code> replaces an error by what its quotation gives, drops
 an <code>ok</code>, and leaves other values alone.</p>
 <p>Values nested more than 10000 deep cannot be compared, used as keys
@@ -563,8 +571,8 @@ It ends with status 1 if any failed.</p>
 <h2 id="tasks">Tasks</h2>
 <p><code>spawn</code> makes a task of a quotation and
 <code>run-tasks</code> runs the tasks until each has ended:</p>
-<pre><code>&#39;( 0 4 for _ =&gt; &quot;kick &quot; print 500 sleep end ) spawn
-&#39;( 0 8 for _ =&gt; &quot;hat &quot; print 250 sleep end ) spawn
+<pre><code>&#39;(0 4 for _ =&gt; &quot;kick &quot; print 500 sleep end) spawn
+&#39;(0 8 for _ =&gt; &quot;hat &quot; print 250 sleep end) spawn
 run-tasks</code></pre>
 <p>A task starts with an empty stack (<code>curry</code> hands it
 values); tasks share through boxes. They take turns at
@@ -576,12 +584,12 @@ ends the task it happens in; the others go on.</p>
 <p>A word whose last act is to call a word takes no extra depth, so it
 may call itself for ever.</p>
 <h2 id="threads">Threads</h2>
-<p><code>'( ... ) thread</code> runs a quotation at the same time, on
+<p><code>'(...) thread</code> runs a quotation at the same time, on
 another core, and leaves the thread's number. Each thread has its own
 memory and shares nothing: it starts with copies of the words, types,
 variables and values it uses, and changing them there changes nothing
 here. They talk by sending copies:</p>
-<pre><code>&#39;( parent receive dup * send ) thread      \\ a worker: number -&gt; its square
+<pre><code>&#39;(parent receive dup * send) thread      \\ a worker: number -&gt; its square
 dup 7 send  receive .                       \\ 49
 wait</code></pre>
 <p><code>send ( id x )</code> puts x in a thread's mailbox,
@@ -631,14 +639,14 @@ pstc&lt;0&gt; 1 2 5 outer
 error: divide by zero (near &#39;outer&#39;)
   in / ← inner ← outer
   stack: 1 2</code></pre>
-<p><code>'( ) in q</code> is a quotation written in <code>q</code>. A
+<p><code>'() in q</code> is a quotation written in <code>q</code>. A
 word that ends by calling another is gone from the chain, as its frame
 is dropped before the call. The stack is still emptied after the
 report.</p>
 <p><code>break name</code>, <code>unbreak name</code> and
-<code>'( ... ) debug</code> step through a program, and
-<code>'( ... ) profile</code> lists the words that took the time.</p>
-<p><code>'( ... ) time</code> runs a quotation and prints how long it
+<code>'(...) debug</code> step through a program, and
+<code>'(...) profile</code> lists the words that took the time.</p>
+<p><code>'(...) time</code> runs a quotation and prints how long it
 took. <code>.s</code> shows the stack, <code>see</code> the source of a
 word.</p>
 <h2 id="memory">Memory</h2>

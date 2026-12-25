@@ -21,7 +21,7 @@ lists every word.
 ## The language
 
 Stack words, `: name ... ;` with named inputs (`: name a b => ... ;`) and locals (`x to name`), quotations
-`'( x => ... )`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
+`'(x => ...)`, rationals (`1/4`, exact), decimals (`0.5`; arithmetic with one gives one, and
 `exact` makes a fraction of it), keywords (`:name`), maps, vectors, boxes, vocabularies (`in:`,
 `use:`, `<private ... private>`). `vocab/word` names a word of any vocabulary, and after
 `refer kernel as k` so does `k/word`; `refer` adds nothing to the search order. A quotation reads
@@ -40,7 +40,7 @@ blocks. What is in one is part of the word around it, so it can set that word's 
 | `#{ 60 64 67 }` | set, each value once; `concat intersect difference` |
 | `#u8[ 1 2 ]`, `*u8[ 1 2 ]` | array of sized numbers, and a buffer that can change |
 | `#Note{ 60 1/4 }` | struct, after `struct Note pitch num dur num ;` |
-| `'( dup * )` | quotation: code held back |
+| `'(dup *)` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
 | `:name` | keyword |
@@ -71,8 +71,8 @@ error, in a definition already when it is made.
 take turns at `yield`, `sleep` and `sleep-until`. In a task `sleep` holds up only that task, and
 counts from when the task last meant to wake, so voices keep their own time without drifting:
 
-    '( 0 4 for _ => "kick " print 500 sleep end ) spawn
-    '( 0 8 for _ => "hat " print 250 sleep end ) spawn
+    '(0 4 for _ => "kick " print 500 sleep end) spawn
+    '(0 8 for _ => "hat " print 250 sleep end) spawn
     run-tasks
 
 A task starts with an empty stack (`curry` hands it values) and tasks share what they find in
@@ -90,9 +90,9 @@ exceptions: a word that can fail returns either its result or an error. `try` pa
 on by leaving the word, and `catch` puts a value in its place:
 
     : slurp ( path -- text )  path => path read-file try  "loaded\n" print ;
-    "song.txt" slurp  '( drop "" ) catch
+    "song.txt" slurp  '(drop "") catch
 
-`try` goes directly in a definition, not inside `'( )` or `[ ]`, and leaves the stack as it is,
+`try` goes directly in a definition, not inside `'()` or `[ ]`, and leaves the stack as it is,
 so keep what you still need in locals. `error?` asks whether a value is an error.
 
 `read-file`, `write-file`, `append-file`, `read-line` and `str>int` return errors. A mistake in the program (a wrong type, an empty stack, an index
