@@ -25,15 +25,6 @@
 \ remove the top three
 : 3drop drop drop drop ;
 
-\ Factor-style dataflow combinators
-: dip  ( x quot -- x )  x quot =>         quot call x ;
-\ run quot on x, then put x back on top
-: keep ( x quot -- x )  x quot =>         x quot call x ;
-\ apply p and then q to the same x
-: bi    ( x p q -- px qx )  'keep dip call ;
-\ apply p, q and r to the same x
-: tri   ( x p q r -- ... )      '( 'keep dip keep ) dip call ;
-
 \ one more
 : 1+ 1 + ;
 \ one less

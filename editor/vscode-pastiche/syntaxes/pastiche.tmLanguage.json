@@ -108,7 +108,7 @@
     },
     "control": {
       "name": "keyword.control.pastiche",
-      "match": "(?<=^|\\s)(?:if|when|unless|times|while|each|map|filter|fold|each-pair|call|curry|dip|keep|bi|tri|fail|need)(?=\\s|$)"
+      "match": "(?<=^|\\s)(?:if|else|end|cond|when|match|while|for|\\+for|each|map|filter|fold|each-pair|call|curry|fail|need)(?=\\s|$)"
     },
     "keyword": {
       "name": "constant.other.keyword.pastiche",

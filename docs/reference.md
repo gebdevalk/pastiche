@@ -148,7 +148,7 @@ its inputs from the stack, and `curry` puts a value in front of what it takes:
 
 `if`, `cond`, `while` and `for` are blocks closed by `end`. What is in one is part of the code
 around it: it can set that code's locals and use `try`. A quotation is for code that is
-handed to something, as to `map`. `dip`, `keep`, `bi` and `tri` are in [words.md](words.md).
+handed to something, as to `map`.
 
 ## Types
 

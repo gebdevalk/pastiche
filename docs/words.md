@@ -62,7 +62,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `assert=` | `( got expected -- )` | fail, showing both, unless they are equal |
 | `assoc` | `( coll key x -- new )` | an item of a vector or array, a key of a map or a field of a struct, replaced |
 | `at-or` | `( map key default -- v )` | the value under key, or default |
-| `bi` | `( x p q -- px qx )` | apply p and then q to the same x |
 | `break` | `( -- )` | `break name` stops before every call of that word |
 | `browse` | `( dir -- path )` | pick a file in a window, or nil (needs zig build -Dgui) |
 | `buffer` | `( n -- buf )` | `64 buffer f32`: n zeros that can be changed |
@@ -88,7 +87,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `depth` | `( -- n )` | how many items are on the stack |
 | `deq` | `( vec -- vec' x )` | dequeue: the vector without its first item, and that item |
 | `difference` | `( a b -- set )` | in a and not in b |
-| `dip` | `( x quot -- x )` | Factor-style dataflow combinators |
 | `drop` | `( x -- )` | remove the top item |
 | `dup` | `( x -- x x )` | copy the top item |
 | `each` | `( arr quot -- )` | run quot on every item |
@@ -129,7 +127,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `is` | `( x -- ? )` | `x is Map`: whether x is of that type, or fits it: `200 is u7` |
 | `is-type?` | `( x kw -- ? )` | what `is name` runs |
 | `join` | `( vec sep -- str )` | the strings with sep between them |
-| `keep` | `( x quot -- x )` | run quot on x, then put x back on top |
 | `keys` | `( map -- vec )` | the keys, in no particular order |
 | `kw>str` | `( kw -- str )` | a keyword as a string |
 | `last` | `( arr -- x )` | the last item |
@@ -223,7 +220,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `time` | `( quot -- )` | run it, then print how long it took |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `to-array` | `( vec kind -- array )` | what `>array kind` runs |
-| `tri` | `( x p q r -- ... )` | apply p, q and r to the same x |
 | `trim` | `( str -- str )` | without blanks at either end |
 | `true` | `( -- ? )` | truth |
 | `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |
