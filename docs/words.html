@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html" aria-current="page">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Words &middot; rendered 2026-12-25 15:46</p>
+<p class="stamp">Words &middot; rendered 2026-12-25 15:56</p>
 <h1 id="words">Words</h1>
 <p>Written by <code>docs/gen-words.py</code> from what <code>help</code>
 says.</p>
@@ -788,554 +788,559 @@ gives it: 3 0 '( i . ) loop</td>
 <td>keys and values since the mark</td>
 </tr>
 <tr class="even">
+<td><code>mark&gt;one</code></td>
+<td><code>( x -- x )</code></td>
+<td>check that a named field was given one value</td>
+</tr>
+<tr class="odd">
 <td><code>mark&gt;set</code></td>
 <td><code>( x ... -- set )</code></td>
 <td>the values since the mark</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>mark&gt;struct</code></td>
 <td><code>( ... of -- struct )</code></td>
 <td>the fields since the mark</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mark&gt;vec</code></td>
 <td><code>( ... -- vec )</code></td>
 <td>what was pushed since the mark</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>match</code></td>
 <td><code>( union -- ... )</code></td>
 <td><code>match :a =&gt; ... :b x =&gt; ... else =&gt; ... end</code>:
 run the arm for the variant</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>max</code></td>
 <td></td>
 <td>the larger of two</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>mem</code></td>
 <td><code>( -- n )</code></td>
 <td>bytes in use</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>members</code></td>
 <td><code>( set -- vec )</code></td>
 <td>in no particular order; <code>sort</code> puts them in one</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>merge</code></td>
 <td><code>( a b -- map )</code></td>
 <td>one map with the entries of both; b wins where both have a key</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>min</code></td>
 <td></td>
 <td>the smaller of two</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>mod</code></td>
 <td><code>( a b -- r )</code></td>
 <td>remainder of whole numbers</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>nearest</code></td>
 <td><code>( x -- n )</code></td>
 <td>the nearest whole number</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>negate</code></td>
 <td></td>
 <td>change the sign</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>new-buffer</code></td>
 <td><code>( n kind -- buf )</code></td>
 <td>what <code>buffer kind</code> runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>nil</code></td>
 <td><code>( -- nil )</code></td>
 <td>no value</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>nip</code></td>
 <td></td>
 <td>remove the second item</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>not</code></td>
 <td><code>( a -- b )</code></td>
 <td>the opposite</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>numerator</code></td>
 <td><code>( n -- int )</code></td>
 <td>the upper part of a fraction</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>ok</code></td>
 <td><code>( -- ok )</code></td>
 <td>done, with nothing to give; <code>try</code> and <code>catch</code>
 drop it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>or</code></td>
 <td><code>( a b -- c )</code></td>
 <td>either</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>over</code></td>
 <td><code>( a b -- a b a )</code></td>
 <td>copy the second item to the top</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pad-left</code></td>
 <td><code>( s width -- s' )</code></td>
 <td>spaces before, up to width characters</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>pad-right</code></td>
 <td><code>( s width -- s' )</code></td>
 <td>spaces after, up to width characters</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>parent</code></td>
 <td><code>( -- id )</code></td>
 <td>the thread that started this one</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>parse-name</code></td>
 <td><code>( -- name )</code></td>
 <td>read the next token from the input</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>peek-name</code></td>
 <td><code>( -- name )</code></td>
 <td>the next token, left in the input</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>pick</code></td>
 <td><code>( n -- x )</code></td>
 <td>copy the item n below the top: 0 pick is dup</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pick-one</code></td>
 <td><code>( ? a b -- a|b )</code></td>
 <td>a when the flag is true, else b</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>poll</code></td>
 <td><code>( -- x ? )</code></td>
 <td>a message if there is one</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pop</code></td>
 <td><code>( vec -- vec' x )</code></td>
 <td>a new vector without the last item, and that item</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>postpone</code></td>
 <td><code>( -- )</code></td>
 <td><code>postpone name</code>: when this word runs, it compiles
 name</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>print</code></td>
 <td><code>( x -- )</code></td>
 <td>print</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>private</code></td>
 <td><code>( -- )</code></td>
 <td><code>use:</code> does not export the word just defined</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>private&gt;</code></td>
 <td><code>( -- )</code></td>
 <td>end of a private section</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>profile</code></td>
 <td><code>( quot -- )</code></td>
 <td>run it, then print the calls and time of each word</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>pure</code></td>
 <td><code>( -- )</code></td>
 <td>check that the word just defined has no effect</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>r&gt;</code></td>
 <td><code>( -- x )</code></td>
 <td>take it back from the return stack</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>r@</code></td>
 <td><code>( -- x )</code></td>
 <td>copy the top of the return stack</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>random</code></td>
 <td><code>( -- r )</code></td>
 <td>a fraction in [0, 1)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>ratio</code></td>
 <td><code>( n d -- n/d )</code></td>
 <td>the exact fraction</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>read-file</code></td>
 <td><code>( path -- text )</code></td>
 <td>a whole file, or an error such as error.file-not-found</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>read-line</code></td>
 <td><code>( -- line )</code></td>
 <td>a line of input, or error.end-of-input</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>receive</code></td>
 <td><code>( -- x )</code></td>
 <td>the next message, waiting for it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>refer</code></td>
 <td><code>( -- )</code></td>
 <td><code>refer name as k</code> allows k/word</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>remove</code></td>
 <td><code>( coll x -- coll' )</code></td>
 <td>without a set's member, a map's key, or a vector's items equal to
 x</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>replace</code></td>
 <td><code>( s old new -- s' )</code></td>
 <td>every old part replaced by new</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>require</code></td>
 <td><code>( path -- )</code></td>
 <td><code>load</code> a file the first time only</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>reverse</code></td>
 <td><code>( vec -- vec' )</code></td>
 <td>the items in the opposite order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>rot</code></td>
 <td><code>( a b c -- b c a )</code></td>
 <td>Stack words built from the kernel's dup drop swap over &gt;r
 r&gt;</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>run-program</code></td>
 <td><code>( vec -- map )</code></td>
 <td>run a program and arguments: :out :err :status</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>run-tasks</code></td>
 <td><code>( -- )</code></td>
 <td>run the spawned tasks until each has come to its end</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>save</code></td>
 <td><code>( -- )</code></td>
 <td><code>save "file"</code> writes what has been defined to a file</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>see</code></td>
 <td><code>( -- )</code></td>
 <td><code>see name</code> shows the source of a word,
 <code>see Name</code> of a type</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>seed</code></td>
 <td><code>( n -- )</code></td>
 <td>the same n gives the same random numbers</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>self</code></td>
 <td><code>( -- id )</code></td>
 <td>this thread; the first is 0</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>send</code></td>
 <td><code>( id x -- )</code></td>
 <td>put a copy of x in that thread's mailbox</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>set!</code></td>
 <td><code>( buf i x -- )</code></td>
 <td>change one item</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>skip</code></td>
 <td><code>( seq n -- seq' )</code></td>
 <td>a vector or array without its first n, without copying</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>sleep</code></td>
 <td><code>( ms -- )</code></td>
 <td>wait; in a task only the task waits</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>sleep-until</code></td>
 <td><code>( ms -- )</code></td>
 <td>wait until ms after <code>clock-start</code>, without drifting</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>sort</code></td>
 <td><code>( vec -- sorted )</code></td>
 <td>in the order of <code>&lt;</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>sort-by</code></td>
 <td><code>( vec keys -- vec' )</code></td>
 <td>the items in the order of their keys; equal keys keep their
 order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>spawn</code></td>
 <td><code>( quot -- )</code></td>
 <td>a new task that will run quot, with stacks of its own</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>split</code></td>
 <td><code>( str sep -- vec )</code></td>
 <td>the parts between each sep</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>starts-with?</code></td>
 <td><code>( s prefix -- ? )</code></td>
 <td>s begins with prefix</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>str-loose</code></td>
 <td><code>( s -- s' )</code></td>
 <td>lower case without - _ or spaces, to compare names loosely</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>str&gt;int</code></td>
 <td><code>( s -- n )</code></td>
 <td>read a whole number</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>str&gt;num</code></td>
 <td><code>( s -- n )</code></td>
 <td>a number as written in a program, 42 -0.7 3/4, or
 error.invalid-number</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>struct:</code></td>
 <td><code>( -- )</code></td>
 <td><code>struct: Name field kind ... ;</code> declares a struct and
 <code>.field</code> words</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>subset?</code></td>
 <td><code>( a b -- ? )</code></td>
 <td>whether every member of a is in b</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>substr</code></td>
 <td><code>( s start len -- sub )</code></td>
 <td>part of a string</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>sum</code></td>
 <td><code>( arr -- n )</code></td>
 <td>the items added up</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>swap</code></td>
 <td><code>( a b -- b a )</code></td>
 <td>exchange the top two</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tail</code></td>
 <td><code>( vec -- vec' )</code></td>
 <td>all but the first item; empty stays empty</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>take</code></td>
 <td><code>( vec n -- vec' )</code></td>
 <td>the first n items, or all there are</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>thaw</code></td>
 <td><code>( array -- buf )</code></td>
 <td>a copy that can be changed</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>thread</code></td>
 <td><code>( quot -- id )</code></td>
 <td>run quot in a thread with a copy of what it needs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>time</code></td>
 <td><code>( quot -- )</code></td>
 <td>run it, then print how long it took</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>times</code></td>
 <td><code>( n quot -- )</code></td>
 <td>run quot n times</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>to</code></td>
 <td><code>( x -- )</code></td>
 <td><code>x to name</code> sets a local, making it the first time</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>to-array</code></td>
 <td><code>( vec kind -- array )</code></td>
 <td>what <code>&gt;array kind</code> runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tri</code></td>
 <td><code>( x p q r -- ... )</code></td>
 <td>apply p, q and r to the same x</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>trim</code></td>
 <td><code>( str -- str )</code></td>
 <td>without blanks at either end</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>true</code></td>
 <td><code>( -- ? )</code></td>
 <td>truth</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>try</code></td>
 <td><code>( x -- x )</code></td>
 <td>in a definition: if x is an error, leave the word with it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>tuck</code></td>
 <td></td>
 <td>copy the top item below the second</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>type</code></td>
 <td><code>( -- )</code></td>
 <td><code>type name</code> shows the inferred types of what a word takes
 and leaves</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>type-of</code></td>
 <td><code>( x -- kw )</code></td>
 <td>:i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map
 :kw :word :nil, or a struct's name</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>unbreak</code></td>
 <td><code>( -- )</code></td>
 <td><code>unbreak name</code> stops doing that</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>union</code></td>
 <td><code>( a b -- set )</code></td>
 <td>in either</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>union:</code></td>
 <td><code>( -- )</code></td>
 <td><code>union: Name variant kind bare ... ;</code> declares a tagged
 union and <code>Name.variant</code> words</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>unless</code></td>
 <td><code>( cond quot -- )</code></td>
 <td>run quot when cond is false</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>unuse:</code></td>
 <td><code>( -- )</code></td>
 <td><code>unuse: name</code> stops searching it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>update</code></td>
 <td><code>( map key quot -- map' )</code></td>
 <td>the map with quot applied to the value under key, which is nil if
 there is none</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>upper</code></td>
 <td><code>( s -- s' )</code></td>
 <td>in capitals (ASCII)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>use:</code></td>
 <td><code>( -- )</code></td>
 <td><code>use: name</code> searches a vocabulary's words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>values</code></td>
 <td><code>( map -- vec )</code></td>
 <td>the values, in the order of <code>keys</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>variable</code></td>
 <td><code>( "name" -- )</code></td>
 <td><code>variable name</code>: a box called name, holding 0</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>variant</code></td>
 <td><code>( x of -- union )</code></td>
 <td>what a <code>Name.variant</code> word runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>vocabs</code></td>
 <td><code>( -- )</code></td>
 <td>print the search order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>wait</code></td>
 <td><code>( id -- )</code></td>
 <td>wait until a thread has ended</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>when</code></td>
 <td><code>( cond quot -- )</code></td>
 <td>Conditionals are quotation based</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>while</code></td>
 <td><code>( cond-quot body-quot -- )</code></td>
 <td>run the body for as long as the condition leaves true</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>words</code></td>
 <td><code>( -- )</code></td>
 <td>list the words in reach</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>write-file</code></td>
 <td><code>( text path -- ok|error )</code></td>
 <td>write a file</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>yield</code></td>
 <td><code>( -- )</code></td>
 <td>in a task: let the others that are due run first</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>zip</code></td>
 <td><code>( a b -- vec )</code></td>
 <td>pairs of the items of a and b, as long as the shorter</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>{</code></td>
 <td><code>( -- )</code></td>
 <td>start a map, keys and values in turn: { :a 1 }</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>}</code></td>
 <td><code>( -- )</code></td>
 <td>end a map, or a struct</td>

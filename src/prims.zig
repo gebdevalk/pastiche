@@ -80,6 +80,7 @@ const table = [_]Entry{
     .{ "mark>vec", markVec },
     .{ "mark>map", markMap },
     .{ "mark>struct", markStruct },
+    .{ "mark>one", markOne },
     .{ "field", fieldP },
     .{ "variant", variantP },
     .{ "pop", popLast },
@@ -364,6 +365,7 @@ fn structP(vm: *Vm) Error!void {
     var fields: std.ArrayList([]const u8) = .empty;
     var kinds: std.ArrayList(records.FieldKind) = .empty;
     var of_types: std.ArrayList(?*const records.Type) = .empty;
+    var defaults: std.ArrayList(?Value) = .empty;
     while (true) {
         const word = try vm.nextWordToken();
         if (std.mem.eql(u8, word, ";")) break;
@@ -379,6 +381,24 @@ fn structP(vm: *Vm) Error!void {
             try kinds.append(vm.a, .record);
             try of_types.append(vm.a, vm.structs.get(kind).?);
         } else return error.UnknownWord;
+
+        const lx = vm.lex.?;
+        const pos = lx.pos;
+        const next = try lx.next(vm.a);
+        if (next != null and next.? == .word and std.mem.eql(u8, next.?.word, "=")) {
+            const x = try vm.readDefault();
+            const i = kinds.items.len - 1;
+            vm.err_token = field;
+            if (!vm.dry) {
+                try kinds.items[i].check(x);
+                if (kinds.items[i] == .record and !of_types.items[i].?.same(x.record.type)) return error.TypeMismatch;
+            }
+            try defaults.append(vm.a, x);
+        } else {
+            lx.pos = pos;
+            // only `any` can hold nothing
+            try defaults.append(vm.a, if (kinds.items[kinds.items.len - 1] == .any) .nil else null);
+        }
     }
     // every name is checked before any word is made, so a refused struct leaves none
     const accessors = try vm.a.alloc([]const u8, fields.items.len);
@@ -396,7 +416,7 @@ fn structP(vm: *Vm) Error!void {
         (try vm.getOrCreateWord(accessor)).impl = .{ .code = code };
     }
     const t = try vm.a.create(records.Type);
-    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .of = of_types.items };
+    t.* = .{ .name = name, .fields = fields.items, .kinds = kinds.items, .of = of_types.items, .defaults = defaults.items };
     try vm.structs.put(vm.a, name, t);
     try vm.noteType(name, vm.lex.?.src[from..vm.lex.?.pos]);
     vm.said = vm.lex.?.pos;
@@ -1161,18 +1181,37 @@ fn markMap(vm: *Vm) Error!void {
 }
 /// ( ... of -- struct )  the fields since the mark; `of` carries the declaration
 fn markStruct(vm: *Vm) Error!void {
-    const t = switch (try vm.pop()) {
-        .record => |r| r.type,
+    const of = switch (try vm.pop()) {
+        .record => |r| r,
         else => return error.TypeMismatch,
     };
+    const t = of.type;
     const mark = vm.marks.pop() orelse return error.Syntax;
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const given = vm.stack.items[mark..];
-    if (given.len != t.fields.len) return error.OutOfRange;
-    for (given, 0..) |v, i| try t.check(i, v);
-    const r = try recordValue(vm, t, try vm.a.dupe(Value, given));
+    // by name, or by position; with nothing given, every field takes its default
+    const named = of.values.len > 0 or given.len == 0;
+    if (given.len != if (named) of.values.len else t.fields.len) return error.OutOfRange;
+    const values = try vm.a.alloc(Value, t.fields.len);
+    if (named) {
+        for (values, 0..) |*x, i| {
+            x.* = for (of.values, given) |o, v| {
+                if (o.int == i) break v;
+            } else (if (i < t.defaults.len) t.defaults[i] else null) orelse return error.OutOfRange;
+        }
+    } else @memcpy(values, given);
+    for (values, 0..) |v, i| try t.check(i, v);
+    const r = try recordValue(vm, t, values);
     vm.stack.shrinkRetainingCapacity(mark);
     try vm.push(r);
+}
+/// ( x -- x )  the one value of a named field: exactly one since its mark
+fn markOne(vm: *Vm) Error!void {
+    const mark = vm.marks.pop() orelse return error.Syntax;
+    if (vm.stack.items.len != mark + 1) {
+        vm.err_token = "a named field takes one value";
+        return error.Failed;
+    }
 }
 fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
     const r = try vm.a.create(vm_mod.records.Record);

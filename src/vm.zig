@@ -424,7 +424,16 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
-pub const Brace = union(enum) { vec, array: records.FieldKind, buffer: records.FieldKind, map, set, record: *const records.Type };
+pub const Brace = union(enum) { vec, array: records.FieldKind, buffer: records.FieldKind, map, set, record: *OpenRecord };
+
+/// A struct literal not yet closed.
+pub const OpenRecord = struct {
+    type: *const records.Type,
+    /// the fields named so far, in the order written; empty for a literal by position
+    named: std.ArrayList(u32) = .empty,
+    /// how long the body was when the literal opened
+    at: usize = 0,
+};
 
 pub const TypeSource = struct { name: []const u8, text: []const u8 };
 
@@ -1514,6 +1523,7 @@ pub const Vm = struct {
     fn feedWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
         if (try self.matchWord(w)) return;
+        if (try self.fieldWord(w)) return;
         // `#note{` opens a struct
         // `#u8[` opens an array, `*u8[` a buffer
         if (w.len > 2 and (w[0] == '#' or w[0] == '*') and w[w.len - 1] == '[') {
@@ -1523,7 +1533,11 @@ pub const Vm = struct {
         if (w.len > 2 and w[0] == '#' and w[w.len - 1] == '{') {
             const t = self.structs.get(w[1 .. w.len - 1]) orelse return error.UnknownWord;
             if (t.is_union) return error.TypeMismatch;
-            return self.openBrace(.{ .record = t });
+            const open = try self.a.create(OpenRecord);
+            open.* = .{ .type = t };
+            try self.openBrace(.{ .record = open });
+            if (self.builders.getLastOrNull()) |b| open.at = b.ops.items.len;
+            return;
         }
         const found = self.lookup(w);
         if (found) |word| {
@@ -1575,6 +1589,70 @@ pub const Vm = struct {
         return error.UnknownWord;
     }
 
+    /// Directly in a struct literal, `field:` says which field the value after it is.
+    fn fieldWord(self: *Vm, w: []const u8) Error!bool {
+        if (w.len < 2 or w[w.len - 1] != ':') return false;
+        const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
+        if (self.braces.items.len <= floor) return false;
+        const open = switch (self.braces.getLast()) {
+            .record => |r| r,
+            else => return false,
+        };
+        const t = open.type;
+        const field = for (t.fields, 0..) |f, i| {
+            if (std.mem.eql(u8, f, w[0 .. w.len - 1])) break i;
+        } else {
+            if (self.lookup(w) != null) return false;
+            self.err_token = try std.fmt.allocPrint(self.a, "{s} has no field {s}", .{ t.name, w[0 .. w.len - 1] });
+            return error.Syntax;
+        };
+        if (open.named.items.len == 0) {
+            // nothing may stand before the first name
+            const given = if (self.builders.getLastOrNull()) |b|
+                b.ops.items.len != open.at
+            else
+                !self.dry and self.stack.items.len != self.marks.getLast();
+            if (given) {
+                self.err_token = "a struct literal is all named fields or none";
+                return error.Syntax;
+            }
+        } else try self.emit(.{ .call = self.kernel.words.get("mark>one").? });
+        for (open.named.items) |i| if (i == field) {
+            self.err_token = try std.fmt.allocPrint(self.a, "{s} is given twice", .{w});
+            return error.Syntax;
+        };
+        try open.named.append(self.a, @intCast(field));
+        try self.emit(.{ .call = self.kernel.words.get("mark").? });
+        return true;
+    }
+
+    /// The value after `=` in a `struct:`: one word or bracketed literal, run now.
+    pub fn readDefault(self: *Vm) Error!Value {
+        const builders = self.builders.items.len;
+        const braces = self.braces.items.len;
+        errdefer {
+            self.builders.shrinkRetainingCapacity(builders);
+            self.braces.shrinkRetainingCapacity(braces);
+        }
+        try self.beginBody(.quote);
+        while (true) {
+            const tok = (try self.lex.?.next(self.a)) orelse return error.Syntax;
+            if (tok == .word and std.mem.eql(u8, tok.word, ";") and self.braces.items.len == braces) return error.Syntax;
+            try self.feed(tok);
+            if (self.builders.items.len == builders + 1 and self.braces.items.len == braces and self.data.open.items.len == 0) break;
+        }
+        const code = try self.finishBody();
+        // only read, so nothing of it runs
+        if (self.dry) return .nil;
+        const height = self.stack.items.len;
+        try self.run(code.ops);
+        if (self.stack.items.len != height + 1) {
+            self.err_token = "struct: a default is one value";
+            return error.Syntax;
+        }
+        return self.pop();
+    }
+
     pub fn openBrace(self: *Vm, b: Brace) Error!void {
         try self.braces.append(self.a, b);
         try self.emit(.{ .call = self.kernel.words.get("mark").? });
@@ -1605,11 +1683,23 @@ pub const Vm = struct {
                 try self.emit(.{ .push = .{ .kw = try self.intern(@tagName(elem)) } });
                 break :name "mark>" ++ @tagName(tag);
             },
-            .record => |t| name: {
+            .record => |open| name: {
+                const t = open.type;
+                if (open.named.items.len > 0) {
+                    try self.emit(.{ .call = self.kernel.words.get("mark>one").? });
+                    for (t.defaults, 0..) |d, i| {
+                        if (d != null or std.mem.indexOfScalar(u32, open.named.items, @intCast(i)) != null) continue;
+                        self.err_token = try std.fmt.allocPrint(self.a, "{s}: the field {s} has no default and is not given", .{ t.name, t.fields[i] });
+                        return error.Syntax;
+                    }
+                }
                 // the declaration goes into the code, so declaring the name again
-                // leaves what is already compiled alone
+                // leaves what is already compiled alone. Its values say which field
+                // each one written is.
+                const order = try self.a.alloc(Value, open.named.items.len);
+                for (order, open.named.items) |*x, i| x.* = .{ .int = i };
                 const of = try self.a.create(records.Record);
-                of.* = .{ .type = t, .values = &.{} };
+                of.* = .{ .type = t, .values = order };
                 try self.emit(.{ .push = .{ .record = of } });
                 break :name "mark>struct";
             },

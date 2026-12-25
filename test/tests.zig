@@ -885,6 +885,31 @@ test "a tagged union is one of its variants, and match picks by it" {
     try expectErr(error.Syntax, "union: shape a ;");
 }
 
+test "struct fields may be named, and left out if they have a default" {
+    const n = "struct: N  dur ratio = 1/4  pitch u7  tag any  set Map = { :a 1 } ; ";
+    try expectOut("#N{1/4 60 nil {:a 1}} ", n ++ "#N{ pitch: 60 } .");
+    // any order, by position as before, and inside a definition
+    try expectOut("#N{1/2 61 :x {}} #N{1/8 62 nil {}} ", n ++ "#N{ set: { } tag: :x pitch: 60 1+ dur: 1/2 } . #N{ 1/8 62 nil { } } .");
+    try expectOut("#N{1/4 7 nil {:a 1}} ", n ++ ": f ( p -- n ) to p #N{ pitch: p } ; 7 f .");
+    // one inside another of its kind
+    try expectOut("#T{#T{nil 1} 2} ", "struct: T  left any  v num ; #T{ left: #T{ v: 1 } v: 2 } .");
+    // every field with a default, so none need be given
+    try expectOut("#D{3 \"a b\"} #D{3 \"a b\"} ", "struct: D  x num = 3  label str = \"a b\" ; #D{ } . : f ( -- d ) #D{ } ; f .");
+    try expectOut("[1 2] ", "struct: V  xs Vec = [ 1 2 ] ; #V{ } .xs .");
+    try expectErr(error.Syntax, n ++ "#N{ tag: 1 }");
+    try expectErr(error.Syntax, n ++ "#N{ 60 pitch: 1 }");
+    try expectErr(error.Syntax, n ++ ": f #N{ 1 pitch: 2 } ;");
+    try expectErr(error.Syntax, n ++ "#N{ pitch: 1 pitch: 2 }");
+    try expectErr(error.Syntax, n ++ "#N{ pich: 1 }");
+    try expectErr(error.Failed, n ++ "#N{ pitch: 1 2 }");
+    try expectErr(error.Failed, n ++ "0 #N{ pitch: tag: 1 2 }");
+    try expectErr(error.TypeMismatch, n ++ "#N{ pitch: :x }");
+    try expectErr(error.TypeMismatch, n ++ ": f #N{ pitch: :x } ;");
+    try expectErr(error.OutOfRange, n ++ "#N{ 60 }");
+    try expectErr(error.TypeMismatch, "struct: B  x num = :a ;");
+    try expectErr(error.Syntax, "struct: B  x num = ;");
+}
+
 test "match arms are code in the body around them" {
     const u = "union: U n i64 none ; ";
     // an arm may name the value, and change a local of the definition
