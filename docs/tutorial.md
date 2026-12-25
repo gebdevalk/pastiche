@@ -317,7 +317,7 @@ true 60 100
 
 `at` leaves the value and then whether the key was there, so the flag prints first.
 
-Vectors and maps **never change**. `conj`, `assoc`, `dissoc` and `pop-last` give a new one and
+Vectors and maps **never change**. `conj`, `assoc`, `dissoc` and `pop` give a new one and
 leave the old one as it was. The new one shares most of the old, so this is cheap.
 
 ```forth
@@ -433,6 +433,40 @@ true false
 [60 64 67] [60 67]
 {:pitch 60}
 [60 64 67]
+```
+
+## Stacks and queues
+
+A vector serves as both. You put items in the same way, with `add`; the end you take from
+makes the difference. `first` and `last` only look. `deq` and `pop` give you the
+shorter vector and the item.
+
+```forth
+[ "ann" "bob" ] "cat" add to line
+line first print " " print line last print cr
+line deq . . cr
+line pop . . cr
+line . cr
+```
+
+```text
+ann cat
+ann ["bob" "cat"]
+cat ["ann" "bob"]
+["ann" "bob" "cat"]
+```
+
+A vector never changes, so keep the shorter one if you want the item gone:
+
+```forth
+variable waiting  [ "ann" "bob" ] waiting !
+waiting @ deq to who waiting !
+who print cr waiting @ . cr
+```
+
+```text
+ann
+["bob"]
 ```
 
 ## Structs

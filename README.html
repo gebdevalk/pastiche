@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 10:38</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 11:04</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -123,8 +123,8 @@ line)</td>
 <p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
 <code>[ 1 2 + ]</code> is <code>[3]</code>.</p>
 <p><strong>Values never change.</strong> <code>conj</code>,
-<code>assoc</code>, <code>dissoc</code> and <code>pop-last</code> give a
-new vector or map that shares all but a few nodes with the old
+<code>assoc</code>, <code>dissoc</code> and <code>pop</code> give a new
+vector or map that shares all but a few nodes with the old
 (<code>src/pvec.zig</code>, <code>src/pmap.zig</code>). The one thing
 that does change is a <code>box</code> (<code>&lt;box&gt; @ !</code>).
 In these words the collection lies deepest:

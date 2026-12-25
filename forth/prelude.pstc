@@ -120,7 +120,7 @@
 \ the last item
 : last    ( arr -- x )             dup length 1 - nth ;
 \ the lines of a text; a last newline ends the last line and starts no other
-: lines ( str -- vec )  "\n" split dup last "" = '( pop-last drop ) when ;
+: lines ( str -- vec )  "\n" split dup last "" = '( pop drop ) when ;
 \ an empty map
 : <map>  ( -- map )  { } ;
 \ the empty set
@@ -162,6 +162,8 @@
     vec length n min iota  '( k | vec k nth ) map ;
 \ all but the first item; empty stays empty
 : tail  ( vec -- vec' )  1 skip ;
+\ dequeue: the vector without its first item, and that item
+: deq  ( vec -- vec' x )  dup tail swap first ;
 \ where the first item that quot says true of is, or -1
 :: find-index  ( vec quot -- i )
     0 <box> to k
