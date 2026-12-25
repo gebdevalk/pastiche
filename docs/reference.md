@@ -264,7 +264,7 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 ## Machine code
 
-On x86-64 Linux, a word that only computes with whole numbers, decimals and flags is compiled to
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios and flags is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
 locals, `@` and `!` on boxes of numbers or flags, `if`, `cond`, `while`, `for`, and calls of
 words that are the same. A `for` or `while` outside any definition is compiled too. It gives
@@ -272,7 +272,9 @@ the same results and errors: when something is out of the ordinary, such as a nu
 large, the interpreter runs the code again from the start, and no box has been written to.
 
 A word is compiled for the kinds of the first values it is given. Given others later, such as
-decimals where it first had whole numbers, it is interpreted. So is a comparison of a whole
+decimals where it first had whole numbers, it is interpreted.
+A ratio is as exact as ever, and stays interpreted where it is held in a box, a vector or a
+struct, captured by a quotation, named outside a definition or mixed with a decimal. So is a comparison of a whole
 number with a decimal, which is exact.
 
 A struct that is built, read with `.field` and dropped is never made: its fields are held as

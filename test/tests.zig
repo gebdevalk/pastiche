@@ -1738,3 +1738,16 @@ test "a struct that is only read is never built" {
     try expectErr(error.OutOfRange, "struct B x u8 ; : m ( num -- num ) to v #B{ x: v } .x ; 7 m . 300 m .");
 }
 
+test "ratios run as machine code, to the same results and errors" {
+    try expectOut("18452437/63 ",
+        \\: work ( num -- num )  n => 0 1 ratio to a 1 n for i => a 1 i 10 mod 1 + ratio + to a end a ;
+        \\1000000 work .
+    );
+    try expectOut("2/1 7/4 true false true true ",
+        \\: c ( num num -- bool ) = ; : l ( num num -- bool ) < ; : d ( num num -- num ) / ; : a ( num num -- num ) + ;
+        \\1/2 3/2 a . 7/2 2 d . 2/1 2 c . 1/2 2/3 c . 1/3 1/2 l . 1/2 2/4 c .
+    );
+    try expectErr(error.DivideByZero, ": m ( num num -- num ) ratio ; 1 2 m . 1 0 m .");
+    try expectErr(error.OutOfRange, ": sq ( num -- num ) dup * ; 1/3 sq . 1/9223372036854775807 sq .");
+}
+

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 20:55</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:13</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -541,8 +541,8 @@ holds unless a signature says it, so such a value is accepted wherever
 it goes, and code at the prompt or at the top of a file.</p>
 <h2 id="machine-code">Machine code</h2>
 <p>On x86-64 Linux, a word that only computes with whole numbers,
-decimals and flags is compiled to machine code the first time it is
-called: arithmetic, comparisons, <code>dup drop swap over</code>,
+decimals, ratios and flags is compiled to machine code the first time it
+is called: arithmetic, comparisons, <code>dup drop swap over</code>,
 locals, <code>@</code> and <code>!</code> on boxes of numbers or flags,
 <code>if</code>, <code>cond</code>, <code>while</code>,
 <code>for</code>, and calls of words that are the same. A
@@ -552,8 +552,10 @@ out of the ordinary, such as a number too large, the interpreter runs
 the code again from the start, and no box has been written to.</p>
 <p>A word is compiled for the kinds of the first values it is given.
 Given others later, such as decimals where it first had whole numbers,
-it is interpreted. So is a comparison of a whole number with a decimal,
-which is exact.</p>
+it is interpreted. A ratio is as exact as ever, and stays interpreted
+where it is held in a box, a vector or a struct, captured by a
+quotation, named outside a definition or mixed with a decimal. So is a
+comparison of a whole number with a decimal, which is exact.</p>
 <p>A struct that is built, read with <code>.field</code> and dropped is
 never made: its fields are held as locals are, and checked as the struct
 checks them.</p>
