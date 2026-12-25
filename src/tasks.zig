@@ -174,4 +174,5 @@ fn report(vm: *Vm, e: Error, token_before: []const u8) Error!void {
     if (vm.trace_note.len > 0) vm.out.print("{s}\n", .{vm.trace_note}) catch return error.Failed;
     vm.trace_note = "";
     vm.failed = null;
+    _ = vm_mod.background_failures.fetchAdd(1, .monotonic);
 }

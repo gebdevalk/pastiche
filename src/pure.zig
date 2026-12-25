@@ -44,7 +44,7 @@ const Check = struct {
     culprit: []const u8 = "",
 
     fn word(c: *Check, w: *const Word) error{OutOfMemory}!bool {
-        if (w.pure) return true;
+        // a word marked pure is looked at again: what it calls may have been redefined since
         for (trusted) |t| if (c.vm.kernel.words.get(t) == w) return true;
         c.culprit = w.name;
         switch (w.impl) {
@@ -74,6 +74,8 @@ const Check = struct {
     }
 
     fn value(c: *Check, v: Value) error{OutOfMemory}!bool {
+        if (!vm_mod.descend()) return false;
+        defer vm_mod.ascend();
         switch (v) {
             .quot => |q| {
                 for (q.curried) |x| if (!try c.value(x)) return false;
