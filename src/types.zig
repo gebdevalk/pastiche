@@ -121,6 +121,8 @@ pub const Result = union(enum) {
     clash: []const u8,
     /// it has a signature, and keeps it
     declared: *const sg.Sig,
+    /// it never comes back, as one that only fails
+    diverges,
 };
 
 const Checker = struct {
@@ -428,8 +430,8 @@ const Checker = struct {
                 c.why = try std.fmt.allocPrint(c.a, "in a quotation: {s}", .{c.why});
                 return e;
             },
-            error.OutOfMemory => return e,
-            error.Unknown, error.Diverge => return,
+            error.OutOfMemory, error.Unknown => return e,
+            error.Diverge => return,
         };
         if (c.state.stack.items.len != s.out.len) {
             c.why = try std.fmt.allocPrint(c.a, "the quotation should leave {d} values, and leaves {d}", .{ s.out.len, c.state.stack.items.len });
@@ -936,8 +938,8 @@ const Checker = struct {
         };
         if (top) |x| try c.push(x);
         c.apply(q) catch |e| switch (e) {
-            error.Clash, error.OutOfMemory => return e,
-            error.Unknown, error.Diverge => return null,
+            error.Clash, error.Unknown, error.OutOfMemory => return e,
+            error.Diverge => return null,
         };
         if (alone and c.state.used != before.used) {
             c.why = "a task starts with an empty stack";
@@ -1177,6 +1179,11 @@ const Checker = struct {
                 const task = try c.popKind(.quot);
                 if (task.quot != null) _ = try c.trial(task, null, true);
             },
+            .thread => {
+                const task = try c.popKind(.quot);
+                if (task.quot != null) _ = try c.trial(task, null, true);
+                try c.push(try c.item(.num));
+            },
             .add => {
                 const x = try c.pop();
                 // a vector or a set; which one is left open if it is not known
@@ -1292,13 +1299,15 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
     .{ "over", .over },        .{ "pick", .pick },           .{ "<", .compare },
     .{ "and", .logic },        .{ "or", .logic },            .{ "not", .same_type },
     .{ "call", .call },
+    .{ "time", .call },         .{ "profile", .call },        .{ "debug", .call },
+    .{ "thread", .thread },
     .{ "curry", .curry },
     .{ "mark", .open },        .{ "mark>vec", .close },      .{ "mark>map", .close_map },
     .{ "mark>set", .close_set },
@@ -1340,6 +1349,15 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "upper", "s -- s" },       .{ "lower", "s -- s" },      .{ "replace", "s s s -- s" },
     .{ "pad-left", "s n -- s" },  .{ "pad-right", "s n -- s" },
     .{ "read-line", "-- ." },      .{ "args", "-- v" },         .{ "exit", "n --" },
+    .{ "assert", "b --" },         .{ "assert=", ". . --" },     .{ "bye", "--" },
+    .{ "define", ". . --" },       .{ "parse-name", "-- ." },    .{ "peek-name", "-- ." },
+    .{ "compile-literal", ". --" }, .{ "compile-word", ". --" }, .{ "date-time", "-- m" },
+    .{ "delete-file", "s -- ." },  .{ "make-dir", "s -- ." },    .{ "list-dir", "s -- ." },
+    .{ "env", "s -- ." },          .{ "exists?", "s -- b" },     .{ "fixed", "n n -- s" },
+    .{ "index-of", ". . -- n" },   .{ "load", "s --" },          .{ "require", "s --" },
+    .{ "poll", "-- . b" },         .{ "self", "-- n" },          .{ "parent", "-- n" },
+    .{ "send", "n . --" },         .{ "receive", "-- ." },       .{ "wait", "n --" },
+    .{ "run-program", "v -- ." },  .{ "str>num", "s -- ." },
 });
 
 /// those of `math` that are not `n -- n`
@@ -1349,6 +1367,22 @@ const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "e", "-- n" },
 });
 
+/// Is there an `any` in the signature, which lets the body go unchecked?
+pub fn hasAny(s: *const sg.Sig) bool {
+    for ([_][]const T{ s.in, s.out }) |side| for (side) |t| if (holdsAny(t)) return true;
+    return false;
+}
+
+fn holdsAny(t: T) bool {
+    return switch (t) {
+        .any => true,
+        .vec, .set, .box => |e| holdsAny(e.*),
+        .map => |kv| holdsAny(kv[0].*) or holdsAny(kv[1].*),
+        .quot => |s| hasAny(s),
+        .variable, .kind, .record => false,
+    };
+}
+
 /// Infer what `word` does to the stack. What the result points to lives in `arena`.
 pub fn infer(vm: *Vm, arena: std.mem.Allocator, word: *Word) error{OutOfMemory}!Result {
     var c: Checker = .{ .vm = vm, .a = arena };
@@ -1356,8 +1390,9 @@ pub fn infer(vm: *Vm, arena: std.mem.Allocator, word: *Word) error{OutOfMemory}!
         c.checkDeclared(word, s) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
             error.Clash => return .{ .clash = c.why },
-            // not all of it could be followed: the signature is taken at its word
-            error.Unknown, error.Diverge => {},
+            // not all of it could be followed: only `any` lets that pass
+            error.Unknown => return if (hasAny(s)) .{ .declared = s } else .{ .unknown = c.why },
+            error.Diverge => {},
         };
         return .{ .declared = s };
     }
@@ -1365,7 +1400,7 @@ pub fn infer(vm: *Vm, arena: std.mem.Allocator, word: *Word) error{OutOfMemory}!
         error.OutOfMemory => error.OutOfMemory,
         error.Clash => .{ .clash = c.why },
         error.Unknown => .{ .unknown = c.why },
-        error.Diverge => .{ .unknown = "it never comes back" },
+        error.Diverge => .diverges,
     };
     const n = c.state.used;
     const out = c.state.stack.items;

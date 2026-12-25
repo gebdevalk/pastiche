@@ -2237,7 +2237,14 @@ pub const Vm = struct {
                     try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` says {s} but the code does {s}", .{ word.name, d.text, said.written() }));
                 }
             },
-            .unknown, .declared => {},
+            .declared, .diverges => {},
+            // what cannot be followed is refused; `any` in the signature lets it through
+            .unknown => |why| {
+                if (self.def_sig) |s| if (types.hasAny(s)) return;
+                self.err_token = word.name;
+                self.type_note = try std.fmt.allocPrint(self.a, "cannot be checked: {s}; give it a signature, or one with `any`", .{why});
+                return error.TypeMismatch;
+            },
         }
     }
 };

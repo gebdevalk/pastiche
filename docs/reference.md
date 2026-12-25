@@ -228,10 +228,18 @@ A definition's types are inferred as it is made; `type name` shows them:
 
     : square dup * ;  type square          \ square ( num -- num )
 
-A definition that can never work is refused: `: bad "a" 1 + ;`. That covers struct fields,
-variants, the items of a vector when they are all of one kind, and quotations handed to
-`spawn` and `catch`. It is gradual: what cannot be followed is left unchecked, and `type`
-says why. Not checked: what boxes and maps hold, `match`, and code at the prompt.
+A definition is **refused** when it can never work, as `: bad "a" 1 + ;`, and also when the
+checker cannot follow it. That happens when a word
+
+- runs a quotation it was handed without saying what the quotation takes and leaves,
+- leaves a different number of values on different ways through it, or on each pass of a loop,
+- takes a `pick` or a field name that is computed, or reaches below an open bracket.
+
+A signature settles the first. An `any` anywhere in the signature lets the body go unchecked:
+such a word is checked while it runs, and its callers still take the signature at its word.
+
+    : twice ( '(--) -- )  q =>  q call q call ;
+    : run   ( any -- )  call ;
 
 A `( ... -- ... )` that starts a definition and holds only types is its **signature**. The body
 must do what it says, and every caller is checked against it:
@@ -251,7 +259,8 @@ must do what it says, and every caller is checked against it:
 
 A comment with other words in it, or with a letter only on the output side, stays a comment.
 Then only the numbers of values are compared, with a warning when they differ. Not yet
-checked: what a box or map holds unless a signature says it, and code at the prompt.
+checked: what a box or map holds unless a signature says it, so such a value is accepted
+wherever it goes, and code at the prompt or at the top of a file.
 
 ## Pure words
 

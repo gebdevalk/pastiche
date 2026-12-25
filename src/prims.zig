@@ -496,6 +496,7 @@ fn typeP(vm: *Vm) Error!void {
         },
         .unknown => |why| try vm.out.print("{s}: not inferred: {s}\n", .{ name, why }),
         .declared => |sig| try vm.out.print("{s} {s}\n", .{ name, sig.text }),
+        .diverges => try vm.out.print("{s}: never comes back\n", .{name}),
         .clash => |why| try vm.out.print("{s}: type mismatch: {s}\n", .{ name, why }),
     }
 }

@@ -665,7 +665,8 @@ test "if, cond and while are blocks in the code around them" {
     // they change the locals of the word they are in, and nest
     try expectOut("pos zero neg ", ": s ( x -- s ) to x cond when x 0 > => \"pos\" when x 0 = => \"zero\" else => \"neg\" end ; " ++
         "3 s print \" \" print 0 s print \" \" print -3 s print \" \" print");
-    try expectOut("9 ", ": s ( x -- s ) to x cond when x 0 > => 1 end ; 9 -1 s .");
+    // a case that leaves a value needs an `else` that leaves one too
+    try expectErr(error.TypeMismatch, ": s ( x -- s ) to x cond when x 0 > => 1 end ;");
     try expectOut("10 ", ": f ( -- n ) 0 to t 0 to n while n 5 < => n t + to t n 1+ to n end t ; f .");
     try expectOut("8 ", "1 to v while v 5 < => v 2 * to v end v .");
     // inside a quotation and brackets, where its `=>` names no inputs
@@ -712,9 +713,18 @@ test "a definition that can never work is refused" {
     try expectErr(error.TypeMismatch, ": bad 0 3 for _ => \"a\" 1 + drop end ;");
 }
 
-test "what cannot be inferred still runs" {
-    try expectOut("twice: not inferred: it runs a quotation that is not known here\n", ": twice dup call call ; type twice");
-    try expectOut("1 ", ": f if 1 2 else 1 end ; false f .");
+test "what cannot be followed is refused, unless `any` says so" {
+    for ([_][]const u8{
+        ": twice dup call call ;",
+        ": f if 1 2 else 1 end ;",
+        ": f ( n -- ) pick drop ;",
+        ": f '( call ) spawn ;",
+        ": g ( Quot -- ) call ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    try expectOut("1 ", ": f ( any -- any ) if 1 2 else 1 end ; false f .");
+    try expectOut("7 ", ": g ( any -- ) call ; '(7 .) g");
+    // at the prompt nothing is checked
+    try expectOut("1 ", "true if 1 2 else 1 end drop .");
 }
 
 
@@ -1139,7 +1149,7 @@ test "an error inside words says which called which, and what was on the stack" 
         "  in / \u{2190} inner \u{2190} outer\n  stack: 1 2",
         ": inner 0 / ; : outer inner 1 + ; 1 2 5 outer",
     );
-    try expectOutAndError("  in / \u{2190} q\n  stack: 3", ": q dup 0 = if 0 / else drop end ; 3 0 q");
+    try expectOutAndError("  in / \u{2190} q\n  stack: 3", ": q dup 0 = if 0 / end ; 3 0 q");
     // nothing to add outside a definition
     try expectOutAndError("", "1 0 /");
 }
@@ -1283,7 +1293,9 @@ test "an array holds sized numbers and never changes" {
     try expectOut("#u64[5] 9223372036854775807 ", "#u64[ 5 ] . #i64[ 9223372036854775807 ] 0 get .");
     // as long as inference can see it, in a definition
     try expectOut("2 9 ", ": f #u8[ 1 2 3 ] 1 skip ; f length . : g #u8[ 9 ] 0 get ; g .");
-    try expectOut("#u8[3] ", ": h ( n -- a ) #u8[ rot ] ; : k #u8[ 1 2 + ] ; k .");
+    try expectOut("#u8[3] ", ": k #u8[ 1 2 + ] ; k .");
+    // a bracket that reaches below itself cannot be followed
+    try expectErr(error.TypeMismatch, ": h ( n -- a ) #u8[ rot ] ;");
     try expectErr(error.OutOfRange, "#u8[ 256 ]");
     try expectErr(error.OutOfRange, "#u7[ 1 ] 0 200 assoc");
     try expectErr(error.OutOfRange, "#u8[ 200 ] #u8[ 100 ] array+");
@@ -1472,7 +1484,7 @@ test "fractions have 64-bit parts and the stacks are larger" {
     try expectOut("20000000001/2 ", "10000000000 1/2 + .");
     try expectErr(error.OutOfRange, "1 4000000000000 ratio 1 4000000000001 ratio *");
     try expectOut("20000 ", ": down ( n -- n ) dup 0 = not if 1- down 1+ end ; 20000 down .");
-    try expectOut("5000 ", ": fill 0 5000 for i => i end ; fill depth .");
+    try expectOut("5000 ", "0 5000 for i => i end depth .");
 }
 
 test "structs inside unions and structs" {
@@ -1582,7 +1594,7 @@ test "a stack comment that does not match the code is warned about" {
     try root.loadPrelude(&vm);
     // right, passing through, no comment, open counts, prose, and code that cannot be followed
     try vm.eval(": a ( x y -- z ) + ; : b ( x y -- x z ) 1 + ; : c 1 ; : d ( ... -- n ) 1 ;");
-    try vm.eval(": e ( not an effect ) 1 ; : f ( Quot -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
+    try vm.eval(": e ( not an effect ) 1 ; : f ( '(--) -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
     try testing.expectEqual(0, vm.warnings.items.len);
     try vm.eval(": h ( a -- b ) + ;");
     try testing.expectEqual(1, vm.warnings.items.len);

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 18:58</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 19:04</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -471,13 +471,22 @@ variant, stops the program, whichever variant was matched.</p>
 <p>A definition's types are inferred as it is made;
 <code>type name</code> shows them:</p>
 <pre><code>: square dup * ;  type square          \ square ( num -- num )</code></pre>
-<p>A definition that can never work is refused:
-<code>: bad "a" 1 + ;</code>. That covers struct fields, variants, the
-items of a vector when they are all of one kind, and quotations handed
-to <code>spawn</code> and <code>catch</code>. It is gradual: what cannot
-be followed is left unchecked, and <code>type</code> says why. Not
-checked: what boxes and maps hold, <code>match</code>, and code at the
-prompt.</p>
+<p>A definition is <strong>refused</strong> when it can never work, as
+<code>: bad "a" 1 + ;</code>, and also when the checker cannot follow
+it. That happens when a word</p>
+<ul>
+<li>runs a quotation it was handed without saying what the quotation
+takes and leaves,</li>
+<li>leaves a different number of values on different ways through it, or
+on each pass of a loop,</li>
+<li>takes a <code>pick</code> or a field name that is computed, or
+reaches below an open bracket.</li>
+</ul>
+<p>A signature settles the first. An <code>any</code> anywhere in the
+signature lets the body go unchecked: such a word is checked while it
+runs, and its callers still take the signature at its word.</p>
+<pre><code>: twice ( &#39;(--) -- )  q =&gt;  q call q call ;
+: run   ( any -- )  call ;</code></pre>
 <p>A <code>( ... -- ... )</code> that starts a definition and holds only
 types is its <strong>signature</strong>. The body must do what it says,
 and every caller is checked against it:</p>
@@ -528,7 +537,8 @@ and every caller is checked against it:</p>
 <p>A comment with other words in it, or with a letter only on the output
 side, stays a comment. Then only the numbers of values are compared,
 with a warning when they differ. Not yet checked: what a box or map
-holds unless a signature says it, and code at the prompt.</p>
+holds unless a signature says it, so such a value is accepted wherever
+it goes, and code at the prompt or at the top of a file.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs
