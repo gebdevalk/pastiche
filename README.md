@@ -62,7 +62,8 @@ Names are case sensitive. Single values have lowercase types (`num`, `str`); con
 `2 Shape.circle`, and `match :circle r => ... end` runs the arm for the variant.
 
 **Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a
-field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
+field and `:pitch 62 assoc` gives a changed copy. A literal may name its fields
+(`#Note{ pitch: 60 }`) and leave out those that have a default or are `any`. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
 ### Tasks

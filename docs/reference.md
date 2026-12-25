@@ -156,6 +156,17 @@ one by name.
     #Note{ 60 1/4 } .pitch .               \ 60
     #Note{ 60 1/4 } :pitch 62 assoc .      \ #Note{62 1/4}
 
+A literal gives the fields by position, or by name in any order. A field may be left out of
+a named one if it has a default or is `any`, which gets `nil`:
+
+    struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+    #Tone{ pitch: 60 } .                   \ #Tone{60 1/4 nil}
+    #Tone{ tag: :mf  pitch: 62 } .         \ #Tone{62 1/4 :mf}
+
+A default is one value, such as `1/4`, `:mf`, `"x"`, `{ }` or a constant. It is worked out
+once, when the struct is declared. Each name takes exactly one value, and names are not
+mixed with positions.
+
 A field's kind is one of:
 
 | Kind | Holds |

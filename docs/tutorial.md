@@ -486,6 +486,20 @@ n type-of .
 60 1/4 #Note{72 1/4} #Note{60 1/4} :Note
 ```
 
+A literal can name its fields instead, in any order. A field may then be left out if it has
+a default, written `= value` in the declaration, or if it is `any`, which is `nil` when not
+given. A literal is all names or all by position.
+
+```forth
+struct: Tone  pitch u7  dur ratio = 1/4  tag any ;
+#Tone{ pitch: 60 } .
+#Tone{ tag: :mf  pitch: 62  dur: 1/2 } .
+```
+
+```text
+#Tone{60 1/4 nil} #Tone{62 1/2 :mf}
+```
+
 Fields can be sized, as in Zig: `u7` holds 0 to 127, and a number that does not fit is
 refused when it is stored. `is` tests whether a value is of a type, or fits it.
 

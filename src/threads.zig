@@ -118,7 +118,7 @@ const Copier = struct {
         if (c.known(records.Type, t)) |p| return p;
         // one the receiver already declares the same way is that one
         if (c.to) |v| if (v.structs.get(t.name)) |have| {
-            if (have.same(t)) return have;
+            if (have.same(t) and t.defaults.len == 0) return have;
         };
         const fields = try c.a.alloc([]const u8, t.fields.len);
         for (fields, t.fields) |*f, x| f.* = try c.name(x);
@@ -127,6 +127,9 @@ const Copier = struct {
         const out = try c.a.create(records.Type);
         out.* = .{ .of = of, .name = try c.a.dupe(u8, t.name), .fields = fields, .kinds = try c.a.dupe(records.FieldKind, t.kinds), .is_union = t.is_union };
         try c.note(t, out);
+        const defaults = try c.a.alloc(?Value, t.defaults.len);
+        for (defaults, t.defaults) |*d, x| d.* = if (x) |y| try c.value(y) else null;
+        out.defaults = defaults;
         return out;
     }
 
