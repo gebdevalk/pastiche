@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:32</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:50</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -570,6 +570,13 @@ checks them.</p>
 A struct that is returned, stored, printed or compared is built as ever,
 and the word that does it is interpreted. So is one that hands a struct
 to a word with names of its own.</p>
+<p>Buffers are compiled too: <code>get</code>, <code>set!</code>,
+<code>length</code> and <code>n buffer u8</code>, on a buffer made in
+the word or given to it, and <code>get</code> and <code>length</code> on
+an array. When such a word gives up, what it wrote is put back before
+the interpreter starts over. A word that hands a buffer to one with
+names of its own is interpreted, as are <code>fill!</code>, buffer
+literals and buffers named outside a definition.</p>
 <p>A chain of vector words runs as one loop that builds no vector,
 however long it is and however it is split into words:</p>
 <pre><code>: doubled  &#39;(2 *) map ;

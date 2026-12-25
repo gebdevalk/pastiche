@@ -1764,3 +1764,21 @@ test "r64 holds a ratio whose parts fit in 32 bits, r128 any" {
     try expectErr(error.OutOfRange, "struct D d r64 ; #D{ 1/2 } drop #D{ 1/2147483648 }");
 }
 
+test "buffers are read and written by machine code, to the same results and errors" {
+    try expectOut("348513 ",
+        \\: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < => b j 1 set! j i + to j end end end c ;
+        \\5000000 work .
+    );
+    // a word that gives up has not written: the interpreter does it once, from the start
+    try expectOut("*u8[11 21 31] ",
+        \\: inc ( Buffer -- ) to b 0 b length for i => b i b i get 1 + set! end ;
+        \\*u8[ 10 20 30 ] to g g inc g .
+    );
+    // given up deep down, after it had written
+    try expectOut("30000 *u8[1] ",
+        \\: down ( num -- num ) dup 0 = not if 1 - down 1 + end ;
+        \\: go ( Buffer -- num ) to b b 0 b 0 get 1 + set! 30000 down ;
+        \\*u8[ 0 ] to g g go . g .
+    );
+}
+

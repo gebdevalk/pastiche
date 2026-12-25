@@ -25,6 +25,7 @@ const types = @import("types.zig");
 const coverage = @import("coverage.zig");
 
 const records = vm_mod.records;
+const arrays = @import("arrays.zig");
 const rational = @import("rational.zig");
 const Vm = vm_mod.Vm;
 const Word = vm_mod.Word;
@@ -133,6 +134,8 @@ pub const Unit = struct {
     /// which arguments are vectors, unpacked for the code, and what those hold
     vecs: u64,
     vec_flags: Kinds,
+    /// those of them that are buffers or arrays, and of what
+    mems: [max_slots]u8,
     /// how many calls deep it may go
     depth: u32,
     deps: []const Dep,
@@ -207,6 +210,16 @@ pub fn call(vm: *Vm, w: *Word) bool {
             slots[unit.nin + ncells] = raw(v.box.*, tyAt(unit.cells, ncells)) orelse return false;
             held[ncells] = v.box;
             ncells += 1;
+        } else if (unit.mems[i] != 0) {
+            const x = switch (v) {
+                .array, .buffer => |x| x,
+                else => return false,
+            };
+            if (memCode(x.elem, v == .buffer) != unit.mems[i]) return false;
+            slots[i] = 0;
+            slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(x.items().ptr));
+            slots[vec_at + 2 * nvec + 1] = @intCast(x.len);
+            nvec += 1;
         } else if (unit.vecs >> @intCast(i) & 1 != 0) {
             if (v != .vec) return false;
             const holds = tyAt(unit.vec_flags, i);
@@ -220,7 +233,9 @@ pub fn call(vm: *Vm, w: *Word) bool {
         } else slots[i] = raw(v, tyAt(unit.in, i)) orelse return false;
     }
     const depth = @min(unit.depth, vm.frames.capacity - vm.frames.items.len);
-    if (unit.enter(slots.ptr, slots.ptr + stack_len, depth, unit.entry) != 0) {
+    const gave_up = unit.enter(slots.ptr, slots.ptr + stack_len, depth, unit.entry) != 0;
+    settle(!gave_up);
+    if (gave_up) {
         // not tried again: a word that gives up deep down would do so over and over
         w.jit = .{ .never = code };
         return false;
@@ -288,6 +303,62 @@ fn plainSum(vm: *Vm, code: *const Code) bool {
     return w.impl == .prim and (vm.kernel.words.get("+") == w or vm.kernel.words.get("*") == w);
 }
 
+// ---- buffers ----
+
+/// What a buffer from outside held where native code wrote, to put back if it gives up.
+const Undo = struct { at: [*]u8, width: u8, old: [8]u8 };
+threadlocal var undo: std.ArrayList(Undo) = .empty;
+/// the buffers native code made: none outlives the run that made it
+threadlocal var scratch: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+threadlocal var scratch_used: usize = 0;
+/// writes to remember, and bytes of buffers to hold, before the interpreter takes over
+const max_undo = 1 << 20;
+const max_scratch = 1 << 28;
+
+/// After a run: put back what was written if it did not finish, and give up its buffers.
+fn settle(finished: bool) void {
+    if (undo.items.len != 0) {
+        if (!finished) {
+            var i = undo.items.len;
+            while (i > 0) {
+                i -= 1;
+                const u = undo.items[i];
+                @memcpy(u.at[0..u.width], u.old[0..u.width]);
+            }
+        }
+        undo.clearAndFree(std.heap.page_allocator);
+    }
+    if (scratch_used != 0) {
+        _ = scratch.reset(.free_all);
+        scratch_used = 0;
+    }
+}
+
+fn remember(at: [*]u8, width: u64) callconv(.c) u64 {
+    if (undo.items.len == max_undo) return 1;
+    var u: Undo = .{ .at = at, .width = @intCast(width), .old = undefined };
+    @memcpy(u.old[0..u.width], at[0..u.width]);
+    undo.append(std.heap.page_allocator, u) catch return 1;
+    return 0;
+}
+
+/// `len` zeros of `width` bytes: their address and number go to `out`.
+fn allocate(len: i64, width: u64, out: *[2]i64) callconv(.c) u64 {
+    if (len < 0 or len > max_scratch) return 1;
+    const size = @as(u64, @intCast(len)) * width;
+    if (size > max_scratch - scratch_used) return 1;
+    const bytes = scratch.allocator().alignedAlloc(u8, .@"8", @max(size, 1)) catch return 1;
+    scratch_used += bytes.len;
+    @memset(bytes, 0);
+    out.* = .{ @bitCast(@intFromPtr(bytes.ptr)), len };
+    return 0;
+}
+
+/// An argument that is a buffer or an array, as a unit remembers it; 0 is neither.
+fn memCode(elem: records.FieldKind, mutable: bool) u8 {
+    return (@as(u8, @intFromEnum(elem)) + 1) << 1 | @intFromBool(mutable);
+}
+
 // ---- words that walk a vector ----
 
 /// The compiled form of a quotation that takes `nin` values and leaves one.
@@ -337,8 +408,9 @@ const Each = struct {
     /// Run it on what has been put in the first slots; null if it gave up.
     fn run(e: Each) ?i64 {
         for (e.captured, e.given..) |v, i| e.slots[i] = raw(v, tyOf(v).?).?;
-        if (e.unit.enter(e.slots.ptr, e.slots.ptr + stack_len, e.unit.depth, e.unit.entry) != 0) return null;
-        return e.slots[0];
+        const gave_up = e.unit.enter(e.slots.ptr, e.slots.ptr + stack_len, e.unit.depth, e.unit.entry) != 0;
+        settle(!gave_up);
+        return if (gave_up) null else e.slots[0];
     }
 
     fn ty(e: Each) Ty {
@@ -544,7 +616,9 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     @memset(outer[n + m ..][0..n], 0);
     const first = c.jobs.items[0];
     const run: Trampoline = @ptrCast(memory.ptr);
-    if (run(slots.ptr, slots.ptr + stack_len, c.deepest(), memory.ptr + first.at) != 0) return false;
+    const gave_up = run(slots.ptr, slots.ptr + stack_len, c.deepest(), memory.ptr + first.at) != 0;
+    settle(!gave_up);
+    if (gave_up) return false;
 
     const nout = first.nout.?;
     if (base + nout > stack.capacity) return false;
@@ -581,7 +655,7 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },  .{ "-", .sub },      .{ "*", .mul },    .{ "/", .div },
     .{ "mod", .mod }, .{ "=", .eq },      .{ "<", .lt },     .{ "and", .@"and" },
@@ -589,6 +663,7 @@ const prim_names = [_]struct { []const u8, Prim }{
     .{ "swap", .swap }, .{ "over", .over },   .{ "@", .fetch },  .{ "!", .store },
     .{ "curry", .curry }, .{ "length", .length },
     .{ "mark", .mark }, .{ "mark>one", .one }, .{ "mark>struct", .build }, .{ "ratio", .ratio },
+    .{ "get", .get }, .{ "set!", .set }, .{ "new-buffer", .new },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -629,7 +704,11 @@ const Stage = struct { filter: bool, quote: Quote };
 /// A struct not built: its fields, each in a local.
 const Built = struct { type: *const records.Type, fields: []const Cap };
 /// `spec` is what a struct literal says of itself, which `mark>struct` reads.
-const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built };
+/// A buffer or an array: locals with the address of its items and how many. `outside` is
+/// one that was there before the run, whose writes are remembered.
+const Mem = struct { elem: records.FieldKind, ptr: u32, len: u32, mutable: bool, outside: bool };
+/// `elem` is the kind written after `buffer`, which `new-buffer` reads.
+const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem };
 
 /// What the code called from outside has that a word it calls has not: boxes, and for a
 /// block, names that live on after it.
@@ -647,6 +726,7 @@ const Root = struct {
     nvec: u32 = 0,
     vecs: u64 = 0,
     vec_flags: Kinds = 0,
+    mems: [max_slots]u8 = @splat(0),
 };
 
 const Boxes = [max_slots]u8;
@@ -870,11 +950,16 @@ const Compiler = struct {
             try c.bytes(&.{ 0x48, 0xc7, 0xc1, 1, 0, 0, 0 });
         }
         try c.slot(&.{ 0x4c, 0x8d, 0x83 }, d); // lea r8, [rbx+d]
+        try c.callZig(switch (op) {
+            inline else => |tag| @intFromPtr(exact(tag)),
+        });
+    }
+
+    /// Call a function of ours whose arguments are in place, and give up if it says so.
+    fn callZig(c: *Compiler, address: usize) Failed!void {
         // the machine stack, set as Zig expects it
         try c.bytes(&.{ 0x49, 0x89, 0xe7, 0x48, 0x83, 0xe4, 0xf0 }); // mov r15, rsp; and rsp, -16
-        try c.constant(@bitCast(@as(u64, @intFromPtr(switch (op) {
-            inline else => |tag| exact(tag),
-        }))));
+        try c.constant(@bitCast(@as(u64, address)));
         try c.bytes(&.{ 0xff, 0xd0, 0x4c, 0x89, 0xfc, 0x48, 0x85, 0xc0 }); // call rax; mov rsp, r15; test rax, rax
         try c.bail(&.{ 0x0f, 0x85 }); // jnz
     }
@@ -1075,9 +1160,17 @@ const Compiler = struct {
                 try c.pushObject(b, .{ .quote = .{ .code = q.code, .caps = caps } });
             },
             .length => {
-                const s = try c.popStream(b);
+                const x = try pop(b);
+                if (c.mem(x.box)) |m| {
+                    try c.loadLocal(m.len);
+                    return c.store(try push(b, .num));
+                }
+                const s = c.stream(x.box) orelse return error.No;
                 try c.loop(b, s, null);
             },
+            .get => try c.getItem(b),
+            .set => try c.setItem(b),
+            .new => try c.newBuffer(b),
             .over => {
                 const y = try pop(b);
                 const x = try pop(b);
@@ -1122,6 +1215,145 @@ const Compiler = struct {
         if (p == .mod) try c.bytes(&.{ 0x48, 0x89, 0xd0 }); // mov rax, rdx
         c.patch(done, c.out.items.len);
         try c.store(try push(b, .num));
+    }
+
+    // ---- buffers ----
+
+    fn mem(c: *const Compiler, ref: u8) ?Mem {
+        if (ref < first_object) return null;
+        return switch (c.objects.items[ref - first_object]) {
+            .mem => |m| m,
+            else => null,
+        };
+    }
+
+    fn popMem(c: *Compiler, b: *Body) Failed!Mem {
+        return c.mem((try pop(b)).box) orelse error.No;
+    }
+
+    /// Leave the index in rax, having given up unless the buffer has such an item.
+    fn bounded(c: *Compiler, m: Mem, i: u32) Failed!void {
+        try c.load(i);
+        try c.slot(&.{ 0x48, 0x3b, 0x84, 0x24 }, m.len); // cmp rax, len
+        try c.bail(&.{ 0x0f, 0x83 }); // jae: and so is one below 0
+    }
+
+    fn getItem(c: *Compiler, b: *Body) Failed!void {
+        const i = try popNum(b);
+        const m = try c.popMem(b);
+        try c.bounded(m, i);
+        try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, m.ptr); // mov rcx, ptr
+        try c.bytes(switch (m.elem) {
+            .i8 => &.{ 0x48, 0x0f, 0xbe, 0x04, 0x01 },
+            .u4, .u7, .u8 => &.{ 0x0f, 0xb6, 0x04, 0x01 },
+            .i16 => &.{ 0x48, 0x0f, 0xbf, 0x04, 0x41 },
+            .u16 => &.{ 0x0f, 0xb7, 0x04, 0x41 },
+            .i32 => &.{ 0x48, 0x63, 0x04, 0x81 },
+            .u32 => &.{ 0x8b, 0x04, 0x81 },
+            .i64, .u64, .f64 => &.{ 0x48, 0x8b, 0x04, 0xc1 },
+            // cvtss2sd xmm0; movq rax, xmm0
+            .f32 => &.{ 0xf3, 0x0f, 0x5a, 0x04, 0x81, 0x66, 0x48, 0x0f, 0x7e, 0xc0 },
+            else => return error.No,
+        });
+        try c.store(try push(b, if (m.elem == .f32 or m.elem == .f64) .float else .num));
+    }
+
+    fn setItem(c: *Compiler, b: *Body) Failed!void {
+        const x = try popValue(b);
+        const i = try popNum(b);
+        const m = try c.popMem(b);
+        if (!m.mutable) return error.No;
+        const width = arrays.Array.width(m.elem);
+        // [rcx + rax * width]
+        const sib: u8 = switch (width) {
+            1 => 0x01,
+            2 => 0x41,
+            4 => 0x81,
+            else => 0xc1,
+        };
+        if (m.outside) {
+            try c.bounded(m, i);
+            try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, m.ptr);
+            try c.bytes(&.{ 0x48, 0x8d, 0x3c, sib }); // lea rdi
+            try c.bytes(&.{ 0xbe, @intCast(width), 0, 0, 0 }); // mov esi, width
+            try c.callZig(@intFromPtr(&remember));
+        }
+        try c.load(x.d);
+        if (m.elem == .f32) {
+            if (x.ty != .float) return error.No;
+            // finite and too large is out of range: compare without the signs
+            const largest: u64 = @as(u64, @bitCast(@as(f64, std.math.floatMax(f32)))) << 1;
+            try c.bytes(&.{ 0x48, 0x89, 0xc1, 0x48, 0xd1, 0xe1, 0x48, 0xba }); // mov rcx, rax; shl rcx; mov rdx,
+            try c.word(largest);
+            try c.bytes(&.{ 0x48, 0x39, 0xd1 }); // cmp rcx, rdx
+            const fits = try c.jump(&.{ 0x0f, 0x86 }); // jbe
+            try c.bytes(&.{ 0x48, 0xba });
+            try c.word(@as(u64, @bitCast(std.math.inf(f64))) << 1);
+            try c.bytes(&.{ 0x48, 0x39, 0xd1 });
+            try c.bail(&.{ 0x0f, 0x82 }); // jb
+            c.patch(fits, c.out.items.len);
+        } else try c.check(m.elem, x.ty);
+        try c.bytes(&.{ 0x48, 0x89, 0xc2 }); // mov rdx, rax
+        try c.bounded(m, i);
+        try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, m.ptr);
+        if (m.elem == .f32) {
+            // movq xmm0, rdx; cvtsd2ss; movss
+            try c.bytes(&.{ 0x66, 0x48, 0x0f, 0x6e, 0xc2, 0xf2, 0x0f, 0x5a, 0xc0, 0xf3, 0x0f, 0x11, 0x04, 0x81 });
+            return;
+        }
+        try c.bytes(switch (width) {
+            1 => &.{0x88},
+            2 => &.{ 0x66, 0x89 },
+            4 => &.{0x89},
+            else => &.{ 0x48, 0x89 },
+        });
+        try c.bytes(&.{ 0x14, sib });
+    }
+
+    fn word(c: *Compiler, x: u64) Failed!void {
+        var buf: [8]u8 = undefined;
+        std.mem.writeInt(u64, &buf, x, .little);
+        try c.bytes(&buf);
+    }
+
+    fn newBuffer(c: *Compiler, b: *Body) Failed!void {
+        const kind = try pop(b);
+        if (kind.box < first_object) return error.No;
+        const elem = switch (c.objects.items[kind.box - first_object]) {
+            .elem => |e| e,
+            else => return error.No,
+        };
+        const n = try popNum(b);
+        const at = try hidden(b);
+        const len = try hidden(b);
+        try c.slot(&.{ 0x48, 0x8b, 0xbb }, n); // mov rdi, n
+        try c.bytes(&.{ 0xbe, @intCast(arrays.Array.width(elem)), 0, 0, 0 }); // mov esi, width
+        try c.slot(&.{ 0x48, 0x8d, 0x94, 0x24 }, at); // lea rdx, [rsp+at]
+        try c.callZig(@intFromPtr(&allocate));
+        try c.pushObject(b, .{ .mem = .{ .elem = elem, .ptr = at, .len = len, .mutable = true, .outside = false } });
+    }
+
+    /// A name given a buffer holds its address: the same buffer, not a copy of it.
+    fn setMem(c: *Compiler, b: *Body, k: u32, m: Mem) Failed!void {
+        if (b.root != null and b.root.?.region) return error.No;
+        const bit = @as(u32, 1) << @intCast(k);
+        if (b.local_known & bit == 0) {
+            b.local_known |= bit;
+            var own = m;
+            own.ptr = try hidden(b);
+            own.len = try hidden(b);
+            b.local_box[k] = try c.object(.{ .mem = own });
+        }
+        const own = c.mem(b.local_box[k]) orelse return error.No;
+        if (own.elem != m.elem or own.mutable != m.mutable or own.outside != m.outside) return error.No;
+        // what the stack still holds of this name must not change under it
+        const now = b.now.?;
+        for (now.boxes[0..now.depth]) |ref| if (ref == b.local_box[k]) return error.No;
+        try c.loadLocal(m.ptr);
+        try c.storeLocal(own.ptr);
+        try c.loadLocal(m.len);
+        try c.storeLocal(own.len);
+        b.now.?.set |= bit;
     }
 
     // ---- structs ----
@@ -1301,7 +1533,7 @@ const Compiler = struct {
         if (w.impl != .code) return false;
         const now = b.now.?;
         const holds = for (now.boxes[0..now.depth]) |ref| {
-            if (c.built(ref) != null) break true;
+            if (c.built(ref) != null or c.mem(ref) != null) break true;
         } else false;
         const chain = c.walks(w.impl.code, 0);
         if (!holds and !chain) return false;
@@ -1312,10 +1544,11 @@ const Compiler = struct {
         const s = b.now.?;
         if (s.depth < n) return true;
         for (s.boxes[s.depth - n .. s.depth]) |ref| {
-            if (c.built(ref) != null) return true;
+            if (c.built(ref) != null or c.mem(ref) != null) return true;
             if (ref != 0 and chain) return true;
         }
-        return chain and !c.consumes(w.impl.code, 0);
+        // one with names of its own cannot be put in place, so is called
+        return chain and w.impl.code.nslots == 0 and !c.consumes(w.impl.code, 0);
     }
 
     fn walk(c: *Compiler, b: *Body, kind: Bulk) Failed!void {
@@ -1560,6 +1793,7 @@ const Compiler = struct {
                 try c.constant(raw(v, ty).?);
                 try c.store(try push(b, ty));
             },
+            .kw => |k| try c.pushObject(b, .{ .elem = arrays.elementKind(k) orelse return error.No }),
             // what a struct literal says of itself
             .record => |r| try c.pushObject(b, .{ .spec = r }),
             .quot => |q| {
@@ -1688,8 +1922,13 @@ const Compiler = struct {
             for (0..nin) |i| {
                 if (r.vecs >> @intCast(i) & 1 == 0) continue;
                 const at = nlocals + r.ncells + 2 * nvec;
-                const ty = tyAt(r.vec_flags, i);
-                b.now.?.boxes[i] = try c.object(.{ .stream = .{ .source = .{ .array = .{ .ptr = at, .len = at + 1, .ty = ty } }, .stages = &.{} } });
+                if (r.mems[i] != 0) {
+                    const elem: records.FieldKind = @enumFromInt((r.mems[i] >> 1) - 1);
+                    b.now.?.boxes[i] = try c.object(.{ .mem = .{ .elem = elem, .ptr = at, .len = at + 1, .mutable = r.mems[i] & 1 != 0, .outside = true } });
+                } else {
+                    const ty = tyAt(r.vec_flags, i);
+                    b.now.?.boxes[i] = try c.object(.{ .stream = .{ .source = .{ .array = .{ .ptr = at, .len = at + 1, .ty = ty } }, .stages = &.{} } });
+                }
                 nvec += 1;
             }
         }
@@ -1754,6 +1993,10 @@ const Compiler = struct {
                 .local_set => |to| {
                     const k = try local(&b, to);
                     const v = try pop(&b);
+                    if (c.mem(v.box)) |m| {
+                        try c.setMem(&b, k, m);
+                        continue;
+                    }
                     if (c.built(v.box)) |r| {
                         try c.setStruct(&b, k, r);
                         continue;
@@ -1946,6 +2189,7 @@ const Compiler = struct {
             .out = first.out,
             .vecs = 0,
             .vec_flags = 0,
+            .mems = @splat(0),
             .depth = c.deepest(),
             // kept where the collector looks, so that a body compiled is not given to another
             .deps = try vm.a.dupe(Dep, c.deps.items),
@@ -2007,6 +2251,11 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
             if (x.len != 0) root.vec_flags = with(root.vec_flags, i, tyOf(x.get(0)) orelse return null);
             root.nvec += 1;
         },
+        .array, .buffer => |x| {
+            root.vecs |= @as(u64, 1) << @intCast(i);
+            root.mems[i] = memCode(x.elem, v == .buffer);
+            root.nvec += 1;
+        },
         .box => |box| {
             boxes |= @as(u64, 1) << @intCast(i);
             root.cell_flags = with(root.cell_flags, root.ncells, tyOf(box.*) orelse return null);
@@ -2022,5 +2271,6 @@ fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
     const made = try c.unit(boxes, root.cell_flags) orelse return null;
     made.vecs = root.vecs;
     made.vec_flags = root.vec_flags;
+    made.mems = root.mems;
     return made;
 }

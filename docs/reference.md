@@ -288,6 +288,12 @@ This holds inside a definition, for fields that are numbers or flags. A struct t
 returned, stored, printed or compared is built as ever, and the word that does it is
 interpreted. So is one that hands a struct to a word with names of its own.
 
+Buffers are compiled too: `get`, `set!`, `length` and `n buffer u8`, on a buffer made in the
+word or given to it, and `get` and `length` on an array. When such a word gives up, what it
+wrote is put back before the interpreter starts over. A word that hands a buffer to one with
+names of its own is interpreted, as are `fill!`, buffer literals and buffers named outside a
+definition.
+
 A chain of vector words runs as one loop that builds no vector, however long it is and
 however it is split into words:
 
