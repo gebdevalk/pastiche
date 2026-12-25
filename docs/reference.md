@@ -50,7 +50,8 @@ In collection words the collection lies deepest: `( vec i x -- vec' )`.
 
 ### Sets
 
-A set's members are what may be a map's key: numbers, bools, strings and keywords. Like
+A set's members are what may be a map's key: numbers, bools, strings, keywords and vectors
+of these, as in `#{ [ 0 4 7 ] [ 2 5 9 ] }` or `{ [ 0 4 7 ] "C" }`. Like
 vectors and maps it never changes: each word gives a new one.
 
 | Word | |

@@ -1,6 +1,6 @@
 //! Sets: values with no order, each at most once, never changed. A set is a map from its
 //! members, so it shares most of its memory with the set it was made from. Members are
-//! what may be a map's key: numbers, bools, strings and keywords.
+//! what may be a map's key: numbers, bools, strings, keywords and vectors of these.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;

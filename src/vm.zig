@@ -87,7 +87,8 @@ fn hashInt(i: i64) u32 {
     return @truncate(std.hash.Wyhash.hash(1, std.mem.asBytes(&i)));
 }
 
-/// Map keys are numbers, bools, strings and keywords. Equal numbers hash alike: a whole
+/// Map keys are numbers, bools, strings, keywords and vectors of these, which never
+/// change. Equal numbers hash alike: a whole
 /// one as its int, any other as its decimal. A keyword hashes by its name, so the order
 /// of a map's entries is the same from one run to the next.
 pub const KeyContext = struct {
@@ -99,6 +100,12 @@ pub const KeyContext = struct {
             .boolean => |b| if (b) 0x9e3779b1 else 0x85ebca6b,
             .str => |s| @truncate(std.hash.Wyhash.hash(2, s)),
             .kw => |s| @truncate(std.hash.Wyhash.hash(3, s)),
+            // from its items, in order, so that equal vectors hash alike
+            .vec => |v| blk: {
+                var h: u32 = hashInt(@intCast(v.len));
+                for (0..v.len) |i| h = std.math.rotl(u32, h, 5) *% 0x9e3779b1 ^ hash(v.get(i));
+                break :blk h;
+            },
             else => 0,
         };
     }
@@ -111,6 +118,10 @@ pub const Map = @import("pmap.zig").PMap(Value, Value, KeyContext);
 pub fn isKey(v: Value) bool {
     return switch (v) {
         .int, .rat, .float, .boolean, .str, .kw => true,
+        // not one that holds something that could change, or that has no hash
+        .vec => |x| for (0..x.len) |i| {
+            if (!isKey(x.get(i))) break false;
+        } else true,
         else => false,
     };
 }
