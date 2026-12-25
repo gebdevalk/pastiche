@@ -502,16 +502,18 @@ struct: Key  pitch u7  vel u7 ;
 
 ## Tagged unions and match
 
-A union is one of several variants, each with a value or with none. `match` runs the
-quotation for the variant, which gets the value. Every variant needs one, or give `:else`.
+A union is one of several variants, each with a value or with none. `match ... end` runs
+the arm for the variant. An arm starts `:variant =>` and has the variant's value on the
+stack, or `:variant name =>` to name it. Every variant needs an arm, or give `else =>`.
 
 ```forth
 union: Event  note num  chord Vec  rest ;
 : describe ( event -- )
-    { :note  '( "note " print . )
-      :chord '( "chord " print . )
-      :rest  '( "rest " print ) }
-    match cr ;
+    match
+        :note n  => "note " print n .
+        :chord   => "chord " print .
+        :rest    => "rest " print
+    end cr ;
 60 Event.note describe
 [ 60 64 67 ] Event.chord describe
 Event.rest describe

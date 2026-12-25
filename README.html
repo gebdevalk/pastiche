@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 15:29</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 15:46</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -139,7 +139,8 @@ lists, as <code>'[ ]</code> or <code>( )</code>.</p>
 a capital (<code>Vec</code>, <code>Note</code>).</p>
 <p><strong>Tagged unions</strong> are one of several variants:
 <code>union: Shape circle num none ;</code>,
-<code>2 Shape.circle</code>, and <code>match</code> picks a quotation by
+<code>2 Shape.circle</code>, and
+<code>match :circle r =&gt; ... end</code> runs the arm for the
 variant.</p>
 <p><strong>Structs</strong> have named fields of a declared kind
 (<code>num bool str kw Vec Map Set Array error any</code>).
