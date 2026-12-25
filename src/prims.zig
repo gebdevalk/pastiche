@@ -7,6 +7,7 @@ const vm_mod = @import("vm.zig");
 const edit = @import("edit.zig");
 const basics = @import("basics.zig");
 const threads = @import("threads.zig");
+const sets = @import("sets.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -97,6 +98,7 @@ const table = [_]Entry{
     .{ "kw>str", kwToStr },
     .{ "str-loose", strLoose },
     .{ "type-of", typeOf },
+    .{ "is-type?", isTypeP },
     // maps: they never change
     .{ ">map", toMap },
     .{ "at", at },
@@ -148,6 +150,7 @@ const immediates = [_]Entry{
     .{ "[", openVec },
     .{ "]", closeVec },
     .{ "{", openMap },
+    .{ "#{", openSet },
     .{ "}", closeCurly },
     .{ "struct:", structP },
     .{ "union:", unionP },
@@ -161,6 +164,7 @@ const immediates = [_]Entry{
     .{ "::", colonColonP },
     .{ ";", semicolonP },
     .{ "to", localP },
+    .{ "is", isP },
     .{ "'(", openQuoteP },
     .{ "'[", openDataP },
     .{ ")", closeQuoteP },
@@ -181,32 +185,51 @@ fn closeVec(vm: *Vm) Error!void {
 fn openMap(vm: *Vm) Error!void {
     try vm.openBrace(.map);
 }
+fn openSet(vm: *Vm) Error!void {
+    try vm.openBrace(.set);
+}
 fn closeCurly(vm: *Vm) Error!void {
     try vm.closeBrace(true);
 }
 /// the `:Name` after `struct:` or `union:`, without its colon
 fn typeWritten(vm: *Vm) Error![]const u8 {
     const written = try vm.nextWordToken();
-    if (written.len < 2 or written[0] != ':' or !std.ascii.isUpper(written[1])) {
-        vm.err_token = "a type is written :Name, as in struct: :Note";
+    if (!std.ascii.isUpper(written[0])) {
+        vm.err_token = "a type of your own has a capital, as in struct: Note";
         return error.Syntax;
     }
-    // the built-in kinds' names are taken: `type-of` gives them
-    for (std.enums.values(vm_mod.records.FieldKind)) |k| {
-        if (std.mem.eql(u8, vm_mod.records.typeName(k), written[1..])) return error.Syntax;
+    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box" }) |taken| {
+        if (std.mem.eql(u8, taken, written)) return error.Syntax;
     }
-    for ([_][]const u8{ "Box", "Record", "Word", "Quot", "Nil", "Int", "Rat", "Float", "Ok", "None" }) |taken| {
-        if (std.mem.eql(u8, taken, written[1..])) return error.Syntax;
-    }
-    return vm.a.dupe(u8, written[1..]);
+    return vm.a.dupe(u8, written);
 }
 fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
-    const records = vm_mod.records;
-    return for (std.enums.values(records.FieldKind)) |k| {
-        if (k != .none and written.len > 1 and written[0] == ':' and std.mem.eql(u8, records.typeName(k), written[1..])) break k;
+    return for (std.enums.values(vm_mod.records.FieldKind)) |k| {
+        if (k != .none and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;
     } else null;
 }
-/// `union: :Name  variant :Kind  bare ... ;`: declare a tagged union, and the word
+/// `is name`: compiled to a test of the value's type
+fn isP(vm: *Vm) Error!void {
+    const name = try vm.nextWordToken();
+    vm.err_token = name;
+    const known = kindWritten(name) != null or vm.structs.contains(name) or
+        for ([_][]const u8{ "word", "nil", "ok" }) |other| {
+            if (std.mem.eql(u8, other, name)) break true;
+        } else false;
+    if (!known) return error.UnknownWord;
+    try vm.emit(.{ .push = .{ .kw = try vm.intern(name) } });
+    try vm.emit(.{ .call = vm.kernel.words.get("is-type?").? });
+}
+/// ( x kw -- ? )  what `is name` runs
+fn isTypeP(vm: *Vm) Error!void {
+    const name = switch (try vm.pop()) {
+        .kw => |k| k,
+        else => return error.TypeMismatch,
+    };
+    const v = try vm.pop();
+    try vm.push(.{ .boolean = if (kindWritten(name)) |k| k.admits(v) else std.mem.eql(u8, name, typeOfName(v)) });
+}
+/// `union: Name  variant kind  bare ... ;`: declare a tagged union, and the word
 /// `Name.variant` that makes each one
 fn unionP(vm: *Vm) Error!void {
     const records = vm_mod.records;
@@ -218,14 +241,14 @@ fn unionP(vm: *Vm) Error!void {
     var word = try vm.nextWordToken();
     while (!std.mem.eql(u8, word, ";")) {
         vm.err_token = word;
-        if (word[0] == ':') return error.Syntax;
+        // a kind here would be read as the last variant's
+        if (word[0] == ':' or kindWritten(word) != null) return error.Syntax;
         const variant = try vm.intern(word);
         for (fields.items) |f| if (f.ptr == variant.ptr) return error.Syntax;
         try fields.append(vm.a, variant);
         word = try vm.nextWordToken();
-        if (word.len > 1 and word[0] == ':') {
-            vm.err_token = word;
-            try kinds.append(vm.a, kindWritten(word) orelse return error.UnknownWord);
+        if (kindWritten(word)) |kind| {
+            try kinds.append(vm.a, kind);
             word = try vm.nextWordToken();
         } else try kinds.append(vm.a, .none);
     }
@@ -254,7 +277,7 @@ fn variantP(vm: *Vm) Error!void {
     const kind = of.type.kinds[of.tag];
     if (kind == .none) return vm.push(.{ .record = of });
     const x = try vm.pop();
-    if (!kind.admits(x)) return error.TypeMismatch;
+    try kind.check(x);
     const r = try vm.a.create(vm_mod.records.Record);
     r.* = .{ .type = of.type, .values = try vm.a.dupe(Value, &.{x}), .tag = of.tag };
     try vm.push(.{ .record = r });
@@ -290,7 +313,7 @@ fn matchP(vm: *Vm) Error!void {
     } else try vm.push(x);
     try vm.callClosure(arm.quot);
 }
-/// `struct: :Name  field :Kind ... ;`: declare a struct, and `.field` for each field
+/// `struct: Name  field kind ... ;`: declare a struct, and `.field` for each field
 fn structP(vm: *Vm) Error!void {
     const records = vm_mod.records;
     if (vm.builders.items.len != 0) return error.Syntax;
@@ -402,6 +425,7 @@ pub fn register(vm: *Vm) !void {
     for (table) |e| try vm.defPrim(e[0], e[1]);
     for (basics.entries) |e| try vm.defPrim(e[0], e[1]);
     for (threads.entries) |e| try vm.defPrim(e[0], e[1]);
+    for (sets.words) |e| try vm.defPrim(e[0], e[1]);
     try vm.defPrim("gc", gcP);
     try vm.defPrim("mem", memP);
     try @import("math.zig").register(vm);
@@ -744,12 +768,12 @@ fn curry(vm: *Vm) Error!void {
 
 // --------------------------------------------------------------- strings --
 
-/// ( seq -- n )  string, vector or map
+/// ( seq -- n )  string, vector, map or set
 fn length(vm: *Vm) Error!void {
     const n: usize = switch (try vm.pop()) {
         .str => |s| s.len,
         .vec => |v| v.len,
-        .map => |m| m.count,
+        .map, .set => |m| m.count,
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = @intCast(n) });
@@ -931,8 +955,11 @@ fn skipP(vm: *Vm) Error!void {
 /// ( vec x -- vec' )
 fn conj(vm: *Vm) Error!void {
     const x = try vm.pop();
-    const v = try popVec(vm);
-    try vm.push(try vecValue(vm, try v.push(vm.a, x)));
+    switch (try vm.pop()) {
+        .vec => |v| try vm.push(try vecValue(vm, try v.push(vm.a, x))),
+        .set => |s| try vm.push(try sets.value(vm, try sets.with(vm, s.*, x))),
+        else => return error.TypeMismatch,
+    }
 }
 /// ( vec -- vec' x )
 fn popLast(vm: *Vm) Error!void {
@@ -958,7 +985,7 @@ fn assoc(vm: *Vm) Error!void {
         .record => |r| {
             if (key != .kw or r.type.is_union) return error.TypeMismatch;
             const i = r.type.find(key.kw) orelse return error.OutOfRange;
-            if (!r.type.kinds[i].admits(x)) return error.TypeMismatch;
+            try r.type.kinds[i].check(x);
             const items = try vm.a.dupe(Value, r.values);
             items[i] = x;
             try vm.push(try recordValue(vm, r.type, items));
@@ -1060,7 +1087,7 @@ fn markStruct(vm: *Vm) Error!void {
     if (mark > vm.stack.items.len) return error.StackUnderflow;
     const given = vm.stack.items[mark..];
     if (given.len != t.fields.len) return error.OutOfRange;
-    for (given, t.kinds) |v, k| if (!k.admits(v)) return error.TypeMismatch;
+    for (given, t.kinds) |v, k| try k.check(v);
     const r = try recordValue(vm, t, try vm.a.dupe(Value, given));
     vm.stack.shrinkRetainingCapacity(mark);
     try vm.push(r);
@@ -1269,15 +1296,21 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( x -- kw )  :Int :Rat :Float :Bool :Str :Quot :Vec :Box :Map :Kw :Word :Nil, or a struct's name
+/// ( x -- kw )  :i64 :ratio :f64 :bool :str :Quot :Vec :Set :Box :Map :kw :word :nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
-    // a struct's type is its own name
-    try vm.push(.{ .kw = try vm.intern(switch (v) {
+    try vm.push(.{ .kw = try vm.intern(typeOfName(v)) });
+}
+fn typeOfName(v: Value) []const u8 {
+    return switch (v) {
+        // a struct's type is its own name
         .record => |r| r.type.name,
-        .boolean => "Bool",
+        .int => "i64",
+        .rat => "ratio",
+        .float => "f64",
+        .boolean => "bool",
         else => vm_mod.records.typeName(std.meta.activeTag(v)),
-    }) });
+    };
 }
 fn bye(_: *Vm) Error!void {
     return error.Quit;

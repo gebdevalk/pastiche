@@ -38,7 +38,8 @@ around that: `3 0 '( i . ) loop` prints `0 1 2`. `+loop` takes a step before the
 |---|---|
 | `[ 1 2 3 ]` | vector |
 | `{ :pitch 60 :dur 1/4 }` | map: keys and values in turn |
-| `#Note{ 60 1/4 }` | struct, after `struct: :Note pitch :Num dur :Num ;` |
+| `#{ 60 64 67 }` | set, each value once; `union intersect difference` |
+| `#Note{ 60 1/4 }` | struct, after `struct: Note pitch num dur num ;` |
 | `'( dup * )` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
@@ -54,13 +55,12 @@ change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( 
 `>map` makes one from a vector. `'[ ]` also takes `nil`, `true`, `false`, `./.` (the value before
 again) and inner lists, as `'[ ]` or `( )`.
 
-Names are case sensitive. A type is written as a keyword with a capital (`:Num`, `:Note`), so it is never
-mistaken for a word, a field or a type still unknown (`a`, `b`).
+Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 
-**Tagged unions** are one of several variants: `union: :Shape circle :Num none ;`,
+**Tagged unions** are one of several variants: `union: Shape circle num none ;`,
 `2 Shape.circle`, and `match` picks a quotation by variant.
 
-**Structs** have named fields of a declared kind (`:Num :Bool :Str :Kw :Vec :Map :Error :Any`). `.pitch` reads a
+**Structs** have named fields of a declared kind (`num bool str kw Vec Map Set error any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A wrong kind or number of fields is an
 error, in a definition already when it is made.
 
@@ -111,14 +111,14 @@ Memory is collected as it grows; `gc` collects at once and `mem` gives the bytes
 
 A definition's types are inferred as it is made, and `type name` shows them:
 
-    : square dup * ;  type square      square ( :Num -- :Num )
+    : square dup * ;  type square      square ( num -- num )
 
 A definition that can never work (`: bad "a" 1 + ;`) is refused. This is a first stage, and
 gradual: what cannot be followed is left unchecked and runs as before. `type name` says why.
 
 - A word that runs a quotation it is handed (`dip`, `map`) has no type of its own; it is
   checked wherever it is used with a known quotation.
-- The kinds are `:Num :Bool :Str :Kw :Vec :Box :Map :Record :Word :Quot :Error :Ok`. Of a vector only a
+- The kinds are `num bool str kw Vec Box Map Set record word Quot error ok`. Of a vector only a
   kind all its items share is tracked; what boxes and maps hold is not, and `match` is not checked.
 - A mistake in one branch of an `if` (and so in a `when`) is not reported if the other works.
 - The `( a -- b )` you write is not compared with what is inferred.
@@ -132,6 +132,7 @@ gradual: what cannot be followed is left unchecked and runs as before. `type nam
     src/record.zig                        structs and tagged unions
     src/edit.zig                          see, edit and save
     src/basics.zig                        text, files, system and assertion words
+    src/sets.zig                          sets
     src/threads.zig                       threads, mailboxes, and the copying between them
     docs/threads.md                       how to use threads
     gui/browse.c                          the `browse` window (`zig build -Dgui`)

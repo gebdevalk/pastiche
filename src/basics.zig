@@ -18,6 +18,7 @@ pub const entries = [_]Entry{
     .{ "lower", lower },
     .{ "replace", replace },
     .{ "index-of", indexOf },
+    .{ "contains?", containsP },
     .{ "fixed", fixed },
     .{ "pad-left", padLeft },
     .{ "pad-right", padRight },
@@ -74,6 +75,18 @@ fn indexOf(vm: *Vm) Error!void {
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = if (found) |i| @intCast(i) else -1 });
+}
+
+/// ( coll x -- ? )  in a vector or set, or a part of a string
+fn containsP(vm: *Vm) Error!void {
+    if (vm.stack.items.len >= 2 and vm.stack.items[vm.stack.items.len - 2] == .set) {
+        const x = try vm.pop();
+        const s = (try vm.pop()).set;
+        return vm.push(.{ .boolean = vm_mod.isKey(x) and s.get(x) != null });
+    }
+    try indexOf(vm);
+    const at = try vm.popInt();
+    try vm.push(.{ .boolean = at >= 0 });
 }
 
 fn fixed(vm: *Vm) Error!void {

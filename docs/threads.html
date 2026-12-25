@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/threads.html" aria-current="page">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-24 20:08</p>
+<p class="stamp">Threads in Pastiche &middot; rendered 2026-12-25 10:06</p>
 <h1 id="threads-in-pastiche">Threads in Pastiche</h1>
 <p>A thread is a second program running at the same time, usually on
 another core. It has its own memory and shares nothing with the thread
@@ -89,7 +89,7 @@ there.</p>
 <p>Numbers, booleans, strings, keywords, errors, vectors, maps, structs
 and tagged unions. Quotations, words and boxes cannot: they belong to
 one program.</p>
-<pre class="forth"><code>struct: :Note pitch :Num dur :Num ;
+<pre class="forth"><code>struct: Note pitch num dur num ;
 &#39;( parent #Note{ 60 1/4 } send  parent [ :a { :b &quot;c&quot; } ] send ) thread to t
 receive .pitch . receive . cr
 t wait</code></pre>

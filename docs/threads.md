@@ -96,7 +96,7 @@ Numbers, booleans, strings, keywords, errors, vectors, maps, structs and tagged 
 Quotations, words and boxes cannot: they belong to one program.
 
 ```forth
-struct: :Note pitch :Num dur :Num ;
+struct: Note pitch num dur num ;
 '( parent #Note{ 60 1/4 } send  parent [ :a { :b "c" } ] send ) thread to t
 receive .pitch . receive . cr
 t wait

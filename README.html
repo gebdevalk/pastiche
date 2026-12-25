@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-24 20:08</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-25 10:06</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -86,26 +86,30 @@ body.</p>
 <td>map: keys and values in turn</td>
 </tr>
 <tr class="odd">
-<td><code>#Note{ 60 1/4 }</code></td>
-<td>struct, after <code>struct: :Note pitch :Num dur :Num ;</code></td>
+<td><code>#{ 60 64 67 }</code></td>
+<td>set, each value once; <code>union intersect difference</code></td>
 </tr>
 <tr class="even">
+<td><code>#Note{ 60 1/4 }</code></td>
+<td>struct, after <code>struct: Note pitch num dur num ;</code></td>
+</tr>
+<tr class="odd">
 <td><code>'( dup * )</code></td>
 <td>quotation: code held back</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>'[ 1 :a "x" ]</code></td>
 <td>data held back: read, not run</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>"text"</code></td>
 <td>string</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>:name</code></td>
 <td>keyword</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>( a -- b )</code></td>
 <td>stack effect comment (<code>\</code> comments to the end of the
 line)</td>
@@ -126,16 +130,15 @@ the empty one and <code>&gt;map</code> makes one from a vector.
 <code>'[ ]</code> also takes <code>nil</code>, <code>true</code>,
 <code>false</code>, <code>./.</code> (the value before again) and inner
 lists, as <code>'[ ]</code> or <code>( )</code>.</p>
-<p>Names are case sensitive. A type is written as a keyword with a
-capital (<code>:Num</code>, <code>:Note</code>), so it is never mistaken
-for a word, a field or a type still unknown (<code>a</code>,
-<code>b</code>).</p>
+<p>Names are case sensitive. Single values have lowercase types
+(<code>num</code>, <code>str</code>); containers and your own types have
+a capital (<code>Vec</code>, <code>Note</code>).</p>
 <p><strong>Tagged unions</strong> are one of several variants:
-<code>union: :Shape circle :Num none ;</code>,
+<code>union: Shape circle num none ;</code>,
 <code>2 Shape.circle</code>, and <code>match</code> picks a quotation by
 variant.</p>
 <p><strong>Structs</strong> have named fields of a declared kind
-(<code>:Num :Bool :Str :Kw :Vec :Map :Error :Any</code>).
+(<code>num bool str kw Vec Map Set error any</code>).
 <code>.pitch</code> reads a field and <code>:pitch 62 assoc</code> gives
 a changed copy. A wrong kind or number of fields is an error, in a
 definition already when it is made.</p>
@@ -190,7 +193,7 @@ holds the text. A definition is documented by its own comments: the
 <h2 id="types">Types</h2>
 <p>A definition's types are inferred as it is made, and
 <code>type name</code> shows them:</p>
-<pre><code>: square dup * ;  type square      square ( :Num -- :Num )</code></pre>
+<pre><code>: square dup * ;  type square      square ( num -- num )</code></pre>
 <p>A definition that can never work (<code>: bad "a" 1 + ;</code>) is
 refused. This is a first stage, and gradual: what cannot be followed is
 left unchecked and runs as before. <code>type name</code> says why.</p>
@@ -199,7 +202,7 @@ left unchecked and runs as before. <code>type name</code> says why.</p>
 <code>map</code>) has no type of its own; it is checked wherever it is
 used with a known quotation.</li>
 <li>The kinds are
-<code>:Num :Bool :Str :Kw :Vec :Box :Map :Record :Word :Quot :Error :Ok</code>.
+<code>num bool str kw Vec Box Map Set record word Quot error ok</code>.
 Of a vector only a kind all its items share is tracked; what boxes and
 maps hold is not, and <code>match</code> is not checked.</li>
 <li>A mistake in one branch of an <code>if</code> (and so in a
@@ -216,6 +219,7 @@ src/data.zig                          data lists
 src/record.zig                        structs and tagged unions
 src/edit.zig                          see, edit and save
 src/basics.zig                        text, files, system and assertion words
+src/sets.zig                          sets
 src/threads.zig                       threads, mailboxes, and the copying between them
 docs/threads.md                       how to use threads
 gui/browse.c                          the `browse` window (`zig build -Dgui`)
