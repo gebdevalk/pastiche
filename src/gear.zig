@@ -16,6 +16,10 @@ const types = @import("types.zig");
 const Error = vm_mod.Error;
 const native = @import("native.zig");
 const strings = @import("strings.zig");
+const fibers = @import("fibers.zig");
+const jit = @import("jit.zig");
+const prims = @import("prims.zig");
+const tasks = @import("tasks.zig");
 const abi = @import("abi");
 const rt = @import("gear_rt.zig");
 const Slot = abi.Slot;
@@ -34,6 +38,8 @@ comptime {
 
 /// translated frames on the machine stack at once; deeper is left to the interpreter
 const max_depth = 1500;
+
+const poll_text = "if (polls) rt.poll(h);";
 
 /// what `lambda` calls the word it makes of a quotation
 const quotation_name = "quotation";
@@ -142,6 +148,8 @@ pub const Gear = struct {
     matches: []const *const vm_mod.Match,
     shapes: []const Shape,
     source: []const u8,
+    /// has it anything to stop for: a loop, or a word of the interpreter's?
+    stops: bool,
 };
 const Entry_ = *const fn (*rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
 const Dep = struct { word: *const Word, impl: @FieldType(Word, "impl") };
@@ -820,6 +828,10 @@ const Step = struct {
         try s.line("continue :sw {d};", .{pc});
     }
 
+    fn poll(s: *Step) Failed!void {
+        try s.line("{s}", .{poll_text});
+    }
+
     /// `if (condition)` go to `pc`
     fn jumpIf(s: *Step, comptime f: []const u8, args: anytype, pc: usize) Failed!void {
         try s.line("if (" ++ f ++ ") {{", args);
@@ -872,6 +884,7 @@ const Step = struct {
             .loop_top => {},
             .back => |n| {
                 s.falls = false;
+                try s.poll();
                 return s.jump(pc + 1 - n);
             },
             .for_start => |x| {
@@ -899,6 +912,7 @@ const Step = struct {
                 s.falls = false;
                 // a step past the largest number ends the loop
                 try s.line("{s} = std.math.add(i64, {s}, {s}) catch {s};", .{ i, i, step, limit });
+                try s.poll();
                 return s.jump(pc + 1 - x.back);
             },
             // leave with an error; `ok` is dropped
@@ -1061,6 +1075,7 @@ const Step = struct {
         const last = pc + 1 == ops.len or (ops[pc + 1] == .jump and pc + 2 + ops[pc + 1].jump == ops.len);
         if (callee == s.j and base == 0 and last and s.marks.items.len == 0) {
             s.falls = false;
+            try s.poll();
             return s.jump(0);
         }
         try s.line("{{", .{});
@@ -1582,6 +1597,7 @@ const Step = struct {
         try s.line("    while (k < {s}) : (k += 1) {{", .{n.name});
         try s.text.appendSlice(a, body.items);
         try s.line("        acc = {s};", .{step});
+        try s.poll();
         try s.line("    }}", .{});
         try s.line("    {s} = acc;", .{result});
         try s.line("}}", .{});
@@ -1861,6 +1877,10 @@ fn hPut(ctx: *anyopaque, m: *const anyopaque, key: *const Slot, k: Kind, x: *con
     out.* = .{ .ptr = @ptrCast(made) };
     return 0;
 }
+fn hLook(ctx: *anyopaque) callconv(.c) void {
+    const vm = Ctx.of(ctx).vm;
+    if (prims.nowNs() >= vm.slice_end) tasks.turn(vm);
+}
 fn hLen(m: *const anyopaque) callconv(.c) i64 {
     return @intCast(mapOf(m).count);
 }
@@ -1901,22 +1921,70 @@ pub fn ready(w: *const Word, g: *const Gear) bool {
     return w.impl == .code and w.impl.code == g.code and entryOf(g) != null;
 }
 
-/// Run `w` as the Zig it was translated into: false, with nothing done, if that cannot be.
-pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!bool {
-    if (w.impl.code != g.code) return false;
+/// Run `w` as the Zig it was translated into: `no`, with nothing done, if that cannot be.
+/// In a task it gets a stack of its own, and `stopped` is for `proceed` to go on with.
+pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!jit.Ran {
+    if (w.impl.code != g.code) return .no;
     // not built yet, or watched, or deep already: run the word as it was
-    const entry = entryOf(g) orelse return false;
-    if (vm.gear_depth >= max_depth or vm.running != null or vm.watch != null or vm_mod.coverage.enabled) return false;
+    const entry = entryOf(g) orelse return .no;
+    if (vm.gear_depth >= max_depth or vm.watch != null or vm_mod.coverage.enabled) return .no;
     // a word written into the code and since redefined: the code is out of date
-    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return false;
-    if (vm.stack.items.len < g.in.len) return false;
+    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return .no;
+    if (vm.stack.items.len < g.in.len) return .no;
     const base = vm.stack.items.len - g.in.len;
     var args: [abi.max_params]rt.Val = undefined;
     for (args[0..g.in.len], g.in, vm.stack.items[base..]) |*x, t, v| {
-        if (!fits(g, v, t)) return false;
+        if (!fits(g, v, t)) return .no;
         // the code takes a typed value apart itself
         x.* = valOf(v);
     }
+
+    if (vm.running != null) if (try inTask(vm, w, g)) |ran| return ran;
+    try enter(vm, g, entry, &args);
+    return .done;
+}
+
+/// Start it on a stack of its own: null if it needs none, or there is none to have.
+noinline fn inTask(vm: *Vm, w: *Word, g: *const Gear) Error!?jit.Ran {
+    if (!jit.supported or vm.fiber != null or vm.floor != 0 or !g.stops) return null;
+    if (vm.frames.capacity - vm.frames.items.len <= 2) return null;
+    const f = fibers.take(vm) orelse return null;
+    f.gear = g;
+    f.word = w;
+    f.vm = vm;
+    f.run = &onFiber;
+    f.prepare();
+    vm.running.?.fiber = f;
+    return try proceed(vm);
+}
+
+fn onFiber(f: *fibers.Fiber) void {
+    const vm = f.vm;
+    const g: *const Gear = @ptrCast(@alignCast(f.gear.?));
+    // what it calls in the interpreter runs down to its own frames, and not the task's
+    vm.floor = 1;
+    vm.gear_depth = 0;
+    f.failed = null;
+    var args: [abi.max_params]rt.Val = undefined;
+    for (args[0..g.in.len], vm.stack.items[vm.stack.items.len - g.in.len ..]) |*x, v| x.* = valOf(v);
+    enter(vm, g, entryOf(g).?, &args) catch |e| {
+        f.failed = e;
+    };
+}
+
+/// Go on with the translated word the running task is in.
+pub fn proceed(vm: *Vm) Error!jit.Ran {
+    const f = vm.running.?.fiber.?;
+    if (!f.go(vm)) return .stopped;
+    vm.running.?.fiber = null;
+    f.busy = false;
+    f.gear = null;
+    return if (f.failed) |e| e else .done;
+}
+
+/// Run the code on `args`, which are what is on the stack.
+inline fn enter(vm: *Vm, g: *const Gear, entry: Entry_, args: *[abi.max_params]rt.Val) Error!void {
+    const base = vm.stack.items.len - g.in.len;
     // taken: a word called from the code does not find them. `args` keeps them alive
     vm.stack.shrinkRetainingCapacity(base);
     var out: [abi.max_results]rt.Val = undefined;
@@ -1939,9 +2007,11 @@ pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!bool {
         .map_has = hHas,
         .map_put = hPut,
         .map_len = hLen,
+        .task = vm.fiber != null,
+        .look = hLook,
     };
     errdefer vm.stack.shrinkRetainingCapacity(@min(base, vm.stack.items.len));
-    switch (entry(&host, &args, &out, vm.gear_depth)) {
+    switch (entry(&host, args, &out, vm.gear_depth)) {
         0 => {},
         2 => return error.OutOfRange,
         3 => return error.DivideByZero,
@@ -1950,7 +2020,6 @@ pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!bool {
     }
     vm.stack.shrinkRetainingCapacity(base);
     for (out[0..g.out.len]) |*x| try vm.push(valueOf(x));
-    return true;
 }
 
 /// The translation of `from` for `to`, its copy in a new thread: the same code, with
@@ -1994,6 +2063,7 @@ pub fn copy(c: anytype, from: *const Word, to: *Word) Error!?*const Gear {
         .matches = matches,
         .shapes = shapes,
         .source = try a.dupe(u8, g.source),
+        .stops = g.stops,
     };
     return out;
 }
@@ -2108,13 +2178,15 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
     const j = w.jobs.items[root];
     var src: std.ArrayList(u8) = .empty;
     try src.appendSlice(w.a, "const std = @import(\"std\");\nconst rt = @import(\"rt\");\npub const panic = rt.panic;\n");
+    // written once, and compiled with and without looking at the clock
+    try src.appendSlice(w.a, "\nfn Written(comptime in_task: bool) type {\n    return struct {\nconst polls = in_task;\n");
     for (w.shapes.items, 0..) |shape, i| {
         try src.print(w.a, "\nconst S{d} = struct {{ ", .{i});
         for (shape.fields, 0..) |f, k| try src.print(w.a, "f{d}: {s}, ", .{ k, f.zig() });
         try src.appendSlice(w.a, "};\n");
     }
     for (w.jobs.items) |x| try src.appendSlice(w.a, x.text);
-    try src.appendSlice(w.a, "\nfn run(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) rt.Fail!void {\n    _ = &h;\n    _ = &args;\n    _ = &out;\n    _ = &std;\n");
+    try src.appendSlice(w.a, "\npub fn run(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) rt.Fail!void {\n    _ = &h;\n    _ = &args;\n    _ = &out;\n    _ = &std;\n");
     const one = j.out.?.len == 1;
     try src.print(w.a, "    const r = {s}f{d}(h, depth", .{ if (one) ".{ " else "", root });
     for (j.in, 0..) |t, i| {
@@ -2147,7 +2219,14 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
             try src.print(w.a, "    out[{d}] = try rt.box(h, .{s}, {s}(r[{d}]));\n", .{ i, @tagName(k), boxer(k), i });
         }
     }
-    try src.appendSlice(w.a, "}\n\nexport fn gear_entry(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) callconv(.c) u32 {\n    run(h, args, out, depth) catch |e| return rt.code(e);\n    return h.failed;\n}\n");
+    const polled = std.mem.indexOf(u8, src.items, poll_text) != null;
+    try src.appendSlice(w.a, "}\n    };\n}\n");
+    const head = "(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) callconv(.c) u32 {\n";
+    // the copy for tasks out of the way, so that the other needs no room for it
+    if (polled) try src.appendSlice(w.a, "\nnoinline fn inTask" ++ head ++ "    Written(true).run(h, args, out, depth) catch |e| return rt.code(e);\n    return h.failed;\n}\n");
+    try src.appendSlice(w.a, "\nexport fn gear_entry" ++ head);
+    if (polled) try src.appendSlice(w.a, "    if (h.task) {\n        @branchHint(.unlikely);\n        return inTask(h, args, out, depth);\n    }\n");
+    try src.appendSlice(w.a, "    Written(false).run(h, args, out, depth) catch |e| return rt.code(e);\n    return h.failed;\n}\n");
     return src.items;
 }
 
@@ -2217,6 +2296,9 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         .matches = try vm.a.dupe(*const vm_mod.Match, w.matches.items),
         .shapes = try vm.a.dupe(Shape, w.shapes.items),
         .source = try vm.a.dupe(u8, source),
+        .stops = std.mem.indexOf(u8, source, poll_text) != null or for (w.jobs.items) |j| {
+            if (j.calls_out != null or j.recursed) break true;
+        } else false,
     };
     // what only the types of a value said is not kept
     for (@constCast(g.in)) |*t| t.known = null;

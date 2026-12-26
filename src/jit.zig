@@ -444,12 +444,13 @@ fn enter(vm: *Vm, w: *Word, unit: *Unit) ?Ran {
     if (base + unit.nout > stack.capacity) return .no;
     const g = &unit.given;
     // a stack of its own when it may stop, and there is room to note that it has
-    const fiber = if (unit.stops and vm.floor == 0 and vm.frames.capacity - vm.frames.items.len > 2) fibers.take(vm) else null;
+    const inside = vm.fiber;
+    const fiber = if (inside == null and unit.stops and vm.floor == 0 and vm.frames.capacity - vm.frames.items.len > 2) fibers.take(vm) else null;
     var stopped = false;
     defer if (fiber) |f| {
         f.busy = stopped;
     };
-    const slots = if (fiber) |f| f.slots() else vm.jit_stack;
+    const slots = if (fiber orelse inside) |f| f.slots() else vm.jit_stack;
     var held: [max_slots]*Value = undefined;
     var ncells: u32 = 0;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -493,6 +494,7 @@ fn enter(vm: *Vm, w: *Word, unit: *Unit) ?Ran {
         f.unit = unit;
         f.depth = depth;
         f.run = &onFiber;
+        f.gear = null;
         f.prepare();
         if (!f.go(vm)) {
             stopped = true;
@@ -504,7 +506,13 @@ fn enter(vm: *Vm, w: *Word, unit: *Unit) ?Ran {
         w.jit = .{ .never = w.impl.code };
         return .no;
     }
-    const gave_up = unit.enter(slots.ptr, slots.ptr + stack_len, depth, unit.entry) != 0;
+    // called by translated code of a task, it may stop as that does
+    const was = vm.whole;
+    vm.whole = !unit.stops;
+    unit.held += 1;
+    const gave_up = unit.enter(slots.ptr, slots.ptr + slots.len, depth, unit.entry) != 0;
+    unit.held -= 1;
+    vm.whole = was;
     settle(!gave_up);
     if (gave_up) {
         if (g.task and prims.nowNs() >= vm.slice_end) {
@@ -528,10 +536,10 @@ fn leave(vm: *Vm, unit: *const Unit, slots: []const i64) Ran {
     return .done;
 }
 
-fn onFiber(f: *fibers.Fiber) bool {
+fn onFiber(f: *fibers.Fiber) void {
     const unit: *const Unit = @ptrCast(@alignCast(f.unit));
     const slots = f.slots();
-    return unit.enter(slots.ptr, slots.ptr + slots.len, f.depth, unit.entry) == 0;
+    f.ran = unit.enter(slots.ptr, slots.ptr + slots.len, f.depth, unit.entry) == 0;
 }
 
 /// Go on with the native code the running task stopped in. What it was given is still on
@@ -787,6 +795,9 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
         .fold => 3,
     };
     if (items.len < args) return false;
+    const was = vm.whole;
+    vm.whole = true;
+    defer vm.whole = was;
     const top = items[items.len - args ..];
     var result: Value = undefined;
     switch (kind) {
@@ -2373,7 +2384,7 @@ const Compiler = struct {
         }
         // Work that goes round is worth leaving to its translation, which only the
         // interpreter calls; a word that does little is quicker as part of this code
-        if (w.gear) |g| if (!c.polls and gear.ready(w, g) and c.jobs.items[0].word != w and c.long(w)) return error.No;
+        if (w.gear) |g| if (gear.ready(w, g) and c.jobs.items[0].word != w and c.long(w)) return error.No;
         if (c.reads(w)) |name| {
             try c.depend(w);
             const x = try pop(b);

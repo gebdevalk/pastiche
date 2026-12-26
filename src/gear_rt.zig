@@ -47,7 +47,22 @@ pub const Host = extern struct {
     map_has: *const fn (*anyopaque, *const anyopaque, *const Slot, Kind) callconv(.c) u32,
     map_put: *const fn (*anyopaque, *const anyopaque, *const Slot, Kind, *const Slot, Kind, *Slot) callconv(.c) u32,
     map_len: *const fn (*const anyopaque) callconv(.c) i64,
+    /// run by a task, on a stack that can be left: loops look at the clock
+    task: bool,
+    /// passes to go before the next look
+    ticks: i32 = 256,
+    look: *const fn (*anyopaque) callconv(.c) void,
 };
+
+/// Once round a loop in a task: see now and then whether it has had its share.
+pub inline fn poll(h: *Host) void {
+    h.ticks -= 1;
+    if (h.ticks < 0) {
+        @branchHint(.unlikely);
+        h.ticks = 256;
+        h.look(h.ctx);
+    }
+}
 
 pub fn add(a: i64, b: i64) Fail!i64 {
     return std.math.add(i64, a, b) catch error.Range;
@@ -101,7 +116,8 @@ fn exact(e: rational.Error) Fail {
         error.OutOfRange => error.Range,
     };
 }
-pub fn ratio(n: i64, d: i64) Fail!Rat {
+// inline, as the code is compiled twice: what both copies call is not taken into either
+pub inline fn ratio(n: i64, d: i64) Fail!Rat {
     return rational.make(n, d) catch |e| exact(e);
 }
 pub fn whole(n: i64) rational.Frac {
@@ -110,16 +126,16 @@ pub fn whole(n: i64) rational.Frac {
 pub fn frac(x: Rat) rational.Frac {
     return .{ .num = x.num, .den = x.den };
 }
-pub fn radd(a: rational.Frac, b: rational.Frac) Fail!Rat {
+pub inline fn radd(a: rational.Frac, b: rational.Frac) Fail!Rat {
     return rational.add(a, b) catch |e| exact(e);
 }
-pub fn rsub(a: rational.Frac, b: rational.Frac) Fail!Rat {
+pub inline fn rsub(a: rational.Frac, b: rational.Frac) Fail!Rat {
     return rational.sub(a, b) catch |e| exact(e);
 }
-pub fn rmul(a: rational.Frac, b: rational.Frac) Fail!Rat {
+pub inline fn rmul(a: rational.Frac, b: rational.Frac) Fail!Rat {
     return rational.mul(a, b) catch |e| exact(e);
 }
-pub fn rdiv(a: rational.Frac, b: rational.Frac) Fail!Rat {
+pub inline fn rdiv(a: rational.Frac, b: rational.Frac) Fail!Rat {
     return rational.div(a, b) catch |e| exact(e);
 }
 pub fn requal(a: rational.Frac, b: rational.Frac) bool {

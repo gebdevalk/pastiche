@@ -282,6 +282,10 @@ goes on from there later. Code that works on a box, a buffer or a vector it was 
 makes a buffer, cannot stop part of the way: when it takes longer than a task's share of one
 millisecond, the interpreter does it instead, there and from then on.
 
+A word translated with `to-zig:` runs as Zig in a task too. It stops at the end of a pass of a
+loop, whatever it works on, as interpreted code does: another task may then see a box or a
+buffer it has not finished with. `yield` and `sleep` in it work as ever.
+
 A ratio is compiled while its numerator and denominator each fit in 32 bits. A larger one,
 or a result that grows larger, is left to the interpreter, which has 64 bits for each: the
 results are the same, only slower. So is a ratio mixed with a decimal.

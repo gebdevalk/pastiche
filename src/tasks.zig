@@ -16,6 +16,7 @@
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
+const fibers = @import("fibers.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
@@ -43,7 +44,7 @@ pub const Task = struct {
     /// what `sleep` counts from
     time: i128 = 0,
     /// the native code it was in when it stopped
-    fiber: ?*@import("fibers.zig").Fiber = null,
+    fiber: ?*fibers.Fiber = null,
 };
 
 fn swap(vm: *Vm, t: *Task) void {
@@ -78,8 +79,26 @@ pub fn spawn(vm: *Vm, q: *vm_mod.Closure) Error!void {
 /// Stop the running task until `wake`, or behind the others that are due if that has
 /// passed.
 fn stop(vm: *Vm, t: *Task, wake: i128) Error!void {
+    if (vm.fiber != null) {
+        // called by translated code, which is left where it is
+        if (!roomToStop(vm)) return error.CallDepth;
+        schedule(vm, t, @max(wake, prims.nowNs()));
+        return fibers.stop(vm);
+    }
     schedule(vm, t, @max(wake, prims.nowNs()));
     try vm.pushPause();
+}
+
+/// for what `stopNative` puts on
+fn roomToStop(vm: *const Vm) bool {
+    return vm.frames.capacity - vm.frames.items.len >= 2;
+}
+
+/// The running task has had its share, in code on a stack of its own: let the others go.
+pub fn turn(vm: *Vm) void {
+    if (!roomToStop(vm)) return;
+    schedule(vm, vm.running.?, prims.nowNs());
+    fibers.stop(vm);
 }
 
 /// `yield`: outside a task there is nothing to do.
@@ -109,18 +128,23 @@ pub fn sleepUntil(vm: *Vm, moment: i128) Error!bool {
 pub fn interrupt(vm: *Vm) Error!bool {
     const t = vm.running orelse return false;
     // not under a primitive that waits for a result, nor twice
-    if (vm.floor != 0 or prims.nowNs() < vm.slice_end) return false;
+    if (prims.nowNs() < vm.slice_end) return false;
+    if (vm.floor != 0) {
+        if (vm.fiber != null) turn(vm);
+        return false;
+    }
     const frames = vm.frames.items;
     if (frames.len != 0 and frames[frames.len - 1].kind == .pause) return false;
     try stop(vm, t, 0);
     return true;
 }
 
-/// Native code of the running task has stopped part of the way: go on with it after the
+/// Native code of the running task has stopped part of the way, and has said until when:
+/// go on with it after the
 /// others have had their turn. Should it give up then, `code` is run instead.
 pub fn stopNative(vm: *Vm, code: *const vm_mod.Code) Error!void {
     try vm.pushFrame(.{ .kind = .native, .a = .{ .code = code } });
-    try stop(vm, vm.running.?, 0);
+    try vm.pushPause();
 }
 
 /// Run the tasks until every one has come to its end.

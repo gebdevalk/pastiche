@@ -1,16 +1,19 @@
-//! A machine stack of its own for native code that a task runs, so that it can stop
-//! part of the way when the task has had its share, and go on from there later.
+//! A machine stack of its own for native code that a task runs, compiled (jit.zig) or
+//! translated (gear.zig), so that it can stop part of the way when the task has had its
+//! share, and go on from there later. What translated code calls in the interpreter stops
+//! along with it.
 //! x86-64 Linux only, as the compiler is.
 const std = @import("std");
 const linux = std.os.linux;
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
+const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 
 const page = std.heap.page_size_min;
-/// more than the deepest native code may use (jit.zig), of which only what is touched
+/// as much as the machine's own, of which only what is touched
 /// takes memory
-const stack_bytes = 4 << 20;
+const stack_bytes = 8 << 20;
 const slot_count = 8 * 1024;
 const total = page + stack_bytes + slot_count * 8;
 /// passes of a loop between two looks at the clock
@@ -25,10 +28,15 @@ pub const Fiber = struct {
     busy: bool = false,
     done: bool = false,
     /// what to run, and what came of it
-    run: *const fn (*Fiber) bool = undefined,
+    run: *const fn (*Fiber) void = undefined,
     ran: bool = false,
     unit: *const anyopaque = undefined,
     depth: u64 = 0,
+    /// for a translated word: null when it is compiled code
+    gear: ?*const anyopaque = null,
+    word: *vm_mod.Word = undefined,
+    vm: *Vm = undefined,
+    failed: ?vm_mod.Error = null,
 
     fn top(f: *const Fiber) usize {
         return @intFromPtr(f.memory.ptr) + page + stack_bytes;
@@ -39,10 +47,14 @@ pub const Fiber = struct {
 
     /// Run it, from the start or from where it stopped. False when it has stopped again.
     pub fn go(f: *Fiber, vm: *Vm) bool {
+        const floor = vm.floor;
+        const depth = vm.gear_depth;
         vm.fiber = f;
         starting = f;
         switchTo(&f.main, f.at);
         vm.fiber = null;
+        vm.floor = floor;
+        vm.gear_depth = depth;
         return f.done;
     }
 
@@ -61,7 +73,7 @@ threadlocal var starting: *Fiber = undefined;
 
 fn boot() callconv(.c) noreturn {
     const f = starting;
-    f.ran = f.run(f);
+    f.run(f);
     f.done = true;
     switchTo(&f.at, f.main);
     unreachable;
@@ -122,9 +134,19 @@ pub fn release(vm: *Vm) void {
 pub fn poll(vm: *Vm) callconv(.c) u64 {
     vm.ticks = ticks;
     if (prims.nowNs() < vm.slice_end) return 0;
-    const f = vm.fiber orelse return 1;
-    switchTo(&f.at, f.main);
+    if (vm.fiber == null or vm.whole) return 1;
+    tasks.turn(vm);
     return 0;
+}
+
+/// Leave the stack in use, until the task has its turn again.
+pub fn stop(vm: *Vm) void {
+    const f = vm.fiber.?;
+    const floor = vm.floor;
+    const depth = vm.gear_depth;
+    switchTo(&f.at, f.main);
+    vm.floor = floor;
+    vm.gear_depth = depth;
 }
 
 /// What the collector has to look at: the stacks and slots of code that has stopped or

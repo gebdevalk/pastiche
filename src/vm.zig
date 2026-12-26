@@ -536,6 +536,8 @@ pub const Vm = struct {
     /// stacks for native code in tasks, and the one now in use
     fibers: std.ArrayList(*fibers.Fiber) = .empty,
     fiber: ?*fibers.Fiber = null,
+    /// compiled code is running that must not be left half done, whatever stack it is on
+    whole: bool = false,
     /// passes native code may make before it looks at the clock
     ticks: i64 = 0,
     /// the frame the innermost `execute` runs down to: a task stops only at 0
@@ -1390,7 +1392,9 @@ pub const Vm = struct {
     /// Go on with the native code a task had stopped in, or if it gives up with `code`.
     noinline fn goOn(self: *Vm, code: *const Code) Error!void {
         self.popFrame();
-        switch (jit.proceed(self)) {
+        const f = self.running.?.fiber.?;
+        const ran = if (f.gear != null) gear.proceed(self) catch |e| return self.failure(f.word, null, e) else jit.proceed(self);
+        switch (ran) {
             .done => {
                 try self.maybeCollect();
                 _ = try tasks_mod.interrupt(self);
@@ -1566,7 +1570,11 @@ pub const Vm = struct {
                 return error.Syntax;
             },
             .code => |c| {
-                if (w.gear) |g| if (try gear.run(self, w, g)) return;
+                if (w.gear) |g| switch (try gear.run(self, w, g)) {
+                    .done => return,
+                    .stopped => return tasks_mod.stopNative(self, c),
+                    .no => {},
+                };
                 // a debugger and coverage need to see each op go by
                 if (self.native and !coverage.enabled and self.watch == null) switch (jit.call(self, w)) {
                     .done => return,

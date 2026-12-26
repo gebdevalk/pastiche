@@ -2226,6 +2226,34 @@ test "a translated word leaves its callers pure and compiled" {
     try sameInZig("in: a : f ( num -- num ) 41 + ; in: b : f ( num -- num ) 41 + ; in: user", "", "zig-later: a/f zig-later: b/f zig-wait 1 a/f . 1 b/f .");
 }
 
+test "translated words run in tasks, which stop and go on" {
+    try sameInZig(
+        \\: w ( num num -- num ) z n => z to s 0 n for i => s i + 1000003 mod to s end s ;
+        \\: t ( num num -- str ) z n => "" to s 0 n for i => i z + >str "-abcdefghijkl" concat to s end s ;
+        \\: m ( num -- num ) n => <map> to m 0 n for i => m i 100 mod i assoc to m end 0 to a 0 100 for i => a m i get + to a end a ;
+        \\: b ( <num> num -- ) c n => 0 n for i => c @ i + 1000003 mod c ! end ;
+        \\: y ( num -- ) n => 0 n for i => n . yield end ;
+        \\: z ( num num -- ) n d => 0 n for i => d . d sleep end ;
+        \\: up ( num num -- num ) i n => i n < if i 1 + n up else i end ;
+        \\: q ( num -- num ) n => n iota '(3 *) map '(2 mod 0 =) filter sum ;
+        \\: h ( num -- str ) n => "" to s 0 n for i => [ i 1 ] >str to s end s ;
+        \\: g ( num -- num ) k => 0 to a 0 k for i => a 3000 h length + to a end a ;
+        \\0 <box> constant sum
+        \\: go ( num -- ) k => '( k 60000 w k 20000 t length + k 1000 * m + sum @ + sum ! ) spawn ;
+    , "w t m b y z up q g",
+        \\1 40 for i => i go end run-tasks sum @ .
+        \\'( sum 3000000 b sum @ . ) spawn run-tasks
+        \\'( 2 y ) spawn '( 3 y ) spawn run-tasks '( 3 20 z ) spawn '( 2 50 z ) spawn run-tasks
+        \\'( 0 9000000 up . ) spawn '( 5 . ) spawn run-tasks
+        \\'( 100 q . 9000000 q . 20 g . ) spawn run-tasks 5 1000 w .
+    );
+    // the others get their turn while it works
+    const long = ": w ( num num -- num ) z n => z to s 0 n for i => s i + 1000003 mod to s end s ; to-zig!: w ";
+    try expectFileOut("0 1 2 slow ", long ++ "'( 1 100000000 w drop \"slow \" print ) spawn '( 0 3 for i => i . yield end ) spawn run-tasks");
+    // and an error ends the task it is in
+    try expectFileOut("9 ", ": q ( num num -- num ) d n => 0 to s 0 n for i => s i + to s end s 10 d / + ; to-zig!: q '( 3 3000000 q drop 9 . ) spawn run-tasks");
+}
+
 test "to-zig: builds nothing while a source is only read" {
     var heap: root.Heap = .{};
     defer heap.deinit();
