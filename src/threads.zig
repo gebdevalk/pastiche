@@ -314,6 +314,7 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
     // made once and never changed, outside any heap: both may read them
     vm.search = from.search;
     for (from.foreign.items) |f| try vm.foreign.append(vm.a, f);
+    for (from.natives.items) |f| try vm.natives.append(vm.a, f);
     vm.bundle = from.bundle;
 
     var c: Copier = .{ .a = vm.a, .to = vm, .from = from };

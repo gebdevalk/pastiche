@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-25 21:50</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 09:36</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -723,6 +723,116 @@ everything; threads run at once and share nothing.</p>
 <code>private</code>, and <code>&lt;private ... private&gt;</code>, keep
 words from being exported. <code>use: math</code> brings in the
 mathematical words.</p>
+<p>The library's words are in the vocabulary <code>kernel</code>. What
+you define goes into <code>user</code>, so a definition that takes a
+library word's name hides it from your own words and leaves the library
+as it was: after <code>: + - ;</code> your <code>+</code> subtracts and
+<code>sum</code> still adds. <code>kernel/+</code> is the original.
+<code>in: user</code> returns there. A module loaded by
+<code>use:</code> does not see the words of the program that uses
+it.</p>
+<p><code>close: name</code> closes a vocabulary: from then on no word of
+it can be added or changed, by <code>:</code>, <code>constant</code>,
+<code>define</code> or any other way, and it cannot be opened again. Its
+words are used as before. <code>kernel</code> and <code>math</code> are
+closed from the start. A module may end by closing itself.</p>
+<p>A warning says when a name comes to mean something else: two
+vocabularies in use, or a program's own word and one of a vocabulary it
+uses, share a name; a Zig word takes a built-in's name, or a
+<code>.pstc</code> word takes a Zig word's; and <code>use:</code> finds
+a vocabulary already there, so that the file of that name is not
+read.</p>
+<p>A vocabulary that is not there yet is loaded from files:
+<code>use: music.chords</code> reads <code>music/chords.pstc</code>,
+Pastiche, or <code>music/chords.zig</code>, Zig, or both.</p>
+<h3 id="vocabularies-in-zig">Vocabularies in Zig</h3>
+<p>Every <code>pub fn</code> of a <code>name.zig</code> file is a word.
+A <code>_</code> in its name is a <code>-</code> in the word, and
+<code>@"even?"</code> gives <code>even?</code>. A function that is not
+<code>pub</code> is a helper. With a <code>name.pstc</code> beside it,
+the two make one vocabulary: the Zig words come first, and the Pastiche
+can use them.</p>
+<pre><code>// dsp.zig
+pub fn midi_hz(note: u7) f64 {
+    return 440.0 * @exp2((@as(f64, @floatFromInt(note)) - 69.0) / 12.0);
+}
+
+\ dsp.pstc
+: a4 ( -- num )  69 midi-hz ;</code></pre>
+<p>The parameters are taken from the stack, the last from the top, and
+the types are checked as any signature is.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Zig</th>
+<th>Takes</th>
+<th>Gives</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>i8</code> to <code>i64</code>, <code>u4</code> to
+<code>u64</code></td>
+<td>a whole number that fits</td>
+<td>a whole number</td>
+</tr>
+<tr class="even">
+<td><code>f32</code>, <code>f64</code></td>
+<td>any number</td>
+<td>a decimal</td>
+</tr>
+<tr class="odd">
+<td><code>bool</code></td>
+<td>a bool</td>
+<td>a bool</td>
+</tr>
+<tr class="even">
+<td><code>[]const u8</code></td>
+<td>a string, or a <code>u8</code> array or buffer</td>
+<td>a string (also <code>[]u8</code>)</td>
+</tr>
+<tr class="odd">
+<td><code>[]const T</code>, <code>T</code> a number type</td>
+<td>an array or buffer of <code>T</code></td>
+<td>an array of <code>T</code></td>
+</tr>
+<tr class="even">
+<td><code>[]T</code></td>
+<td>a buffer of <code>T</code>, changed where it is</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><code>!T</code></td>
+<td></td>
+<td><code>T</code>, or an error: <code>FileNotFound</code> is
+<code>error.file-not-found</code>; <code>!void</code> gives
+<code>ok</code></td>
+</tr>
+<tr class="even">
+<td><code>?T</code></td>
+<td></td>
+<td><code>T</code> or <code>nil</code></td>
+</tr>
+<tr class="odd">
+<td><code>struct { A, B }</code></td>
+<td></td>
+<td>two values</td>
+</tr>
+</tbody>
+</table>
+<p>A first parameter <code>std.mem.Allocator</code> takes nothing from
+the stack: it is scratch memory, good until the word is called again. Do
+not keep it, or a slice you were given, after the function returns. Any
+other type, and a generic function, is refused when the vocabulary is
+built; a helper that has one is not to be <code>pub</code>.</p>
+<p>A safety check that fails in Zig (an overflow, an index out of range)
+ends the program with <code>panic in a Zig word: ...</code>. It cannot
+be caught.</p>
+<p>The first <code>use:</code> runs <code>zig</code> (from the
+<code>PATH</code>, or <code>PASTICHE_ZIG</code>) to build the file,
+which takes a moment; the library is kept in
+<code>~/.cache/pastiche/native</code> until the file or something it
+imports changes. It is built with Zig 0.16.0's safety checks on.</p>
 <h2 id="editing-at-the-prompt">Editing at the prompt</h2>
 <p><code>see name</code> prints the source of a word,
 <code>see Name</code> of a struct or union. <code>edit name</code> opens

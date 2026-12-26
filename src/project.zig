@@ -306,7 +306,7 @@ fn clashes(env: Env, folders: []const []const u8) !usize {
     var n: usize = 0;
     for (folders) |folder| {
         var names: std.ArrayList([]const u8) = .empty;
-        try modulesIn(env, folder, "", &names);
+        try modulesIn(env, folder, &names);
         for (names.items) |name| {
             const entry = try owner.getOrPut(env.a, name);
             if (entry.found_existing) {
@@ -378,8 +378,22 @@ pub fn run(env: Env, args: []const []const u8) !u8 {
     return start(env, &m.vm, p.main);
 }
 
-/// The modules of a source folder, by name, sorted.
-fn modulesIn(env: Env, folder: []const u8, prefix: []const u8, into: *std.ArrayList([]const u8)) !void {
+/// The modules of a source folder, by name: `.pstc` files, and `.zig` files that no other
+/// `.zig` file there imports, which would be a helper of it. A name is listed once.
+fn modulesIn(env: Env, folder: []const u8, into: *std.ArrayList([]const u8)) !void {
+    var zig: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    var imported: std.StringHashMapUnmanaged(void) = .empty;
+    const first = into.items.len;
+    try walk(env, folder, "", into, &zig, &imported);
+    next: for (zig.keys(), zig.values()) |path, name| {
+        if (imported.contains(path)) continue;
+        for (into.items[first..]) |had| if (std.mem.eql(u8, had, name)) continue :next;
+        try into.append(env.a, name);
+    }
+}
+
+/// `zig` is each Zig file and its module name, `imported` the files they import.
+fn walk(env: Env, folder: []const u8, prefix: []const u8, into: *std.ArrayList([]const u8), zig: *std.StringArrayHashMapUnmanaged([]const u8), imported: *std.StringHashMapUnmanaged(void)) !void {
     var dir = Io.Dir.cwd().openDir(env.io, folder, .{ .iterate = true }) catch |e| {
         try env.say("cannot read the folder {s}: {s}\n", .{ folder, @errorName(e) });
         return error.Reported;
@@ -390,10 +404,19 @@ fn modulesIn(env: Env, folder: []const u8, prefix: []const u8, into: *std.ArrayL
         if (entry.name[0] == '.') continue;
         const path = try std.fs.path.join(env.a, &.{ folder, entry.name });
         if (entry.kind == .directory) {
-            try modulesIn(env, path, try std.fmt.allocPrint(env.a, "{s}{s}.", .{ prefix, entry.name }), into);
+            try walk(env, path, try std.fmt.allocPrint(env.a, "{s}{s}.", .{ prefix, entry.name }), into, zig, imported);
         } else if (std.mem.endsWith(u8, entry.name, ".pstc")) {
             const stem = entry.name[0 .. entry.name.len - ".pstc".len];
             try into.append(env.a, try std.fmt.allocPrint(env.a, "{s}{s}", .{ prefix, stem }));
+        } else if (std.mem.endsWith(u8, entry.name, ".zig")) {
+            const stem = entry.name[0 .. entry.name.len - ".zig".len];
+            try zig.put(env.a, path, try std.fmt.allocPrint(env.a, "{s}{s}", .{ prefix, stem }));
+            var rest: []const u8 = try Io.Dir.cwd().readFileAlloc(env.io, path, env.a, .limited(16 << 20));
+            while (std.mem.indexOf(u8, rest, "@import(\"")) |i| {
+                rest = rest[i + "@import(\"".len ..];
+                const end = std.mem.indexOfScalar(u8, rest, '"') orelse break;
+                try imported.put(env.a, try std.fs.path.resolvePosix(env.a, &.{ folder, rest[0..end] }), {});
+            }
         }
     }
 }
@@ -407,12 +430,15 @@ fn lessThan(_: void, x: []const u8, y: []const u8) bool {
 fn loadAll(env: Env, p: Project, vm: *Vm, total: *usize) !usize {
     var failed: usize = try clashes(env, vm.search);
     var names: std.ArrayList([]const u8) = .empty;
-    for (p.source) |folder| try modulesIn(env, folder, "", &names);
+    for (p.source) |folder| try modulesIn(env, folder, &names);
     std.mem.sort([]const u8, names.items, {}, lessThan);
     total.* = names.items.len;
     for (names.items) |name| {
         // a dot would be taken for a folder, and the word would not be found
         const line = try std.fmt.allocPrint(env.a, "use: {s}", .{name});
+        // each by itself: what one exports is not set against the next
+        const before = try vm.saveVocabs();
+        defer vm.restoreVocabs(before);
         if (!pastiche.run(vm, line, "error")) {
             if (vm.quit) return failed + 1;
             failed += 1;

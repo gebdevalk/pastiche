@@ -714,7 +714,7 @@ Words live in vocabularies. `in:` says where new words go, `use:` searches one, 
 ```forth
 in: music
 : octave ( num -- num )  12 + ;
-in: kernel
+in: user
 60 music/octave .
 use: music
 60 octave .

@@ -25,6 +25,7 @@ pub fn loadPrelude(v: *Vm) !void {
         return e;
     };
     @import("jit.zig").mark(v);
+    try v.enterHome();
     if (coverage.enabled) coverage.seal();
 }
 

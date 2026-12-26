@@ -210,4 +210,17 @@ printf 'use: other\n: main other print cr ;\n' >ring/a/src/main.pstc
 echo ': other ( -- s ) "from b" ;' >ring/b/src/other.pstc
 (cd ring/a && check 'projects that use one another' 0 'modules checked' "$pstc" check)
 
+# a vocabulary written in Zig: checked, run, and packed into a program that needs no Zig
+"$pstc" new native >/dev/null
+cd native || exit 1
+printf 'pub fn treble(x: i64) i64 {\n    return x * 3;\n}\n' >src/trio.zig
+printf 'use: trio\n: main ( -- ) 14 treble . cr ;\n' >src/main.pstc
+check 'a Zig vocabulary is checked' 0 '3 modules checked' "$pstc" check
+check 'and runs' 0 42 "$pstc" run
+check 'and is built in' 0 'built' "$pstc" build
+check 'and the program needs no Zig' 0 42 env -i ./build/native
+printf 'pub fn treble(x: i64) i64 { return x * ; }\n' >src/trio.zig
+check 'a Zig mistake is shown' 1 'zig could not build' "$pstc" run
+cd ..
+
 exit $failed

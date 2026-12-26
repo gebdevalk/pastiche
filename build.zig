@@ -161,6 +161,8 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_int_tests = b.addRunArtifact(int_tests);
+    // the Zig vocabularies of the tests are built with this compiler (src/native.zig)
+    run_int_tests.setEnvironmentVariable("PASTICHE_ZIG", b.graph.zig_exe);
 
     // A top level step for running all tests. dependOn can be called multiple
     // times and since the two run steps do not depend on one another, this will
@@ -174,6 +176,7 @@ pub fn build(b: *std.Build) void {
     const cli_tests = b.addSystemCommand(&.{"sh"});
     cli_tests.addFileArg(b.path("test/cli.sh"));
     cli_tests.addArtifactArg(exe);
+    cli_tests.setEnvironmentVariable("PASTICHE_ZIG", b.graph.zig_exe);
     cli_tests.expectExitCode(0);
     test_step.dependOn(&cli_tests.step);
 
@@ -188,6 +191,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     const run_cov_tests = b.addRunArtifact(cov_tests);
+    run_cov_tests.setEnvironmentVariable("PASTICHE_ZIG", b.graph.zig_exe);
     const cov_step = b.step("coverage", "Run the tests counting which words ran, and report the ones that never did");
     cov_step.dependOn(&run_cov_tests.step);
 

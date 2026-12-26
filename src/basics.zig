@@ -159,26 +159,38 @@ fn makeDir(vm: *Vm) Error!void {
 
 pub const Source = struct { path: []const u8, src: []const u8 };
 
-/// The file a `load`, `require` or `use:` names: as written from the folder of the file
-/// asking, then in the project's source folders, in the folders of `$PASTICHE_PATH` and in
-/// `~/.local/share/pastiche/lib`. `.pstc` may be left off. A module is not looked for
-/// beside the file asking first: its name means the same file from everywhere.
-pub fn locate(vm: *Vm, given: []const u8, what: enum { file, module }) Error!?Source {
+/// The file a `load` or `require` names: as written from the folder of the file asking,
+/// then in the project's source folders, in the folders of `$PASTICHE_PATH` and in
+/// `~/.local/share/pastiche/lib`. `.pstc` may be left off. A module is looked for in the
+/// same folders, but not beside the file asking: its name means one thing from everywhere.
+pub fn locate(vm: *Vm, given: []const u8) Error!?Source {
     const absolute = std.fs.path.isAbsolute(given);
     const extensions: []const []const u8 = if (std.fs.path.extension(given).len > 0) &.{""} else &.{ "", ".pstc" };
     // a built program carries its files
     if (vm.bundle) |bundle| if (!absolute) {
         for (extensions) |ext| {
             const name = try std.mem.concat(vm.a, u8, &.{ given, ext });
-            const beside = if (what == .file) try std.fs.path.resolvePosix(vm.a, &.{ vm.dir, name }) else name;
+            const beside = try std.fs.path.resolvePosix(vm.a, &.{ vm.dir, name });
             for ([_][]const u8{ beside, name }) |key| {
                 if (bundle.get(key)) |src| return .{ .path = key, .src = src };
             }
         }
     };
     const io = vm.io orelse return null;
+    const dirs = try folders(vm, absolute, true);
+    for (dirs) |d| for (extensions) |ext| {
+        const name = try std.mem.concat(vm.a, u8, &.{ given, ext });
+        const file = try readIn(vm, io, d, name, absolute) orelse continue;
+        try keep(vm, name, file);
+        return file;
+    };
+    return null;
+}
+
+/// where a name is looked for, in the order tried
+fn folders(vm: *Vm, absolute: bool, beside: bool) Error![]const []const u8 {
     var dirs: std.ArrayList([]const u8) = .empty;
-    if (what == .file or vm.search.len == 0) try dirs.append(vm.a, vm.dir);
+    if (beside) try dirs.append(vm.a, vm.dir);
     if (!absolute) {
         try dirs.appendSlice(vm.a, vm.search);
         if (std.c.getenv("PASTICHE_PATH")) |p| {
@@ -187,25 +199,52 @@ pub fn locate(vm: *Vm, given: []const u8, what: enum { file, module }) Error!?So
         }
         if (std.c.getenv("HOME")) |h| try dirs.append(vm.a, try std.fs.path.join(vm.a, &.{ std.mem.span(h), ".local/share/pastiche/lib" }));
     }
-    for (dirs.items) |d| for (extensions) |ext| {
-        const name = try std.mem.concat(vm.a, u8, &.{ given, ext });
-        const path = if (absolute or d.len == 0) name else try std.fs.path.join(vm.a, &.{ d, name });
-        const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch |e| switch (e) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => continue,
-        };
-        if (vm.found) |found| if (!absolute) {
-            const gop = try found.files.getOrPut(found.a, try found.a.dupe(u8, name));
-            if (!gop.found_existing) gop.value_ptr.* = try found.a.dupe(u8, src);
-        };
-        return .{ .path = path, .src = src };
+    return dirs.items;
+}
+
+fn readIn(vm: *Vm, io: Io, d: []const u8, name: []const u8, absolute: bool) Error!?Source {
+    const path = if (absolute or d.len == 0) name else try std.fs.path.join(vm.a, &.{ d, name });
+    const src = Io.Dir.cwd().readFileAlloc(io, path, vm.a, .limited(16 << 20)) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
     };
-    return null;
+    return .{ .path = path, .src = src };
+}
+
+/// for `build`: remember a file the program will have to carry
+fn keep(vm: *Vm, name: []const u8, file: Source) Error!void {
+    const found = vm.found orelse return;
+    if (std.fs.path.isAbsolute(name)) return;
+    const gop = try found.files.getOrPut(found.a, try found.a.dupe(u8, name));
+    if (!gop.found_existing) gop.value_ptr.* = try found.a.dupe(u8, file.src);
+}
+
+pub const Module = struct { zig: ?Source = null, pstc: ?Source = null };
+
+/// The files of the module at `base`: `base.zig`, `base.pstc` or both, from the first
+/// folder that has either.
+pub fn locateModule(vm: *Vm, base: []const u8) Error!Module {
+    const zig = try std.mem.concat(vm.a, u8, &.{ base, ".zig" });
+    const pstc = try std.mem.concat(vm.a, u8, &.{ base, ".pstc" });
+    if (vm.bundle) |bundle| {
+        var m: Module = .{};
+        if (bundle.get(zig)) |src| m.zig = .{ .path = zig, .src = src };
+        if (bundle.get(pstc)) |src| m.pstc = .{ .path = pstc, .src = src };
+        if (m.zig != null or m.pstc != null) return m;
+    }
+    const io = vm.io orelse return .{};
+    for (try folders(vm, false, vm.search.len == 0)) |d| {
+        // the library, not this source, is what a built program carries (native.zig)
+        const m: Module = .{ .zig = try readIn(vm, io, d, zig, false), .pstc = try readIn(vm, io, d, pstc, false) };
+        if (m.pstc) |file| try keep(vm, pstc, file);
+        if (m.zig != null or m.pstc != null) return m;
+    }
+    return .{};
 }
 
 /// The file a `load` or `require` names; an error when there is none.
 pub fn find(vm: *Vm, given: []const u8) Error!Source {
-    if (try locate(vm, given, .file)) |file| return file;
+    if (try locate(vm, given)) |file| return file;
     vm.err_token = given;
     return error.FileFailed;
 }

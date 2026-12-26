@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html" aria-current="page">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-25 18:21</p>
+<p class="stamp">Projects in Pastiche &middot; rendered 2026-12-26 09:09</p>
 <h1 id="projects-in-pastiche">Projects in Pastiche</h1>
 <h2 id="install">Install</h2>
 <p>From a copy of the source, with Zig 0.16.0:</p>
@@ -111,6 +111,12 @@ dependencies, the folders of <code>$PASTICHE_PATH</code>, and
 <code>~/.local/share/pastiche/lib</code>. Modules that use one another
 in a circle are refused. <code>check</code> reports a module name that
 two source folders have.</p>
+<p>A module may be written in Zig: <code>src/dsp.zig</code> is the
+module <code>dsp</code>, and every <code>pub fn</code> in it a word (<a
+href="reference.html#vocabularies-in-zig">Vocabularies in Zig</a>).
+<code>src/dsp.pstc</code> beside it adds words in Pastiche to the same
+module. A <code>.zig</code> file that another imports is its helper, and
+<code>check</code> does not take it for a module.</p>
 <h2 id="dependencies">Dependencies</h2>
 <p>A dependency is another project: a folder, or a git repository at one
 commit.</p>
@@ -128,11 +134,12 @@ Their code runs as your program does: use what you trust.</p>
 <h2 id="a-program-that-runs-by-itself">A program that runs by
 itself</h2>
 <p><code>pastiche build</code> copies the interpreter and adds the
-modules the program loads. The result needs no source and no installed
-Pastiche, and all its arguments are the program's. It is not compiled to
-machine code, and C libraries it calls must be on the machine that runs
-it. A module loaded only while running (by <code>load</code> on a name
-made then) is not packed in.</p>
+modules the program loads. The result needs no source, no installed
+Pastiche and no Zig, and all its arguments are the program's. The
+library of each Zig module is packed in, built for this kind of machine.
+Pastiche code is not compiled ahead, and C libraries it calls must be on
+the machine that runs it. A module loaded only while running (by
+<code>load</code> on a name made then) is not packed in.</p>
 <h2 id="calling-c">Calling C</h2>
 <p><code>c-function</code> makes a word from a function of a shared
 library:</p>

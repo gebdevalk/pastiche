@@ -343,6 +343,10 @@ pub const Frame = struct {
 pub const Vocab = struct {
     name: []const u8,
     words: std.StringHashMapUnmanaged(*Word) = .empty,
+    /// made by loading a module's files
+    loaded: bool = false,
+    /// `close:`: its words stay as they are, and it takes no more
+    closed: bool = false,
 };
 
 /// What `saveVocabs` captures, so a file's `use:` and `in:` can be undone.
@@ -360,6 +364,8 @@ pub const Word = struct {
     name: []const u8,
     /// Set by `immediate`: a word defined in the language that runs while compiling.
     imm: bool = false,
+    /// made from a Zig function (native.zig)
+    zig: bool = false,
     /// where it was defined, "" for the prompt and the library's own
     file: []const u8 = "",
     line: u32 = 0,
@@ -481,6 +487,9 @@ pub const Vm = struct {
     kernel: *Vocab = undefined,
     /// Where `:` and `define` put new words (`in:` changes it).
     current: *Vocab = undefined,
+    /// where the program's own words go: `user` once the library is loaded, so that a
+    /// definition hides a word of the library and leaves the library as it was
+    home: *Vocab = undefined,
     /// `refer` aliases: `alias/name` is `name` of the vocabulary.
     aliases: std.StringHashMapUnmanaged(*Vocab) = .empty,
     /// `use:` vocabularies, front first.
@@ -553,6 +562,8 @@ pub const Vm = struct {
     capture: ?*Io.Writer.Allocating = null,
     /// the C functions declared (ffi.zig)
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
+    /// the words made from Zig functions (native.zig)
+    natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -640,6 +651,7 @@ pub const Vm = struct {
         try vm.vocabs.put(a, kernel.name, kernel);
         vm.kernel = kernel;
         vm.current = kernel;
+        vm.home = kernel;
         try vm.stack.ensureTotalCapacityPrecise(a, stack_size);
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
@@ -730,6 +742,10 @@ pub const Vm = struct {
     /// For defining: the word in the current vocabulary. A word of the same
     /// name further down the search order is shadowed, not redefined.
     pub fn getOrCreateWord(self: *Vm, name: []const u8) !*Word {
+        if (self.current.closed) {
+            self.err_token = try std.fmt.allocPrint(self.a, "cannot define `{s}`: the vocabulary `{s}` is closed", .{ name, self.current.name });
+            return error.Failed;
+        }
         const w = try self.wordIn(self.current, name);
         w.private = self.private_mode;
         return w;
@@ -753,8 +769,25 @@ pub const Vm = struct {
 
     // ---- vocabularies ----
 
+    /// `close: name`
+    pub fn closeVocab(self: *Vm, name: []const u8) Error!void {
+        const v = try self.findVocab(name);
+        v.closed = true;
+        // `private` and `immediate` change the last word defined
+        self.last_def = null;
+    }
+
+    /// The library is in, and closed: from here on definitions are the program's own.
+    pub fn enterHome(self: *Vm) Error!void {
+        self.kernel.closed = true;
+        if (self.vocabs.get("math")) |v| v.closed = true;
+        try self.inVocab("user");
+        self.home = self.current;
+    }
+
     /// Resolve a name: `vocab/word` goes straight to that vocabulary, as does
-    /// `alias/word` for an alias made with `refer`; anything else searches the current vocabulary, the `use:` order, then the kernel.
+    /// `alias/word` for an alias made with `refer`; anything else searches the current
+    /// vocabulary, the `use:` order, `user` (but not from inside a module), then the kernel.
     pub fn lookup(self: *const Vm, name: []const u8) ?*Word {
         if (std.mem.indexOfScalar(u8, name, '/')) |i| {
             if (i > 0 and i + 1 < name.len) {
@@ -764,6 +797,8 @@ pub const Vm = struct {
         // A vocabulary sees all its own words; `use:` exports only the public ones.
         if (self.current != self.kernel) if (self.current.words.get(name)) |w| return w;
         for (self.order.items) |v| if (v.words.get(name)) |w| if (!w.private) return w;
+        // a module means the same whoever uses it
+        if (self.modules.items.len == 0 and self.home != self.kernel) if (self.home.words.get(name)) |w| if (!w.private) return w;
         const w = self.kernel.words.get(name) orelse return null;
         return if (!w.private or self.current == self.kernel) w else null;
     }
@@ -799,7 +834,29 @@ pub const Vm = struct {
         const v = try self.moduleVocab(name);
         if (v == self.kernel) return; // always searched, always last
         self.dropFromOrder(v);
+        try self.warnClashes(v);
         try self.order.insert(self.a, 0, v);
+    }
+
+    /// Say which words of `v`, about to be searched first, share a name with a word
+    /// already in view.
+    fn warnClashes(self: *Vm, v: *Vocab) Error!void {
+        const lx = self.lex orelse return;
+        if (lx.static) return;
+        const own = self.modules.items.len == 0 and self.home != self.kernel and v != self.home;
+        var words = v.words.iterator();
+        while (words.next()) |e| {
+            if (e.value_ptr.*.private) continue;
+            const name = e.key_ptr.*;
+            for (self.order.items) |other| {
+                const had = other.words.get(name) orelse continue;
+                if (had.private or had == e.value_ptr.*) continue;
+                try self.warn(lx.tok_start, try std.fmt.allocPrint(self.a, "`{s}` of {s} hides `{s}` of {s}", .{ name, v.name, name, other.name }));
+                break;
+            }
+            if (own and self.home.words.contains(name))
+                try self.warn(lx.tok_start, try std.fmt.allocPrint(self.a, "`{s}` of {s} is hidden by your own `{s}`", .{ name, v.name, name }));
+        }
     }
 
     /// `unuse: name`: stop searching it. If it is where definitions go, they
@@ -808,7 +865,7 @@ pub const Vm = struct {
         const v = try self.findVocab(name);
         if (v == self.kernel) return error.Syntax;
         self.dropFromOrder(v);
-        if (self.current == v) self.current = self.kernel;
+        if (self.current == v) self.current = self.home;
     }
 
     /// The vocabulary `name`; when there is none yet, the module of that name is loaded:
@@ -821,9 +878,13 @@ pub const Vm = struct {
             });
             return error.Failed;
         };
-        if (self.vocabs.get(name)) |v| return v;
+        if (self.vocabs.get(name)) |v| {
+            try self.warnSkipped(v);
+            return v;
+        }
         const path = try self.modulePath(name) orelse return self.findVocab(name);
-        const file = try basics.locate(self, path, .module) orelse return self.findVocab(name);
+        const files = try basics.locateModule(self, path);
+        if (files.zig == null and files.pstc == null) return self.findVocab(name);
         if (self.builders.items.len != 0 or self.braces.items.len != 0) {
             self.err_token = try std.fmt.allocPrint(self.a, "use: {s} loads a file, so it cannot stand inside a definition", .{name});
             return error.Failed;
@@ -831,7 +892,7 @@ pub const Vm = struct {
         const saved = try self.saveVocabs();
         const private = self.private_mode;
         const v = try self.a.create(Vocab);
-        v.* = .{ .name = try self.a.dupe(u8, name) };
+        v.* = .{ .name = try self.a.dupe(u8, name), .loaded = true };
         try self.vocabs.put(self.a, v.name, v);
         // one that fails leaves nothing, so it can be mended and used again
         errdefer _ = self.vocabs.remove(v.name);
@@ -844,18 +905,33 @@ pub const Vm = struct {
             self.private_mode = private;
             self.restoreVocabs(saved);
         }
-        try self.load(file.path, file.src);
+        // the Zig words first, so the Pastiche beside them can use them
+        if (files.zig) |file| try @import("native.zig").load(self, name, file);
+        if (files.pstc) |file| try self.load(file.path, file.src);
         return v;
     }
 
-    /// `a.b` as the file a/b.pstc; null for what cannot name a module
+    /// A module's files are not read when its vocabulary is there already, made by `in:`
+    /// or built in: say so, once.
+    fn warnSkipped(self: *Vm, v: *Vocab) Error!void {
+        if (v.loaded or v == self.kernel or v == self.home) return;
+        const lx = self.lex orelse return;
+        if (lx.static) return;
+        const path = try self.modulePath(v.name) orelse return;
+        const files = try basics.locateModule(self, path);
+        const file = files.pstc orelse files.zig orelse return;
+        v.loaded = true;
+        try self.warn(lx.tok_start, try std.fmt.allocPrint(self.a, "{s} is not read: there is a vocabulary `{s}` already", .{ file.path, v.name }));
+    }
+
+    /// `a.b` as the path a/b, without an extension; null for what cannot name a module
     fn modulePath(self: *Vm, name: []const u8) Error!?[]const u8 {
         var parts = std.mem.splitScalar(u8, name, '.');
         while (parts.next()) |p| {
             if (p.len == 0 or std.mem.indexOfScalar(u8, p, '/') != null) return null;
         }
-        const path = try std.mem.concat(self.a, u8, &.{ name, ".pstc" });
-        std.mem.replaceScalar(u8, path[0..name.len], '.', '/');
+        const path = try self.a.dupe(u8, name);
+        std.mem.replaceScalar(u8, path, '.', '/');
         return path;
     }
 
@@ -1611,7 +1687,7 @@ pub const Vm = struct {
         self.tasks.clearRetainingCapacity();
         self.load_note = "";
         self.order.clearRetainingCapacity();
-        self.current = self.kernel;
+        self.current = self.home;
     }
 
     fn currentScope(self: *Vm) *Scope {
@@ -2000,6 +2076,10 @@ pub const Vm = struct {
     pub fn warnIfReplaces(self: *Vm, name: []const u8, offset: usize) Error!void {
         const lx = self.lex orelse return;
         if (lx.static) return;
+        if (self.current.words.get(name)) |w| if (w.zig) {
+            try self.warn(offset, try std.fmt.allocPrint(self.a, "`{s}` replaces the Zig word of that name", .{name}));
+            w.zig = false;
+        };
         const word = self.kernel.words.get(name) orelse return;
         if (word.seq != 0) return;
         const does = if (self.current == self.kernel) "replaces" else "hides";
