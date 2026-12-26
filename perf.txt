@@ -71,8 +71,8 @@ pastiche's Collatz, 20 otherwise) and the best run is shown, timed from inside.
   in advance, so those two are not measurements of the work.
 
   pastiche's integer loop is timed as (21 repeats - 1 repeat) / 20 of the whole
-  process, because its compiler only speeds that loop up at top level. Written
-  inside a definition, with the same box, it takes about 560 ms.
+  process, because the loop is written at top level on a box and only runs as
+  machine code there. The same loop in a word takes the same time.
 
 
 3. Interpreter, compiler and to-zig: (6 benchmarks, ReleaseSafe build)

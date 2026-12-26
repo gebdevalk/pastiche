@@ -1679,6 +1679,21 @@ test "a loop outside a definition runs as machine code, boxes and all" {
     try expectErr(error.OutOfRange, "1 <box> to p 0 100 for _ => p @ 2 * p ! end");
 }
 
+test "a box a word makes for itself is one of its locals in machine code" {
+    try expectOut("45 16.0 ",
+        \\: a ( -- num ) 0 <box> to x 0 10 for i => x @ i + x ! end x @ ; a .
+        \\: c ( -- num ) 0.5 <box> to x 0 5 for _ => x @ 2.0 * x ! end x @ ; c .
+    );
+    // one box under two names
+    try expectOut("8 ", ": b ( num -- num ) n => n <box> to x x to y x @ 1 + y ! x @ ; 7 b .");
+    // a new box every turn, and one that leaves its word: left to the interpreter
+    try expectOut("3 9 ",
+        \\: e ( -- num ) 0 <box> to t 0 3 for i => i <box> to x x @ t @ + t ! end t @ ; e .
+        \\: m ( num -- <num> ) n => n <box> to x x ; 9 m @ .
+    );
+    try expectErr(error.OutOfRange, ": g ( num -- num ) n => n <box> to x x @ x @ * x ! x @ ; 4000000000 g .");
+}
+
 test "native code gives a flag as a flag, however the word ends" {
     try expectOut("true false ", ": t ( num -- bool ) 2 <= ; 1 t . 5 t .");
     try expectOut("true false ", ": e 2 mod 0 = ; : f e ; 4 f . 3 f .");

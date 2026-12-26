@@ -656,7 +656,7 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },  .{ "-", .sub },      .{ "*", .mul },    .{ "/", .div },
     .{ "mod", .mod }, .{ "=", .eq },      .{ "<", .lt },     .{ "and", .@"and" },
@@ -664,7 +664,7 @@ const prim_names = [_]struct { []const u8, Prim }{
     .{ "swap", .swap }, .{ "over", .over },   .{ "@", .fetch },  .{ "!", .store },
     .{ "curry", .curry }, .{ "length", .length },
     .{ "mark", .mark }, .{ "mark>one", .one }, .{ "mark>struct", .build }, .{ "ratio", .ratio },
-    .{ "get", .get }, .{ "set!", .set }, .{ "new-buffer", .new },
+    .{ "get", .get }, .{ "set!", .set }, .{ "new-buffer", .new }, .{ "<box>", .box },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -709,7 +709,11 @@ const Built = struct { type: *const records.Type, fields: []const Cap };
 /// one that was there before the run, whose writes are remembered.
 const Mem = struct { elem: records.FieldKind, ptr: u32, len: u32, mutable: bool, outside: bool };
 /// `elem` is the kind written after `buffer`, which `new-buffer` reads.
-const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem };
+const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem, cell: Cell };
+
+/// A box a word makes for itself: one of its locals. Nothing that could take it out of
+/// the word accepts a box, so it is never made.
+const Cell = struct { local: u32, ty: Ty };
 
 /// What the code called from outside has that a word it calls has not: boxes, and for a
 /// block, names that live on after it.
@@ -1198,21 +1202,19 @@ const Compiler = struct {
                 try c.move(x.d, try again(b, x));
             },
             .fetch => {
-                const box = try pop(b);
-                if (box.box == 0 or box.box >= first_object) return error.No;
-                const k = box.box - 1;
-                try c.loadLocal(b.nlocals + k);
-                try c.store(try push(b, tyAt(b.root.?.cell_flags, k)));
+                const cell = try c.cellOf(b, (try pop(b)).box);
+                try c.loadLocal(cell.local);
+                try c.store(try push(b, cell.ty));
             },
             .store => {
-                const box = try pop(b);
-                if (box.box == 0 or box.box >= first_object) return error.No;
-                const k = box.box - 1;
+                const cell = try c.cellOf(b, (try pop(b)).box);
                 const x = try popValue(b);
-                if (x.ty != tyAt(b.root.?.cell_flags, k)) return error.No;
+                if (x.ty != cell.ty) return error.No;
                 try c.load(x.d);
-                try c.storeLocal(b.nlocals + k);
+                try c.storeLocal(cell.local);
             },
+            // only where `newCell` takes it
+            .box => return error.No,
         }
     }
 
@@ -1244,6 +1246,31 @@ const Compiler = struct {
             .mem => |m| m,
             else => null,
         };
+    }
+
+    /// The local a box is in: an argument's, or one the word made.
+    fn cellOf(c: *const Compiler, b: *const Body, ref: u8) Failed!Cell {
+        if (ref == 0) return error.No;
+        if (ref < first_object) return .{ .local = b.nlocals + ref - 1, .ty = tyAt(b.root.?.cell_flags, ref - 1) };
+        return switch (c.objects.items[ref - first_object]) {
+            .cell => |cell| cell,
+            else => error.No,
+        };
+    }
+
+    /// `<box>` in a word, at `at`. Not in a loop, where each turn would make another.
+    fn newCell(c: *Compiler, b: *Body, ops: []const vm_mod.Op, at: usize) Failed!void {
+        if (b.root) |r| if (r.region) return error.No;
+        for (ops[at..], at..) |op, j| switch (op) {
+            .back => |n| if (j + 1 - n <= at) return error.No,
+            .for_back => |x| if (j + 1 - x.back <= at) return error.No,
+            else => {},
+        };
+        const x = try popValue(b);
+        const local_ = try hidden(b);
+        try c.load(x.d);
+        try c.storeLocal(local_);
+        try c.pushObject(b, .{ .cell = .{ .local = local_, .ty = x.ty } });
     }
 
     fn popMem(c: *Compiler, b: *Body) Failed!Mem {
@@ -1793,7 +1820,8 @@ const Compiler = struct {
     fn small(c: *Compiler, code: *const Code, deep: u32) bool {
         if (code.nslots != 0 or code.ops.len > 12 or deep == 4) return false;
         for (code.ops) |op| switch (op) {
-            .call => |w| if (c.primOf(w) == null and (w.impl != .code or !c.small(w.impl.code, deep + 1))) return false,
+            // a word that makes a box is compiled as a word, not put in place
+            .call => |w| if (c.primOf(w) == .box or c.primOf(w) == null and (w.impl != .code or !c.small(w.impl.code, deep + 1))) return false,
             .push => |v| if (tyOf(v) == null) return false,
             else => return false,
         };
@@ -1995,6 +2023,10 @@ const Compiler = struct {
             switch (ops[i]) {
                 .push => |v| try c.literal(&b, v),
                 .call => |w| {
+                    if (c.primOf(w) == .box) {
+                        try c.newCell(&b, ops, i);
+                        continue;
+                    }
                     const tail = i + 1 == ops.len or (ops[i + 1] == .jump and i + 2 + ops[i + 1].jump == ops.len);
                     // a tail call has to leave what this word leaves
                     const same = tail and w.impl == .code and !c.small(w.impl.code, 0) and root == null and (try c.arity(w)).out == c.jobs.items[j].nout.?;
@@ -2162,7 +2194,7 @@ const Compiler = struct {
 
     fn setLocal(c: *Compiler, b: *Body, k: u32, v: Item) Failed!void {
         // of the things known while compiling, only an argument's vector stays where it is
-        if (v.box >= first_object) {
+        if (v.box >= first_object and c.objects.items[v.box - first_object] != .cell) {
             const s = c.stream(v.box) orelse return error.No;
             if (s.source != .array or s.stages.len != 0) return error.No;
         }
