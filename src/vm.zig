@@ -52,7 +52,7 @@ const max_depth = 50_000;
 /// (overflow is `error.StackOverflow`).
 /// The data stack: one plain array of any values. It is not on the heap, so it is never
 /// collected; the collector only looks at the cells in use.
-pub const Cells = [1024]Value;
+pub const Cells = [16384]Value;
 const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
 /// how long the collector goes on at a time, and what it is given for the rest of its work

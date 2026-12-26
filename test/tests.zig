@@ -489,10 +489,10 @@ test "the fixed capacities" {
     // the return stack
     try expectErr(error.StackOverflow, ": r 1 r ; r");
     // the data stack
-    try expectErr(error.StackOverflow, "0 1025 for _ => 1 end");
-    try expectOut("1 ", "0 1024 for _ => 1 end .");
-    try expectErr(error.StackOverflow, "[ " ++ "1 " ** 1025 ++ "]");
-    try expectOut("1024 ", "[ " ++ "1 " ** 1024 ++ "] length .");
+    try expectErr(error.StackOverflow, "0 16385 for _ => 1 end");
+    try expectOut("1 ", "0 16384 for _ => 1 end .");
+    try expectErr(error.StackOverflow, "[ " ++ "1 " ** 16385 ++ "]");
+    try expectOut("16384 ", "[ " ++ "1 " ** 16384 ++ "] length .");
 }
 
 
@@ -1522,7 +1522,7 @@ test "fractions have 64-bit parts and calls go deep" {
     try expectOut("20000000001/2 ", "10000000000 1/2 + .");
     try expectErr(error.OutOfRange, "1 4000000000000 ratio 1 4000000000001 ratio *");
     try expectOut("20000 ", ": down ( n -- n ) dup 0 = not if 1- down 1+ end ; 20000 down .");
-    try expectOut("1000 ", "0 1000 for i => i end depth .");
+    try expectOut("5000 ", "0 5000 for i => i end depth .");
 }
 
 test "structs inside unions and structs" {
@@ -2669,9 +2669,9 @@ test "tasks share one stack, and each finds there what it left" {
         \\1 to a [ a 2 ] 0 30 for i => 0 100 for j => '(j one) spawn end run-tasks end . c @ .
     );
     // what waits is set aside: together they have more than the stack has room for
-    try expectOut("3 2000 ",
+    try expectOut("3 40000 ",
         \\0 <box> constant c
-        \\3 0 20 for i => '(0 100 for j => 1 end yield 0 99 for j => + end c @ + c !) spawn end run-tasks . c @ .
+        \\3 0 20 for i => '(0 2000 for j => 1 end yield 0 1999 for j => + end c @ + c !) spawn end run-tasks . c @ .
     );
     // with collections between, also of what a waiting task has
     try expectOut("5 5 5 ",
@@ -2681,6 +2681,6 @@ test "tasks share one stack, and each finds there what it left" {
     // one that fails leaves nothing behind for the others or the caller
     try expectTaskFailure("1 task: stack underflow\n9 ", "9 '(1 yield .) spawn '(5 6 yield drop drop drop) spawn run-tasks .");
     // the caller's part counts: there is one stack
-    try expectErr(error.StackOverflow, "0 1000 for _ => 1 end [ " ++ "1 " ** 30 ++ "]");
-    try expectTaskFailure("task: stack overflow\n7 ", "0 1000 for _ => 7 end '([ " ++ "1 " ** 30 ++ "]) spawn run-tasks .");
+    try expectErr(error.StackOverflow, "0 16360 for _ => 1 end [ " ++ "1 " ** 30 ++ "]");
+    try expectTaskFailure("task: stack overflow\n7 ", "0 16360 for _ => 7 end '([ " ++ "1 " ** 30 ++ "]) spawn run-tasks .");
 }
