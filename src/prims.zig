@@ -518,6 +518,8 @@ pub fn register(vm: *Vm) !void {
     const ffi = @import("ffi.zig");
     for (ffi.words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("native.zig").words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("gear.zig").words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("gear.zig").immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (ffi.immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (debug.words) |e| try vm.defPrim(e[0], e[1]);
     for (debug.immediates) |e| try vm.defImmediate(e[0], e[1]);

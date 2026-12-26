@@ -564,6 +564,8 @@ pub const Vm = struct {
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
     /// the words made from Zig functions (native.zig)
     natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
+    /// the words translated to Zig (gear.zig)
+    gears: std.ArrayList(*const anyopaque) = .empty,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -678,7 +680,7 @@ pub const Vm = struct {
 
     /// Collect once the heap has doubled since the last time. Called only between two
     /// operations, where every live value is on a stack or in a frame.
-    inline fn maybeCollect(self: *Vm) Error!void {
+    pub inline fn maybeCollect(self: *Vm) Error!void {
         if (self.heap) |heap| if (heap.used >= self.gc_limit) {
             const began = prims.nowNs();
             try self.collect();
@@ -1482,7 +1484,7 @@ pub const Vm = struct {
         self.frames.items.len -= 1;
     }
 
-    fn callWord(self: *Vm, w: *Word) Error!void {
+    pub fn callWord(self: *Vm, w: *Word) Error!void {
         if (coverage.enabled) w.hits.* += 1;
         switch (w.impl) {
             .undefined => {

@@ -1893,3 +1893,52 @@ test "a closed vocabulary takes no new word and changes none" {
     try expectErr(error.Failed, "use: math in: math : mine 1 ;");
     try expectOut("1 ", "in: kernel 1 .");
 }
+
+/// `words`, run by the interpreter and then translated to Zig, must print the same
+fn sameInZig(words: []const u8, names: []const u8, use: []const u8) !void {
+    var plain: std.ArrayList(u8) = .empty;
+    defer plain.deinit(testing.allocator);
+    var zig: std.ArrayList(u8) = .empty;
+    defer zig.deinit(testing.allocator);
+    try plain.print(testing.allocator, "{s} {s}", .{ words, use });
+    try zig.print(testing.allocator, "{s}", .{words});
+    var it = std.mem.tokenizeScalar(u8, names, ' ');
+    while (it.next()) |n| try zig.print(testing.allocator, " to-zig: {s}", .{n});
+    try zig.print(testing.allocator, " {s}", .{use});
+    var texts: [2][]u8 = undefined;
+    for (&texts, [_][]const u8{ plain.items, zig.items }) |*text, src| {
+        var heap: root.Heap = .{};
+        defer heap.deinit();
+        var aw: Io.Writer.Allocating = .init(testing.allocator);
+        defer aw.deinit();
+        var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+        vm.heap = &heap;
+        vm.io = testing.io;
+        try root.loadPrelude(&vm);
+        try evalWhole(&vm, src);
+        text.* = try testing.allocator.dupe(u8, aw.written());
+    }
+    defer for (texts) |t| testing.allocator.free(t);
+    try testing.expectEqualStrings(texts[0], texts[1]);
+}
+
+test "words translated to Zig say what they said interpreted" {
+    try sameInZig(
+        \\: sq ( num -- num ) dup * ;
+        \\: total ( num -- num ) n => 0 to s 0 n for i => s i sq + 7 mod to s end s ;
+        \\: fib ( num -- num ) n => n 2 < if n else n 1- fib n 2 - fib + end ;
+        \\: half ( f64 -- f64 ) 2.0 / ;
+        \\: greet ( str -- str ) name => "hi " name concat upper ;
+        \\: label ( num -- str ) v => v 50 < if "soft " else "loud " end v >str concat ;
+        \\: price ( {str num} str -- num ) get 2 * ;
+        \\: count-up ( num -- num ) n => { "x" 0 } to m 0 n for i => m "x" m "x" get 1+ assoc to m end m "x" get ;
+    ,
+        "total fib half greet label price count-up",
+        \\100 total . 12 fib . 3.0 half . "you" greet . 20 label . 90 label . { "a" 3 } "a" price . 50 count-up .
+    );
+    try sameInZig(": sq ( num -- num ) dup * ;", "sq", "3037000499 sq .");
+    // what the code cannot finish, the interpreter says
+    try testing.expectError(error.OutOfRange, sameInZig(": sq ( num -- num ) dup * ;", "sq", "4000000000 sq ."));
+    // a word written into the code and redefined: the code is out of date
+    try sameInZig(": one ( num -- num ) 1 + ; : f ( num -- num ) one ;", "f", "1 f . : one ( num -- num ) 10 + ; 1 f .");
+}
