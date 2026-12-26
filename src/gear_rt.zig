@@ -19,6 +19,9 @@ pub const Kind = enum(u8) { int, float, boolean, str, map, rat };
 
 pub const Host = extern struct {
     ctx: *anyopaque,
+    /// what stopped the code, as `code` numbers it; a translated function that fails
+    /// leaves it here and returns, and whoever called it looks
+    failed: u32 = 0,
     /// the values written in the words; their addresses differ from run to run
     consts: [*]const Val,
     box: *const fn (*anyopaque, Kind, *const Slot, *Val) callconv(.c) u32,
@@ -236,6 +239,13 @@ pub fn code(e: Fail) u32 {
         error.Zero => 3,
         error.Type => 4,
     };
+}
+
+/// leave a translated function with nothing
+pub noinline fn stop(h: *Host, comptime T: type, e: Fail) T {
+    @branchHint(.cold);
+    if (h.failed == 0) h.failed = code(e);
+    return undefined;
 }
 
 // A safety check still ends the program and says why.

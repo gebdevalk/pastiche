@@ -1997,3 +1997,17 @@ test "translated sequences, buffers, structs, fractions and tables" {
     );
     try testing.expectError(error.OutOfRange, sameInZig(": f ( num -- num ) n => n buffer u8 to b b 0 n set! b 0 get ;", "f", "255 f . 256 f ."));
 }
+
+test "a failure in a translated callee stops the word there" {
+    const words =
+        \\: down ( num -- num ) n => n 0 = if 10 0 / else n . n 1 - down 1 + end ;
+        \\: loop ( num -- ) n => 0 n for i => i . i 2 = if 1 0 / . end end ;
+        \\: ten ( num -- num ) 10 swap / ;
+        \\: fused ( num -- num ) iota '( ten ) map sum ;
+        \\: said ( num -- str ) n => n . "try (again) return error.Range" ;
+    ;
+    for ([_][]const u8{ "3 down .", "5 loop", "3 fused ." }) |use| {
+        try testing.expectError(error.DivideByZero, sameInZig(words, "down loop ten fused said", use));
+    }
+    try sameInZig(words, "said", "1 said .");
+}

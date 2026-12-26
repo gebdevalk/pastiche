@@ -141,7 +141,7 @@ const Gear = struct {
     shapes: []const Shape,
     source: []const u8,
 };
-const Entry_ = *const fn (*const rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
+const Entry_ = *const fn (*rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
 const Dep = struct { word: *const Word, impl: @FieldType(Word, "impl") };
 
 /// one function to write: a word, for arguments of these types
@@ -406,12 +406,13 @@ const Writer = struct {
                 open = true;
             }
             if (pc == ops.len) {
-                try code.appendSlice(w.a, "            return .{ ");
+                const one = j.out.?.len == 1;
+                try code.appendSlice(w.a, if (one) "            return " else "            return .{ ");
                 for (state.stack, j.out.?, 0..) |t, said, d| {
                     const n = try step.name('s', d, t);
-                    try code.print(w.a, "{s}, ", .{try step.convert(n, t, said)});
+                    try code.print(w.a, "{s}{s}", .{ try step.convert(n, t, said), if (one) "" else ", " });
                 }
-                try code.appendSlice(w.a, "};\n");
+                try code.appendSlice(w.a, if (one) ";\n" else "};\n");
                 open = false;
                 continue;
             }
@@ -425,24 +426,34 @@ const Writer = struct {
 
         var head: Step = .{ .w = w, .j = j, .vars = &vars, .states = states, .final = true };
         var out: std.ArrayList(u8) = .empty;
-        try out.print(w.a, "\n// {s}\nconst R{d} = struct {{ ", .{ j.word.name, number });
-        for (j.out.?) |t| try out.print(w.a, "{s}, ", .{t.zig()});
-        try out.print(w.a, "}};\nfn f{d}(h: *const rt.Host, depth: u32", .{number});
+        // one value is returned as it is: a struct around it goes through memory
+        const one = j.out.?.len == 1;
+        try out.print(w.a, "\n// {s}\nconst R{d} = {s}", .{ j.word.name, number, if (one) "" else "struct { " });
+        for (j.out.?) |t| try out.print(w.a, "{s}{s}", .{ t.zig(), if (one) "" else ", " });
+        try out.appendSlice(w.a, if (one) ";\n" else "};\n");
+        // too deep for the machine stack: the interpreter goes on, on its own.
+        // Apart from the function, which would otherwise carry its frame
+        try out.print(w.a, "noinline fn deep{d}(h: *rt.Host, depth: u32", .{number});
         for (j.in, 0..) |t, i| try out.print(w.a, ", a{d}: {s}", .{ i, t.zig() });
-        try out.print(w.a, ") rt.Fail!R{d} {{\n    _ = &h;\n", .{number});
-        // too deep for the machine stack: the interpreter goes on, on its own
-        try out.print(w.a, "    if (depth > {d}) {{\n        const a = [_]rt.Val{{ ", .{max_depth});
+        try out.print(w.a, ") R{d} {{\n    @branchHint(.cold);\n    _ = &h;\n", .{number});
+        for (0..j.in.len) |i| try out.print(w.a, "    _ = &a{d};\n", .{i});
+        try out.appendSlice(w.a, "    const a = [_]rt.Val{ ");
         for (j.in, 0..) |t, i| {
             const n = try std.fmt.allocPrint(w.a, "a{d}", .{i});
             if (t.kind == .dict) continue;
             try out.print(w.a, "{s}, ", .{try head.convert(n, t, .any)});
         }
-        try out.print(w.a, "}};\n        var r: [{d}]rt.Val = undefined;\n        try rt.call(h, {d}, depth, &a, &r, false);\n        return .{{ ", .{ j.out.?.len, try w.index(&w.calls, j.word) });
+        try out.print(w.a, "}};\n    var r: [{d}]rt.Val = undefined;\n    try rt.call(h, {d}, depth, &a, &r, false);\n    return {s}", .{ j.out.?.len, try w.index(&w.calls, j.word), if (one) "" else ".{ " });
         for (j.out.?, 0..) |t, i| {
             const n = try std.fmt.allocPrint(w.a, "r[{d}]", .{i});
-            try out.print(w.a, "{s}, ", .{try head.convert(n, .any, t)});
+            try out.print(w.a, "{s}{s}", .{ try head.convert(n, .any, t), if (one) "" else ", " });
         }
-        try out.appendSlice(w.a, "};\n    }\n");
+        try out.appendSlice(w.a, if (one) ";\n}\n" else "};\n}\n");
+        try out.print(w.a, "fn f{d}(h: *rt.Host, depth: u32", .{number});
+        for (j.in, 0..) |t, i| try out.print(w.a, ", a{d}: {s}", .{ i, t.zig() });
+        try out.print(w.a, ") R{d} {{\n    _ = &h;\n    if (depth > {d}) return deep{d}(h, depth", .{ number, max_depth, number });
+        for (0..j.in.len) |i| try out.print(w.a, ", a{d}", .{i});
+        try out.appendSlice(w.a, ");\n");
         for (j.out.?) |t| if (t.kind == .dict) return w.refuse("{s}: a table of its own cannot be left", .{j.word.name});
         for (j.in, 0..) |t, i| _ = try head.name('s', i, t);
         for (vars.keys(), vars.values()) |name, t| if (t.kind == .dict) {
@@ -451,7 +462,75 @@ const Writer = struct {
         for (j.in, 0..) |t, i| try out.print(w.a, "    {s} = a{d};\n", .{ try head.name('s', i, t), i });
         try out.appendSlice(w.a, code.items);
         try out.appendSlice(w.a, "}\n");
-        j.text = out.items;
+        var labels: u32 = 0;
+        j.text = try w.withoutErrors(out.items, number, &labels);
+    }
+
+    /// A Zig error returned through every call costs more than the work of a small word.
+    /// So the body is written with `try`, and here each becomes: note why in the host
+    /// and leave; after a call of a translated function, look whether it did.
+    fn withoutErrors(w: *Writer, text: []const u8, number: usize, labels: *u32) Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        var i: usize = 0;
+        while (i < text.len) {
+            const rest = text[i..];
+            const starts = i == 0 or !(std.ascii.isAlphanumeric(text[i - 1]) or text[i - 1] == '_');
+            if (rest[0] == '"') {
+                const end = afterString(text, i);
+                try out.appendSlice(w.a, text[i..end]);
+                i = end;
+            } else if (std.mem.startsWith(u8, rest, "//")) {
+                const end = std.mem.indexOfScalarPos(u8, text, i, '\n') orelse text.len;
+                try out.appendSlice(w.a, text[i..end]);
+                i = end;
+            } else if (starts and std.mem.startsWith(u8, rest, "try ")) {
+                // `try name(...)`
+                const from = i + 4;
+                var at = std.mem.indexOfScalarPos(u8, text, from, '(').?;
+                const callee = text[from..at];
+                var depth: u32 = 0;
+                while (true) {
+                    switch (text[at]) {
+                        '"' => {
+                            at = afterString(text, at);
+                            continue;
+                        },
+                        '(' => depth += 1,
+                        ')' => depth -= 1,
+                        else => {},
+                    }
+                    at += 1;
+                    if (depth == 0) break;
+                }
+                const call = try w.withoutErrors(text[from..at], number, labels);
+                if (callee[0] == 'f' and callee.len > 1 and std.ascii.isDigit(callee[1])) {
+                    labels.* += 1;
+                    try out.print(w.a, "(c{d}: {{ const v = {s}; if (h.failed != 0) return undefined; break :c{d} v; }})", .{ labels.*, call, labels.* });
+                } else try out.print(w.a, "({s} catch |e| return rt.stop(h, R{d}, e))", .{ call, number });
+                i = at;
+            } else if (starts and std.mem.startsWith(u8, rest, "return error.")) {
+                var at = i + "return error.".len;
+                while (at < text.len and std.ascii.isAlphabetic(text[at])) at += 1;
+                try out.print(w.a, "return rt.stop(h, R{d}, {s})", .{ number, text[i + "return ".len .. at] });
+                i = at;
+            } else if (starts and std.mem.startsWith(u8, rest, "else return e;")) {
+                try out.print(w.a, "else return rt.stop(h, R{d}, e);", .{number});
+                i += "else return e;".len;
+            } else {
+                try out.append(w.a, rest[0]);
+                i += 1;
+            }
+        }
+        return out.items;
+    }
+
+    /// past the string that starts at `from`
+    fn afterString(text: []const u8, from: usize) usize {
+        var i = from + 1;
+        while (i < text.len and text[i] != '"') : (i += 1) {
+            if (text[i] == '\\') i += 1;
+        }
+        return i + 1;
     }
 
     /// Two ways to an op must bring a stack of one depth. A value that differs in type is
@@ -899,7 +978,8 @@ const Step = struct {
         for (s.stack.items[base..], callee.in, base..) |t, into, d| {
             try args.print(w.a, ", {s}", .{try s.convert(try s.name('s', d, t), t, into)});
         }
-        try s.line("    const r = try f{d}(h, depth + 1{s});", .{ number, args.items });
+        const one = callee.out.?.len == 1;
+        try s.line("    const r = {s}try f{d}(h, depth + 1{s}){s};", .{ if (one) ".{ " else "", number, args.items, if (one) " }" else "" });
         try s.line("    _ = &r;", .{});
         s.stack.shrinkRetainingCapacity(base);
         for (callee.out.?, 0..) |t, i| try s.push(t, "r[{d}]", .{i});
@@ -1328,13 +1408,13 @@ const Step = struct {
             if (maps) {
                 made += 1;
                 const next = try s.print("x{d}", .{made});
-                try body.print(a, "                const {s} = (try f{d}(h, depth + 1, {s}))[0];\n", .{ next, f.number, x });
+                try body.print(a, "                const {s} = try f{d}(h, depth + 1, {s});\n", .{ next, f.number, x });
                 x = next;
                 item = f.out;
             } else {
                 if (f.out.kind != .boolean) return false;
                 filtered = true;
-                try body.print(a, "                if (!(try f{d}(h, depth + 1, {s}))[0]) continue;\n", .{ f.number, x });
+                try body.print(a, "                if (!(try f{d}(h, depth + 1, {s}))) continue;\n", .{ f.number, x });
             }
         }
         if (at >= ops.len) return false;
@@ -1367,7 +1447,7 @@ const Step = struct {
             }
             const g = try s.lambda(ops[at + 1].push, &.{ acc, item }) orelse return false;
             if (!g.out.eql(acc)) return false;
-            step = try s.print("(try f{d}(h, depth + 1, acc, {s}))[0]", .{ g.number, x });
+            step = try s.print("try f{d}(h, depth + 1, acc, {s})", .{ g.number, x });
             end = at + 3;
         }
         const n = try s.pop();
@@ -1691,7 +1771,7 @@ fn gearCall(vm: *Vm) Error!void {
     }
     var out: [abi.max_results]rt.Val = undefined;
     var ctx: Ctx = .{ .vm = vm, .gear = g };
-    const host: rt.Host = .{
+    var host: rt.Host = .{
         .ctx = &ctx,
         .consts = g.consts.ptr,
         .box = hBox,
@@ -1832,8 +1912,9 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
         try src.appendSlice(w.a, "};\n");
     }
     for (w.jobs.items) |x| try src.appendSlice(w.a, x.text);
-    try src.appendSlice(w.a, "\nfn run(h: *const rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) rt.Fail!void {\n    _ = &h;\n    _ = &args;\n    _ = &out;\n    _ = &std;\n");
-    try src.print(w.a, "    const r = try f{d}(h, depth", .{root});
+    try src.appendSlice(w.a, "\nfn run(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) rt.Fail!void {\n    _ = &h;\n    _ = &args;\n    _ = &out;\n    _ = &std;\n");
+    const one = j.out.?.len == 1;
+    try src.print(w.a, "    const r = {s}f{d}(h, depth", .{ if (one) ".{ " else "", root });
     for (j.in, 0..) |t, i| {
         if (t.kind == .record) {
             try src.print(w.a, ", {s}", .{try w.unpack(try std.fmt.allocPrint(w.a, "args[{d}]", .{i}), t.n)});
@@ -1844,7 +1925,8 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
             try src.print(w.a, ", {s}((try rt.unbox(h, args[{d}], .{s}))){s}", .{ opener(k), i, @tagName(k), closer(k) });
         }
     }
-    try src.appendSlice(w.a, ");\n    _ = &r;\n");
+    try src.appendSlice(w.a, if (one) ") };\n" else ");\n");
+    try src.appendSlice(w.a, "    _ = &r;\n    if (h.failed != 0) return;\n");
     for (j.out.?, 0..) |t, i| {
         if (t.kind == .record) {
             const s = w.shapes.items[t.n];
@@ -1863,7 +1945,7 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
             try src.print(w.a, "    out[{d}] = try rt.box(h, .{s}, {s}(r[{d}]));\n", .{ i, @tagName(k), boxer(k), i });
         }
     }
-    try src.appendSlice(w.a, "}\n\nexport fn gear_entry(h: *const rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) callconv(.c) u32 {\n    run(h, args, out, depth) catch |e| return rt.code(e);\n    return 0;\n}\n");
+    try src.appendSlice(w.a, "}\n\nexport fn gear_entry(h: *rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) callconv(.c) u32 {\n    run(h, args, out, depth) catch |e| return rt.code(e);\n    return h.failed;\n}\n");
     return src.items;
 }
 
