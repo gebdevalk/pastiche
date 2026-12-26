@@ -6,7 +6,9 @@ Branch   no-to-zig: pastiche's own compiler made faster for whole numbers, maps,
 Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
 The pastiche, to-zig and C columns of sections 1 and 2, all of section 3, and the
-union and Vec figures were measured at be8f024, the last code commit of this branch.
+union and Vec figures were measured at be8f024, and the pastiche figures for the two
+chain benchmarks and for mapping into a Vec again at 0cdd68d, which puts plain
+quotations into the loop of a chain.
 The other languages (Zig and Java among them) and section 4 are from 173b5f0 (branch
 gc-thread). "Before" in section 4 is 39683c1, the last commit without the new
 collector.
@@ -24,8 +26,8 @@ startup included.
   Ratios                       53       53       39       40       77     1077        -        -      116      884
   Collatz                     274      210      170      100      250      845      518     3591     1079     9059
   Mandelbrot                   33       14        8        7       37      600        8      145       36      245
-  Array: map, filter, sum      14        9        1        1       43      661       34      154      120      131
-  Decimal vector chain         67       15        8        8       39      806        9      111       41      542
+  Array: map, filter, sum      10        9        1        1       43      661       34      154      120      131
+  Decimal vector chain         34       15        8        8       39      806        9      111       41      542
   Sieve with a buffer          40       33       20       21       54      653       23      343       58      478
   Structs                      12        9        1        1       38      683        4      251       35      337
   Maps                         13       13        3        6       50      762        6       18       37       72
@@ -61,7 +63,7 @@ startup included.
 
   Nor are vectors kept as values. Before this branch and now, in ms:
     build a Vec of 1000 numbers and add it up, 1000 times       143 ->  39
-    map 100 numbers to a named Vec, 100,000 times              2531 -> 183
+    map 100 numbers to a named Vec, 100,000 times              2531 -> 172
     make, transpose and add up 500 notes, 1000 times            405 -> 223
     use a Vec as a queue, 1,000,000 times                       260 -> 124
     use a Vec as a stack, 300,000 times                         171 -> 140
@@ -85,8 +87,8 @@ pastiche's Collatz, 20 otherwise) and the best run is shown, timed from inside.
   Ratios                       45       45       38       38       38      205        -        -       91      869
   Collatz                     266      201      169       99      217      231      521     3601     1051     9052
   Mandelbrot                   24      6.1      6.0      6.0      6.2      6.2      6.7      143      6.0      235
-  Array: map, filter, sum     5.8      0.8      0.6      0.1      0.8      4.8       31      137       76      118
-  Decimal vector chain         59      6.9      6.9      6.9      7.0      100      6.9      110      6.9      532
+  Array: map, filter, sum     2.2      0.8      0.6      0.1      0.8      4.8       31      137       76      118
+  Decimal vector chain         26      6.9      6.9      6.9      7.0      100      6.9      110      6.9      532
   Sieve with a buffer          32       25       17       18       20       24       20      337       21      464
   Structs                     4.6      1.4      0.2      0.0      0.5      1.2      2.8      247      1.8      325
   Maps                        5.4      5.8      1.4      3.9      5.3       72      4.1       17      6.8       65
