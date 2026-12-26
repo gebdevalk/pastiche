@@ -57,6 +57,11 @@ pub const Body = struct {
         try r.accesses.append(a, .{ .at = at, .len = @intCast(op.len + 4), .loc = loc });
     }
 
+    /// The code from `start` on is taken back.
+    pub fn cut(r: *Body, start: usize) void {
+        while (r.accesses.items.len != 0 and r.accesses.getLast().at >= start) _ = r.accesses.pop();
+    }
+
     /// Slot `d` is reached in some way that needs it in memory.
     pub fn pin(r: *Body, a: std.mem.Allocator, d: u32) !void {
         try r.pinned.append(a, d);

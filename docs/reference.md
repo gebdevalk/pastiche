@@ -265,7 +265,7 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 ## Machine code
 
-On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags and strings is compiled to
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings and maps is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
 locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, and calls of
 words that are the same. A `for` or `while` outside any definition is compiled too. It gives
@@ -274,7 +274,7 @@ large, the interpreter runs the code again from the start, and no box has been w
 
 A word is compiled for the kinds of values it is given, and again when it is given others,
 such as decimals where it first had whole numbers: up to six ways, after which any new kind is
-interpreted. So is a call with something machine code does not hold, such as `nil` or a map.
+interpreted. So is a call with something machine code does not hold, such as `nil` or a set.
 Constants that are numbers, flags or strings are compiled into the words that use them.
 
 In a task, compiled code stops when the task has had its share, as interpreted code does, and
@@ -305,6 +305,13 @@ results are the same, only slower. So is a ratio mixed with a decimal.
 
 Of strings, `concat`, `>str`, `length`, `upper`, `lower`, `=` and `<` are compiled. Adding to the
 end of the string made last copies only what is added, so text can be built up in a loop.
+
+Of maps, `<map>`, `{ ... }`, `assoc`, `get`, `at-or`, `has?` and `length` are compiled, for a
+map whose values are all whole numbers, all decimals or all strings. One that starts empty in a
+word and always goes back to the same name is changed in place, which nothing can notice, and
+becomes an ordinary map when the word returns it:
+
+    : count ( num -- Map )  n => <map> to m 0 n for i => m i 10 mod i assoc to m end m ;
 
 A struct that is built, read with `.field` and dropped is never made: its fields are held as
 locals are, and checked as the struct checks them.

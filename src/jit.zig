@@ -35,6 +35,8 @@ const rational = @import("rational.zig");
 const Vm = vm_mod.Vm;
 const Word = vm_mod.Word;
 const Value = vm_mod.Value;
+const Map = vm_mod.Map;
+const Table = @import("table.zig").Table;
 const Code = vm_mod.Code;
 
 pub const supported = builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux;
@@ -60,8 +62,40 @@ const first_object = 128;
 /// What a slot holds: a whole number, a flag, a decimal, a ratio or the address of a
 /// string's `Head`. A ratio is its
 /// numerator in the low 32 bits and its denominator in the high ones; one with a larger
-/// part is left to the interpreter.
-const Ty = enum(u3) { num, flag, float, ratio, str };
+/// part is left to the interpreter. The last three are maps, by what all their values
+/// are: whole numbers, decimals or strings.
+const Ty = enum(u3) {
+    num,
+    flag,
+    float,
+    ratio,
+    str,
+    nums,
+    decimals,
+    texts,
+
+    /// what a map of this kind holds
+    fn holds(ty: Ty) ?Ty {
+        return switch (ty) {
+            .nums => .num,
+            .decimals => .float,
+            .texts => .str,
+            else => null,
+        };
+    }
+    /// the kind of map that holds this
+    fn mapOf(ty: Ty) ?Ty {
+        return switch (ty) {
+            .num => .nums,
+            .float => .decimals,
+            .str => .texts,
+            else => null,
+        };
+    }
+    fn number(ty: Ty) bool {
+        return ty == .num or ty == .float or ty == .ratio;
+    }
+};
 /// The kinds of some slots, so many bits to each.
 const Kinds = u192;
 const kind_bits = 3;
@@ -107,7 +141,16 @@ fn tyOf(v: Value) ?Ty {
 }
 /// The same, for a value on its own: a vector is not walked for its strings.
 fn tyAlone(v: Value) ?Ty {
-    return if (v == .str) .str else tyOf(v);
+    return switch (v) {
+        .str => .str,
+        .map => |m| switch (m.marks >> 8) {
+            0, 1 => .nums,
+            2 => .decimals,
+            8 => .texts,
+            else => null,
+        },
+        else => tyOf(v),
+    };
 }
 /// A ratio in one word, if both its parts are small enough.
 fn pack(r: rational.Rat) ?i64 {
@@ -207,7 +250,7 @@ const Given = struct {
         const items = vm.stack.items;
         if (items.len < nin) return null;
         for (items[items.len - nin ..], 0..) |v, i| switch (v) {
-            .int, .boolean, .float, .rat, .str => g.in = with(g.in, i, tyAlone(v) orelse return null),
+            .int, .boolean, .float, .rat, .str, .map => g.in = with(g.in, i, tyAlone(v) orelse return null),
             .vec => |x| {
                 g.vecs |= @as(u64, 1) << @intCast(i);
                 if (x.len != 0) g.vec_flags = with(g.vec_flags, i, tyOf(x.get(0)) orelse return null);
@@ -242,6 +285,7 @@ inline fn brief(vm: *const Vm, nin: u32) u64 {
             .float => 3,
             .str => 4,
             .rat => 5,
+            .map => if (tyAlone(v)) |ty| @as(u8, 7) + @intFromEnum(ty) else 6,
             .array, .buffer => |a| 0x80 | memCode(a.elem, v == .buffer),
             // what these hold is looked at with more care
             .vec, .box => return 0,
@@ -569,13 +613,18 @@ fn raw(v: Value, ty: Ty) ?i64 {
 }
 
 fn rawAlone(vm: *Vm, v: Value, ty: Ty) ?i64 {
-    if (ty != .str) return raw(v, ty);
-    return if (v == .str) headOf(vm, v.str) catch null else null;
+    switch (v) {
+        .str => |s| return if (ty == .str) headOf(vm, s) catch null else null,
+        // an empty one is of every kind
+        .map => |m| return if (tyAlone(v) == ty or m.marks >> 8 == 0 and ty.holds() != null) @bitCast(@intFromPtr(m)) else null,
+        else => return raw(v, ty),
+    }
 }
 
 fn value(x: i64, ty: Ty) Value {
     return switch (ty) {
         .str => .{ .str = textOf(x) },
+        .nums, .decimals, .texts => .{ .map = mapAt(x) },
         .num => .{ .int = x },
         .flag => .{ .boolean = x != 0 },
         .float => .{ .float = @bitCast(x) },
@@ -640,6 +689,111 @@ const Text = struct {
     fn less(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
         out.* = @intFromBool(std.mem.lessThan(u8, textOf(x), textOf(y)));
         return 0;
+    }
+};
+
+fn mapAt(x: i64) *const Map {
+    return @ptrFromInt(@as(usize, @bitCast(x)));
+}
+
+/// Work on maps, done by what the interpreter does it with. What a word takes is in slots
+/// from `s` on, and what it leaves goes to the first. `how` says of what kind the keys and
+/// the values are.
+const Maps = struct {
+    const How = packed struct(u32) { key: Ty, value: Ty, len: u26 = 0 };
+
+    /// from keys and values in turn, `len` of them
+    fn make(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        var m: Map = .empty;
+        var i: usize = 0;
+        while (i < how.len) : (i += 2) m = m.put(vm.a, value(s[i], how.key), value(s[i + 1], how.value)) catch return 1;
+        return leaveMap(s, m, vm);
+    }
+    fn leaveMap(s: [*]i64, m: Map, vm: *Vm) u64 {
+        const v = prims.mapValue(vm, m) catch return 1;
+        s[0] = @bitCast(@intFromPtr(v.map));
+        return 0;
+    }
+    fn assoc(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        return leaveMap(s, mapAt(s[0]).put(vm.a, value(s[1], how.key), value(s[2], how.value)) catch return 1, vm);
+    }
+    fn get(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        if (how.value == .str) vm.maybeCollect() catch return 1;
+        const v = mapAt(s[0]).get(value(s[1], how.key)) orelse return 1;
+        s[0] = rawAlone(vm, v, how.value) orelse return 1;
+        return 0;
+    }
+    fn atOr(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        if (how.value == .str) vm.maybeCollect() catch return 1;
+        const v = mapAt(s[0]).get(value(s[1], how.key)) orelse {
+            s[0] = s[2];
+            return 0;
+        };
+        s[0] = rawAlone(vm, v, how.value) orelse return 1;
+        return 0;
+    }
+    fn has(s: [*]i64, how: How, _: *Vm) callconv(.c) u64 {
+        s[0] = @intFromBool(mapAt(s[0]).get(value(s[1], how.key)) != null);
+        return 0;
+    }
+
+    // ---- tables: maps nothing else can see ----
+
+    const Whole = struct {
+        pub inline fn hash(k: i64) u64 {
+            return @as(u64, @bitCast(k)) *% 0x9e3779b97f4a7c15;
+        }
+        pub inline fn eql(a: i64, b: i64) bool {
+            return a == b;
+        }
+    };
+    const Words = struct {
+        pub fn hash(k: i64) u64 {
+            return std.hash.Wyhash.hash(0, textOf(k));
+        }
+        pub fn eql(a: i64, b: i64) bool {
+            return std.mem.eql(u8, textOf(a), textOf(b));
+        }
+    };
+    fn tableAt(x: i64) *Table {
+        return @ptrFromInt(@as(usize, @bitCast(x)));
+    }
+    fn newTable(s: [*]i64, _: How, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const t = vm.a.create(Table) catch return 1;
+        t.init(vm.a) catch return 1;
+        s[0] = @bitCast(@intFromPtr(t));
+        return 0;
+    }
+    fn tablePut(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        const t = tableAt(s[0]);
+        (if (how.key == .str) t.put(Words, vm.a, s[1], s[2]) else t.put(Whole, vm.a, s[1], s[2])) catch return 1;
+        return 0;
+    }
+    inline fn found(s: [*]i64, how: How) ?i64 {
+        const t = tableAt(s[0]);
+        return if (how.key == .str) t.get(Words, s[1]) else t.get(Whole, s[1]);
+    }
+    fn tableGet(s: [*]i64, how: How, _: *Vm) callconv(.c) u64 {
+        s[0] = found(s, how) orelse return 1;
+        return 0;
+    }
+    fn tableAtOr(s: [*]i64, how: How, _: *Vm) callconv(.c) u64 {
+        s[0] = found(s, how) orelse s[2];
+        return 0;
+    }
+    fn tableHas(s: [*]i64, how: How, _: *Vm) callconv(.c) u64 {
+        s[0] = @intFromBool(found(s, how) != null);
+        return 0;
+    }
+    /// the map a table stands for
+    fn freeze(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
+        const t = tableAt(s[0]);
+        var m: Map = .empty;
+        for (t.entries[0..t.count]) |e| m = m.put(vm.a, value(e.key, how.key), value(e.value, how.value)) catch return 1;
+        return leaveMap(s, m, vm);
     }
 };
 
@@ -723,7 +877,7 @@ fn quote(vm: *Vm, code: *const Code, nin: u32, in: Kinds, items: usize) Failed!?
     if (items < worth) return null;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = vm.running != null };
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = vm.running != null, .maps = .{ .no_tables = true } };
     try c.jobs.append(c.a, .{ .word = null, .code = code, .nin = nin, .in = in, .nout = 1 });
     const unit: ?*const Unit = if (c.all()) |_| try c.unit(.{ .task = vm.running != null }) else |e| switch (e) {
         error.No => null,
@@ -816,7 +970,7 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
             const each = try Each.init(vm, top[1], 1, with(0, 0, ty), in.len) orelse return false;
             if (kind == .filter and each.ty() != .flag) return false;
             // strings made on the way are held by this alone
-            const out = try (if (each.ty() == .str) vm.a else a).alloc(Value, in.len);
+            const out = try (if (each.ty() == .str or each.ty().holds() != null) vm.a else a).alloc(Value, in.len);
             var n: usize = 0;
             for (in, 0..) |x, i| {
                 if (late(vm, i)) return false;
@@ -898,7 +1052,7 @@ pub fn block(vm: *Vm, code: *const Code) bool {
 fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    var c: Compiler = .{ .vm = vm, .a = arena.allocator() };
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .maps = .{ .no_tables = true } };
 
     var root: Root = .{ .region = true };
     var held: [max_names + max_taken]*Value = undefined;
@@ -1024,17 +1178,17 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false, close_map, assoc, at_or, has };
 const prim_names = [_]struct { []const u8, Prim }{
-    .{ "+", .add },  .{ "-", .sub },      .{ "*", .mul },    .{ "/", .div },
-    .{ "mod", .mod }, .{ "=", .eq },      .{ "<", .lt },     .{ "and", .@"and" },
-    .{ "or", .@"or" }, .{ "not", .not },  .{ "dup", .dup },  .{ "drop", .drop },
-    .{ "swap", .swap }, .{ "over", .over },   .{ "@", .fetch },  .{ "!", .store },
-    .{ "curry", .curry }, .{ "length", .length },
-    .{ "mark", .mark }, .{ "mark>one", .one }, .{ "mark>struct", .build }, .{ "ratio", .ratio },
-    .{ "get", .get }, .{ "set!", .set }, .{ "new-buffer", .new }, .{ "<box>", .box },
-    .{ "true", .true }, .{ "false", .false },
-    .{ "concat", .concat }, .{ ">str", .str }, .{ "upper", .upper }, .{ "lower", .lower },
+    .{ "+", .add },              .{ "-", .sub },         .{ "*", .mul },       .{ "/", .div },
+    .{ "mod", .mod },            .{ "=", .eq },          .{ "<", .lt },        .{ "and", .@"and" },
+    .{ "or", .@"or" },           .{ "not", .not },       .{ "dup", .dup },     .{ "drop", .drop },
+    .{ "swap", .swap },          .{ "over", .over },     .{ "@", .fetch },     .{ "!", .store },
+    .{ "curry", .curry },        .{ "length", .length }, .{ "mark", .mark },   .{ "mark>one", .one },
+    .{ "mark>struct", .build },  .{ "ratio", .ratio },   .{ "get", .get },     .{ "set!", .set },
+    .{ "new-buffer", .new },     .{ "<box>", .box },     .{ "true", .true },   .{ "false", .false },
+    .{ "mark>map", .close_map }, .{ "assoc", .assoc },   .{ "at-or", .at_or }, .{ "has?", .has },
+    .{ "concat", .concat },      .{ ">str", .str },      .{ "upper", .upper }, .{ "lower", .lower },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -1079,7 +1233,24 @@ const Built = struct { type: *const records.Type, fields: []const Cap };
 /// one that was there before the run, whose writes are remembered.
 const Mem = struct { elem: records.FieldKind, ptr: u32, len: u32, mutable: bool, outside: bool };
 /// `elem` is the kind written after `buffer`, which `new-buffer` reads.
-const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem, cell: Cell };
+const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem, cell: Cell, table: Kept };
+
+/// A map that is only ever one name's: a `Table`, whose address is in a local. What puts
+/// something in it has to put it back under that name at once, and nothing else may hold
+/// it then.
+const Kept = struct { local: u32 };
+
+/// What is taken to be so of the maps a word makes, until that turns out to be wrong; then
+/// it is compiled once more with what was found.
+const Guess = struct {
+    /// what kind they hold, and the keys of those kept in tables
+    value: Ty = .num,
+    key: Ty = .num,
+    value_found: bool = false,
+    key_found: bool = false,
+    /// make persistent ones only
+    no_tables: bool = false,
+};
 
 /// A box a word makes for itself: one of its locals. Nothing that could take it out of
 /// the word accepts a box, so it is never made.
@@ -1136,6 +1307,13 @@ const Compiler = struct {
     polls: bool = false,
     /// and does any of it do so?
     polled: bool = false,
+    maps: Guess = .{},
+    /// what to compile it again with
+    better: ?Guess = null,
+    /// were tables made?
+    tables: bool = false,
+    /// the op after the one being compiled, if that is the only way to get there
+    next: ?vm_mod.Op = null,
     /// does it make buffers, which are given up when any native code ends?
     scratch: bool = false,
     /// what stands in the way does so for arguments of any kind
@@ -1144,6 +1322,95 @@ const Compiler = struct {
     frame_words: u32 = 0,
     /// what the body being compiled may keep in registers
     regs: regs.Body = .{},
+    /// the last few values put in a slot of which more is known, oldest first
+    recent: [4]Recent = undefined,
+    nrecent: usize = 0,
+
+    /// Something put in slot `d` by the code from `start` to `end`. As long as nothing was
+    /// written after it, whoever takes it may leave that code out and do better.
+    const Recent = struct {
+        what: union(enum) {
+            num: i64,
+            /// a flag, from the processor's own: the condition that sets it
+            flag: u8,
+            /// what is left after dividing rax by one more than this, a power of two
+            low: u31,
+            /// what is in this local
+            local: u32,
+            /// only that rax has it too
+            other,
+        },
+        d: u32,
+        start: usize,
+        /// where what puts it in the slot, from rax, starts
+        stored: usize = 0,
+        end: usize = 0,
+    };
+
+    /// Say more of what `store` just did.
+    fn note(c: *Compiler, r: Recent) void {
+        var more = r;
+        more.stored = c.recent[c.nrecent - 1].stored;
+        more.end = c.out.items.len;
+        c.recent[c.nrecent - 1] = more;
+    }
+    fn stored(c: *Compiler, r: Recent) void {
+        if (c.nrecent == c.recent.len) {
+            std.mem.copyForwards(Recent, c.recent[0 .. c.recent.len - 1], c.recent[1..]);
+            c.nrecent -= 1;
+        }
+        c.recent[c.nrecent] = r;
+        c.recent[c.nrecent].end = c.out.items.len;
+        c.nrecent += 1;
+    }
+    /// What slot `d` was just given, if it is the last thing done.
+    fn last(c: *const Compiler, d: u32) ?Recent {
+        if (c.nrecent == 0) return null;
+        const r = c.recent[c.nrecent - 1];
+        return if (r.d == d and r.end == c.out.items.len) r else null;
+    }
+    /// Leave out the code that gave it.
+    fn undo(c: *Compiler) void {
+        c.nrecent -= 1;
+        const start = c.recent[c.nrecent].start;
+        c.out.shrinkRetainingCapacity(start);
+        c.regs.cut(start);
+    }
+    /// Slot `d` into rax, for the last time: where it was just put there from rax, that
+    /// need not be done.
+    fn take(c: *Compiler, d: u32) Failed!void {
+        const r = c.last(d) orelse return c.load(d);
+        c.nrecent -= 1;
+        c.out.shrinkRetainingCapacity(r.stored);
+        c.regs.cut(r.stored);
+    }
+    /// Where a second operand is, once what follows is done with it: its slot, or the
+    /// local it is a copy of.
+    const Operand = union(enum) { slot: u32, local: u32 };
+    fn operand(c: *Compiler, d: u32) Operand {
+        if (c.last(d)) |r| if (r.what == .local) {
+            c.undo();
+            return .{ .local = r.what.local };
+        };
+        return .{ .slot = d };
+    }
+    /// An instruction on rax and an operand.
+    fn onRax(c: *Compiler, comptime op: []const u8, y: Operand) Failed!void {
+        switch (y) {
+            .slot => |d| try c.slot(op ++ .{0x83}, d),
+            .local => |k| try c.slot(op ++ .{ 0x84, 0x24 }, k),
+        }
+    }
+    /// The whole number just put in slot `d`, its code left out, if it fits an instruction
+    /// and is not below `least`.
+    fn number(c: *Compiler, d: u32, least: ?i32) ?i32 {
+        const r = c.last(d) orelse return null;
+        if (r.what != .num) return null;
+        const x = std.math.cast(i32, r.what.num) orelse return null;
+        if (least) |m| if (x < m) return null;
+        c.undo();
+        return x;
+    }
 
     /// How many calls deep the code may go without running off the machine stack.
     fn deepest(c: *const Compiler) u32 {
@@ -1194,6 +1461,8 @@ const Compiler = struct {
         return at;
     }
     fn patch(c: *Compiler, at: usize, to: usize) void {
+        // who comes from elsewhere has not run what is just before
+        if (to == c.out.items.len) c.nrecent = 0;
         const rel: i32 = @intCast(@as(i64, @intCast(to)) - @as(i64, @intCast(at + 4)));
         std.mem.writeInt(i32, c.out.items[at..][0..4], rel, .little);
     }
@@ -1237,7 +1506,8 @@ const Compiler = struct {
         for (0..effect.out) |i| {
             const flag = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .bool else false;
             const text = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .str else i + 1 == effect.out and c.leavesText(w.impl.code, 0);
-            likely = with(likely, i, if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
+            const mapped = if (w.sig) |s| s.out[i] == .map or s.out[i] == .kind and s.out[i].kind == .map else false;
+            likely = with(likely, i, if (mapped) c.maps.value.mapOf().? else if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
         }
         try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out, .out = likely });
         return c.jobs.items.len - 1;
@@ -1275,6 +1545,8 @@ const Compiler = struct {
         local_known: u32 = 0,
         local_flags: Kinds = 0,
         local_box: [max_names]u8 = @splat(0),
+        /// the locals that hold the step of a loop, where it is 1
+        ones: u32 = 0,
         nlocals: u32,
         /// words of the frame: those known at the start, and then the hidden ones
         frame: u32,
@@ -1440,7 +1712,9 @@ const Compiler = struct {
         try c.slot(&.{ 0x48, 0x8b, 0x83 }, d);
     }
     fn store(c: *Compiler, d: u32) Failed!void { // mov [rbx+d], rax
+        const at = c.out.items.len;
         try c.slot(&.{ 0x48, 0x89, 0x83 }, d);
+        c.stored(.{ .what = .other, .d = d, .start = at, .stored = at });
     }
     fn loadLocal(c: *Compiler, i: u32) Failed!void { // mov rax, [rsp+i]
         try c.slot(&.{ 0x48, 0x8b, 0x84, 0x24 }, i);
@@ -1460,7 +1734,7 @@ const Compiler = struct {
             .add, .sub, .mul, .div => {
                 const y = try popValue(b);
                 const x = try popValue(b);
-                for ([_]Ty{ x.ty, y.ty }) |t| if (t == .flag or t == .str) return error.No;
+                if (!x.ty.number() or !y.ty.number()) return error.No;
                 if (x.ty == .ratio or y.ty == .ratio) {
                     if (x.ty == .float or y.ty == .float) return error.No;
                     const d = try push(b, .ratio);
@@ -1472,19 +1746,41 @@ const Compiler = struct {
                     }, x, y, d);
                 }
                 if (x.ty == .float or y.ty == .float) return c.floatArithmetic(b, p, x, y);
-                try c.load(x.d);
-                if (p == .div) return c.divide(b, p, y.d);
-                try c.slot(switch (p) {
-                    .add => &.{ 0x48, 0x03, 0x83 },
-                    .sub => &.{ 0x48, 0x2b, 0x83 },
-                    else => &.{ 0x48, 0x0f, 0xaf, 0x83 },
-                }, y.d);
+                if (c.number(y.d, if (p == .div) 2 else null)) |k| {
+                    try c.take(x.d);
+                    switch (p) {
+                        .add => try c.bytes(&.{ 0x48, 0x05 }), // add rax, k
+                        .sub => try c.bytes(&.{ 0x48, 0x2d }),
+                        .mul => try c.bytes(&.{ 0x48, 0x69, 0xc0 }), // imul rax, rax, k
+                        else => return c.divideBy(b, p, k),
+                    }
+                    try c.imm32(k);
+                    try c.bail(&.{ 0x0f, 0x80 }); // jo
+                    return c.store(try push(b, .num));
+                }
+                if (p == .div) {
+                    try c.load(x.d);
+                    return c.divide(b, p, y.d);
+                }
+                // the other way round, if the second is at hand
+                const turned = p != .sub and c.last(y.d) != null and c.last(y.d).?.what != .local;
+                const other = if (turned) Operand{ .slot = x.d } else c.operand(y.d);
+                try c.take(if (turned) y.d else x.d);
+                switch (p) {
+                    .add => try c.onRax(&.{ 0x48, 0x03 }, other),
+                    .sub => try c.onRax(&.{ 0x48, 0x2b }, other),
+                    else => try c.onRax(&.{ 0x48, 0x0f, 0xaf }, other),
+                }
                 try c.bail(&.{ 0x0f, 0x80 }); // jo
                 try c.store(try push(b, .num));
             },
             .mod => {
                 const y = try popNum(b);
                 const x = try popNum(b);
+                if (c.number(y, 2)) |k| {
+                    try c.take(x);
+                    return c.divideBy(b, p, k);
+                }
                 try c.load(x);
                 try c.divide(b, p, y);
             },
@@ -1516,7 +1812,7 @@ const Compiler = struct {
                 }
                 // a whole number and a decimal are compared exactly, which is left to the
                 // interpreter; a number and a flag are never equal, and have no order
-                if (x.ty != y.ty or (p == .lt and x.ty == .flag)) return error.No;
+                if (x.ty != y.ty or (p == .lt and x.ty == .flag) or x.ty.holds() != null) return error.No;
                 if (x.ty == .str) return c.callText(if (p == .eq) &Text.same else &Text.less, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .float) {
                     try c.float(x, 0);
@@ -1524,12 +1820,28 @@ const Compiler = struct {
                     // unordered, as with NaN, is neither equal nor less
                     if (p == .eq)
                         try c.bytes(&.{ 0x66, 0x0f, 0x2e, 0xc1, 0x0f, 0x94, 0xc0, 0x0f, 0x9b, 0xc1, 0x20, 0xc8 }) // sete, setnp
-                    else
-                        try c.bytes(&.{ 0x66, 0x0f, 0x2e, 0xc8, 0x0f, 0x97, 0xc0 }); // y above x
+                    else {
+                        try c.bytes(&.{ 0x66, 0x0f, 0x2e, 0xc8 });
+                        return c.setFlag(try push(b, .flag), above); // y above x
+                    }
                 } else {
-                    try c.load(x.d);
-                    try c.slot(&.{ 0x48, 0x3b, 0x83 }, y.d); // cmp rax, [y]
-                    try c.bytes(&.{ 0x0f, if (p == .eq) 0x94 else 0x9c, 0xc0 }); // sete/setl al
+                    if (c.number(y.d, null)) |k| {
+                        // all that counts is whether some low bits are 0, not the sign
+                        if (p == .eq and k == 0) if (c.last(x.d)) |r| if (r.what == .low) {
+                            c.undo();
+                            try c.bytes(&.{ 0x48, 0xa9 }); // test rax, bits
+                            try c.imm32(r.what.low);
+                            return c.setFlag(try push(b, .flag), equal);
+                        };
+                        try c.take(x.d);
+                        try c.bytes(&.{ 0x48, 0x3d }); // cmp rax, k
+                        try c.imm32(k);
+                    } else {
+                        const other = c.operand(y.d);
+                        try c.take(x.d);
+                        try c.onRax(&.{ 0x48, 0x3b }, other); // cmp
+                    }
+                    return c.setFlag(try push(b, .flag), if (p == .eq) equal else less);
                 }
                 try c.bytes(&.{ 0x0f, 0xb6, 0xc0 }); // movzx
                 try c.store(try push(b, .flag));
@@ -1538,13 +1850,18 @@ const Compiler = struct {
                 const y = try popValue(b);
                 const x = try popValue(b);
                 if (x.ty != y.ty or (x.ty != .num and x.ty != .flag)) return error.No;
-                try c.load(x.d);
-                try c.slot(if (p == .@"and") &.{ 0x48, 0x23, 0x83 } else &.{ 0x48, 0x0b, 0x83 }, y.d);
+                const other = c.operand(y.d);
+                try c.take(x.d);
+                if (p == .@"and") try c.onRax(&.{ 0x48, 0x23 }, other) else try c.onRax(&.{ 0x48, 0x0b }, other);
                 try c.store(try push(b, x.ty));
             },
             .not => {
                 const x = try popValue(b);
                 if (x.ty != .num and x.ty != .flag) return error.No;
+                if (c.last(x.d)) |r| if (r.what == .flag) {
+                    c.undo();
+                    return c.setFlag(try push(b, .flag), r.what.flag ^ 1);
+                };
                 try c.load(x.d);
                 if (x.ty == .flag) try c.bytes(&.{ 0x48, 0x83, 0xf0, 0x01 }) // xor rax, 1
                 else try c.bytes(&.{ 0x48, 0xf7, 0xd0 }); // not rax
@@ -1600,8 +1917,25 @@ const Compiler = struct {
                 @memcpy(caps[1..], q.caps);
                 try c.pushObject(b, .{ .quote = .{ .code = q.code, .caps = caps } });
             },
+            .close_map => try c.closeMap(b),
+            .assoc => try c.assoc(b),
+            .at_or => try c.atOr(b),
+            .has => {
+                const key = try popValue(b);
+                try c.lookUp(b, key, null, &Maps.tableHas, &Maps.has, .flag);
+            },
             .length => {
                 const x = try pop(b);
+                if (c.table(x.box)) |t| {
+                    try c.loadLocal(t.local);
+                    try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Table, "count") }); // mov rax, [rax+count]
+                    return c.store(try push(b, .num));
+                }
+                if (x.box == 0 and x.ty.holds() != null) {
+                    try c.load(x.d);
+                    try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Map, "count") });
+                    return c.store(try push(b, .num));
+                }
                 if (c.mem(x.box)) |m| {
                     try c.loadLocal(m.len);
                     return c.store(try push(b, .num));
@@ -1633,7 +1967,14 @@ const Compiler = struct {
                 if (x.ty != .str) return error.No;
                 try c.callText(&Text.upper, x, .{ .number = @intFromBool(p == .lower) }, try push(b, .str));
             },
-            .get => try c.getItem(b),
+            .get => {
+                const s = b.now.?;
+                if (s.depth < 2) return error.No;
+                const box = s.boxes[s.depth - 2];
+                if (c.table(box) == null and (box != 0 or tyAt(s.kinds, s.depth - 2).holds() == null)) return c.getItem(b);
+                const key = try popValue(b);
+                try c.lookUp(b, key, null, &Maps.tableGet, &Maps.get, null);
+            },
             .set => try c.setItem(b),
             .new => try c.newBuffer(b),
             .over => {
@@ -1652,12 +1993,61 @@ const Compiler = struct {
                 const cell = try c.cellOf(b, (try pop(b)).box);
                 const x = try popValue(b);
                 if (x.ty != cell.ty) return error.No;
-                try c.load(x.d);
+                try c.take(x.d);
                 try c.storeLocal(cell.local);
             },
             // only where `newCell` takes it
             .box => return error.No,
         }
+    }
+
+    /// conditions, as instructions name them; with the lowest bit changed, the opposite
+    const equal = 0x4;
+    const above = 0x7;
+    const less = 0xc;
+
+    /// Put a condition of the processor in slot `d`.
+    fn setFlag(c: *Compiler, d: u32, condition: u8) Failed!void {
+        const start = c.out.items.len;
+        try c.bytes(&.{ 0x0f, 0x90 | condition, 0xc0, 0x0f, 0xb6, 0xc0 }); // setcc al; movzx eax, al
+        try c.store(d);
+        c.note(.{ .what = .{ .flag = condition }, .d = d, .start = start });
+    }
+
+    /// The dividend is in rax: divide it by `k`, 2 or more, without the slow instruction. Division rounds to nothing, and what is left has the sign of the dividend.
+    fn divideBy(c: *Compiler, b: *Body, p: Prim, k: i32) Failed!void {
+        const start = c.out.items.len;
+        const d = try push(b, .num);
+        try c.bytes(&.{ 0x48, 0x89, 0xc1 }); // mov rcx, rax
+        if (std.math.isPowerOfTwo(k)) {
+            const n: u8 = std.math.log2_int(u32, @intCast(k));
+            // one less than the divisor is added to a negative number, so that it rounds up
+            if (n > 1) try c.bytes(&.{ 0x48, 0xc1, 0xf9, 0x3f }); // sar rcx, 63
+            try c.bytes(&.{ 0x48, 0xc1, 0xe9, 64 - n, 0x48, 0x01, 0xc8 }); // shr rcx, 64-n; add rax, rcx
+            if (p == .div) {
+                try c.bytes(&.{ 0x48, 0xc1, 0xf8, n }); // sar rax, n
+                return c.store(d);
+            }
+            try c.bytes(&.{ 0x48, 0x25 }); // and rax, k-1
+            try c.imm32(k - 1);
+            try c.bytes(&.{ 0x48, 0x29, 0xc8 }); // sub rax, rcx
+            try c.store(d);
+            return c.note(.{ .what = .{ .low = @intCast(k - 1) }, .d = d, .start = start });
+        }
+        // times 2^(64+s)/k, rounded up, of which the high part is taken
+        const m = inverse(k);
+        try c.bytes(&.{ 0x48, 0xba }); // mov rdx, m
+        try c.word(@bitCast(m.times));
+        try c.bytes(&.{ 0x48, 0xf7, 0xea }); // imul rdx
+        if (m.times < 0) try c.bytes(&.{ 0x48, 0x01, 0xca }); // add rdx, rcx
+        if (m.shift != 0) try c.bytes(&.{ 0x48, 0xc1, 0xfa, m.shift }); // sar rdx, s
+        try c.bytes(&.{ 0x48, 0x89, 0xc8, 0x48, 0xc1, 0xe8, 0x3f, 0x48, 0x01, 0xd0 }); // mov rax, rcx; shr rax, 63; add rax, rdx
+        if (p == .mod) {
+            try c.bytes(&.{ 0x48, 0x69, 0xc0 }); // imul rax, rax, k
+            try c.imm32(k);
+            try c.bytes(&.{ 0x48, 0x29, 0xc1, 0x48, 0x89, 0xc8 }); // sub rcx, rax; mov rax, rcx
+        }
+        try c.store(d);
     }
 
     /// The dividend is in rax: divide it by the slot `y`.
@@ -1724,6 +2114,162 @@ const Compiler = struct {
         try c.load(i);
         try c.slot(&.{ 0x48, 0x3b, 0x84, 0x24 }, m.len); // cmp rax, len
         try c.bail(&.{ 0x0f, 0x83 }); // jae: and so is one below 0
+    }
+
+    // ---- maps ----
+
+    fn table(c: *const Compiler, ref: u8) ?Kept {
+        if (ref < first_object) return null;
+        return switch (c.objects.items[ref - first_object]) {
+            .table => |t| t,
+            else => null,
+        };
+    }
+
+    /// Call one of `Maps` on the slots from `d` on.
+    fn callMaps(c: *Compiler, f: *const fn ([*]i64, Maps.How, *Vm) callconv(.c) u64, d: u32, how: Maps.How) Failed!void {
+        try c.site(.store);
+        try c.bytes(&.{ 0x48, 0x8d, 0xbb }); // lea rdi, [rbx+d]
+        try c.imm32(@as(i64, d) * 8);
+        try c.bytes(&.{0xbe}); // mov esi, how
+        try c.imm32(@as(i32, @bitCast(how)));
+        try c.bytes(&.{ 0x48, 0xba }); // mov rdx, vm
+        try c.word(@intFromPtr(c.vm));
+        try c.callZig(@intFromPtr(f));
+    }
+
+    /// The maps made here turn out to hold `ty`: compile again, if that was not known yet.
+    fn wrongValue(c: *Compiler, ty: Ty) error{No} {
+        if (!c.maps.value_found and ty.mapOf() != null) {
+            c.better = c.maps;
+            c.better.?.value = ty;
+            c.better.?.value_found = true;
+        }
+        return error.No;
+    }
+    fn wrongKey(c: *Compiler, ty: Ty) error{No} {
+        if (!c.maps.key_found and ty == .str) {
+            c.better = c.maps;
+            c.better.?.key = ty;
+            c.better.?.key_found = true;
+        }
+        return error.No;
+    }
+
+    /// what is since the mark, keys and values in turn, as a map
+    fn closeMap(c: *Compiler, b: *Body) Failed!void {
+        const s = &b.now.?;
+        if (s.nmarks == 0) return error.No;
+        s.nmarks -= 1;
+        const from = s.marks[s.nmarks];
+        const n = s.depth - from;
+        if (n == 0) {
+            if (try c.newTable(b)) return;
+            const d = try push(b, c.maps.value.mapOf().?);
+            return c.callMaps(&Maps.make, d, .{ .key = .num, .value = c.maps.value });
+        }
+        if (n % 2 != 0) return error.No;
+        const key = tyAt(s.kinds, from);
+        const x = tyAt(s.kinds, from + 1);
+        const ty = x.mapOf() orelse return error.No;
+        if (key.holds() != null) return error.No;
+        for (from..s.depth) |i| if (s.boxes[i] != 0 or tyAt(s.kinds, i) != if ((i - from) % 2 == 0) key else x) return error.No;
+        s.depth = from;
+        try c.callMaps(&Maps.make, try push(b, ty), .{ .key = key, .value = x, .len = @intCast(n) });
+    }
+
+    /// An empty map that gets a name: a table, if it may be the only one to have it.
+    fn newTable(c: *Compiler, b: *Body) Failed!bool {
+        const next = c.next orelse return false;
+        if (next != .local_set or c.maps.no_tables or b.root != null and b.root.?.region) return false;
+        const k = try local(b, next.local_set);
+        const known = b.local_known >> @intCast(k) & 1 != 0;
+        if (known and c.table(b.local_box[k]) == null) return false;
+        const box = if (known) b.local_box[k] else try c.object(.{ .table = .{ .local = try hidden(b) } });
+        // the one of before is lost, unless the stack still has it
+        if (onStack(b, box)) return error.No;
+        c.tables = true;
+        const d = try push(b, .num);
+        try c.callMaps(&Maps.newTable, d, .{ .key = c.maps.key, .value = c.maps.value });
+        try c.load(d);
+        try c.storeLocal(c.table(box).?.local);
+        b.now.?.boxes[d] = box;
+        return true;
+    }
+    fn onStack(b: *const Body, box: u8) bool {
+        const s = b.now.?;
+        return std.mem.indexOfScalar(u8, s.boxes[0..s.depth], box) != null;
+    }
+
+    /// A table is given a name, or is put back under it.
+    fn nameTable(b: *Body, k: u32, box: u8) Failed!void {
+        const bit = @as(u32, 1) << @intCast(k);
+        for (b.local_box[0..b.nlocals], 0..) |other, i| if (i != k and other == box) return error.No;
+        if (b.local_known & bit != 0 and b.local_box[k] != box) return error.No;
+        b.local_known |= bit;
+        b.local_flags = with(b.local_flags, k, .num);
+        b.local_box[k] = box;
+        b.now.?.set |= bit;
+    }
+
+    fn assoc(c: *Compiler, b: *Body) Failed!void {
+        const x = try popValue(b);
+        const key = try popValue(b);
+        const m = try pop(b);
+        if (c.table(m.box)) |t| {
+            if (x.ty != c.maps.value) return c.wrongValue(x.ty);
+            if (key.ty != c.maps.key) return c.wrongKey(key.ty);
+            // back under its name at once, with nothing else that has it
+            const next = c.next orelse return error.No;
+            if (next != .local_set or b.local_box[try local(b, next.local_set)] != m.box or onStack(b, m.box)) return error.No;
+            try c.loadLocal(t.local);
+            try c.store(m.d);
+            try c.callMaps(&Maps.tablePut, m.d, .{ .key = key.ty, .value = x.ty });
+            _ = try again(b, m);
+            return;
+        }
+        if (m.box != 0) return error.No;
+        const holds = m.ty.holds() orelse return error.No;
+        if (x.ty != holds) return c.wrongValue(x.ty);
+        if (key.ty.holds() != null) return error.No;
+        try c.callMaps(&Maps.assoc, try push(b, m.ty), .{ .key = key.ty, .value = x.ty });
+    }
+
+    fn atOr(c: *Compiler, b: *Body) Failed!void {
+        const default = try popValue(b);
+        const key = try popValue(b);
+        try c.lookUp(b, key, default.ty, &Maps.tableAtOr, &Maps.atOr, null);
+    }
+
+    /// What is under a key, with a map as what is still to be taken.
+    fn lookUp(c: *Compiler, b: *Body, key: Item, default: ?Ty, in_table: anytype, in_map: anytype, gives: ?Ty) Failed!void {
+        const m = try pop(b);
+        const t = c.table(m.box);
+        if (t == null and m.box != 0) return error.No;
+        const holds = if (t != null) c.maps.value else m.ty.holds() orelse return error.No;
+        if (default) |ty| if (ty != holds) return c.wrongValue(ty);
+        if (key.ty.holds() != null) return error.No;
+        if (t) |x| {
+            if (key.ty != c.maps.key) return c.wrongKey(key.ty);
+            try c.loadLocal(x.local);
+            try c.store(m.d);
+        }
+        const d = try push(b, gives orelse holds);
+        try c.callMaps(if (t != null) in_table else in_map, d, .{ .key = key.ty, .value = holds });
+    }
+
+    /// What is left of tables when a body ends, as the maps they stand for.
+    fn freeze(c: *Compiler, b: *Body) Failed!void {
+        const s = &b.now.?;
+        for (0..s.depth) |i| {
+            const t = c.table(s.boxes[i]) orelse continue;
+            const d: u32 = @intCast(i);
+            try c.loadLocal(t.local);
+            try c.store(d);
+            try c.callMaps(&Maps.freeze, d, .{ .key = c.maps.key, .value = c.maps.value });
+            s.boxes[i] = 0;
+            s.kinds = with(s.kinds, i, c.maps.value.mapOf().?);
+        }
     }
 
     fn getItem(c: *Compiler, b: *Body) Failed!void {
@@ -1895,7 +2441,7 @@ const Compiler = struct {
         switch (k) {
             .any => {},
             .r64, .r128 => if (ty != .ratio) return error.No,
-            .num => if (ty == .flag or ty == .str) return error.No,
+            .num => if (!ty.number()) return error.No,
             .str => if (ty != .str) return error.No,
             .bool => if (ty != .flag) return error.No,
             .f64 => if (ty != .float) return error.No,
@@ -2217,6 +2763,7 @@ const Compiler = struct {
         try c.storeLocal(index);
 
         const top = c.out.items.len;
+        c.nrecent = 0;
         const limit = switch (s.source) {
             .count => |n| n,
             .array => |a| a.len,
@@ -2299,14 +2846,18 @@ const Compiler = struct {
     }
 
     fn inPlace(c: *Compiler, b: *Body, code: *const Code) Failed!void {
-        for (code.ops) |op| switch (op) {
-            .push => |v| try c.literal(b, v),
-            .call => |w| {
-                try c.depend(w);
-                if (c.primOf(w)) |p| try c.prim(b, p) else try c.inPlace(b, w.impl.code);
-            },
-            else => unreachable,
-        };
+        const next = c.next;
+        for (code.ops, 1..) |op, n| {
+            c.next = if (n == code.ops.len) next else null;
+            switch (op) {
+                .push => |v| try c.literal(b, v),
+                .call => |w| {
+                    try c.depend(w);
+                    if (c.primOf(w)) |p| try c.prim(b, p) else try c.inPlace(b, w.impl.code);
+                },
+                else => unreachable,
+            }
+        }
     }
 
     /// What `constant` made of the word: values to push, and nothing to do.
@@ -2319,8 +2870,11 @@ const Compiler = struct {
         switch (v) {
             .int, .boolean, .float, .rat => {
                 const ty = tyOf(v) orelse return error.No;
+                const start = c.out.items.len;
                 try c.constant(raw(v, ty).?);
-                try c.store(try push(b, ty));
+                const d = try push(b, ty);
+                try c.store(d);
+                if (v == .int) c.note(.{ .what = .{ .num = v.int }, .d = d, .start = start });
             },
             .str => |s| {
                 const head = for (c.kept.items) |h| {
@@ -2405,6 +2959,7 @@ const Compiler = struct {
             b.inlined += 1;
             defer b.inlined -= 1;
             try c.depend(w);
+            c.next = null;
             for (code.ops) |op| switch (op) {
                 .push => |v| try c.literal(b, v),
                 .call => |inner| try c.callOp(b, inner, false, from),
@@ -2495,6 +3050,7 @@ const Compiler = struct {
         @memset(b.places, std.math.maxInt(usize));
 
         c.regs.clear(loops(code) or c.walks(code, 0));
+        c.nrecent = 0;
         c.jobs.items[j].at = c.out.items.len;
         try c.bytes(&.{ 0x49, 0xff, 0xcd }); // dec r13
         try c.bail(&.{ 0x0f, 0x84 }); // jz
@@ -2517,12 +3073,14 @@ const Compiler = struct {
         var i: usize = 0;
         while (i <= ops.len) : (i += 1) {
             if (b.shapes[i]) |s| {
+                c.nrecent = 0;
                 if (b.now) |here| try meet(&b, i, here);
                 b.now = b.shapes[i] orelse s;
             } else if (b.now != null) b.shapes[i] = b.now;
             b.places[i] = c.out.items.len;
             if (i == ops.len) break;
             if (b.now == null) continue;
+            c.next = if (i + 1 < ops.len and b.shapes[i + 1] == null) ops[i + 1] else null;
             switch (ops[i]) {
                 .push => |v| try c.literal(&b, v),
                 .call => |w| {
@@ -2552,8 +3110,10 @@ const Compiler = struct {
                     const d = try push(&b, tyAt(b.local_flags, k));
                     b.now.?.boxes[d] = b.local_box[k];
                     if (b.local_box[k] != 0) continue;
+                    const start = c.out.items.len;
                     try c.loadLocal(k);
                     try c.store(d);
+                    c.note(.{ .what = .{ .local = k }, .d = d, .start = start });
                 },
                 .local_set => |to| {
                     const k = try local(&b, to);
@@ -2566,9 +3126,13 @@ const Compiler = struct {
                         try c.setStruct(&b, k, r);
                         continue;
                     }
+                    if (c.table(v.box) != null) {
+                        try nameTable(&b, k, v.box);
+                        continue;
+                    }
                     try c.setLocal(&b, k, v);
                     if (v.box != 0) continue;
-                    try c.load(v.d);
+                    try c.take(v.d);
                     try c.storeLocal(k);
                 },
                 .jump => |n| {
@@ -2578,11 +3142,17 @@ const Compiler = struct {
                 .branch => |x| {
                     const flag = try popValue(&b);
                     if (flag.ty != .flag) return error.No;
-                    try c.load(flag.d);
+                    if (c.last(flag.d)) |r| if (r.what == .flag) {
+                        c.undo();
+                        try c.goTo(&b, &.{ 0x0f, 0x80 | r.what.flag ^ 1 }, i + 1 + x.to);
+                        continue;
+                    };
+                    try c.take(flag.d);
                     try c.bytes(&.{ 0x48, 0x85, 0xc0 }); // test rax, rax
                     try c.goTo(&b, &.{ 0x0f, 0x84 }, i + 1 + x.to);
                 },
-                .loop_top => {},
+                // the way back comes here
+                .loop_top => c.nrecent = 0,
                 .back => |n| {
                     try c.poll();
                     try c.goTo(&b, &.{0xe9}, i + 1 - n);
@@ -2599,6 +3169,8 @@ const Compiler = struct {
                         try c.bytes(&.{ 0x48, 0x85, 0xc0 });
                         try c.bail(&.{ 0x0f, 0x84 });
                     } else try c.constant(1);
+                    const bit = @as(u32, 1) << @intCast(by);
+                    if (x.stepped) b.ones &= ~bit else b.ones |= bit;
                     try c.setLocal(&b, by, .{ .d = 0, .ty = .num, .box = 0 });
                     try c.storeLocal(by);
                     for ([_]u32{ limit, index }) |k| {
@@ -2612,7 +3184,16 @@ const Compiler = struct {
                     const target = i + 1 + x.exit;
                     const index = try local(&b, x.slot);
                     const limit = try local(&b, x.slot + 1);
-                    try c.loadLocal(try local(&b, x.slot + 2));
+                    const by = try local(&b, x.slot + 2);
+                    c.nrecent = 0;
+                    if (b.ones >> @intCast(by) & 1 != 0) {
+                        try c.loadLocal(index);
+                        try c.slot(&.{ 0x48, 0x3b, 0x84, 0x24 }, limit); // cmp rax, limit
+                        try c.goTo(&b, &.{ 0x0f, 0x8d }, target); // jge
+                        try c.store(try push(&b, .num));
+                        continue;
+                    }
+                    try c.loadLocal(by);
                     try c.bytes(&.{ 0x48, 0x85, 0xc0 });
                     const down = try c.jump(&.{ 0x0f, 0x8e }); // jle
                     try c.loadLocal(index);
@@ -2630,8 +3211,17 @@ const Compiler = struct {
                 .for_back => |x| {
                     try c.poll();
                     const index = try local(&b, x.slot);
+                    const by = try local(&b, x.slot + 2);
                     try c.loadLocal(index);
-                    try c.slot(&.{ 0x48, 0x03, 0x84, 0x24 }, try local(&b, x.slot + 2)); // add rax, step
+                    if (b.ones >> @intCast(by) & 1 != 0) {
+                        // it was below the limit, so there is a next number
+                        try c.bytes(&.{ 0x48, 0x83, 0xc0, 0x01 }); // add rax, 1
+                        try c.storeLocal(index);
+                        try c.goTo(&b, &.{0xe9}, i + 1 - x.back);
+                        b.now = null;
+                        continue;
+                    }
+                    try c.slot(&.{ 0x48, 0x03, 0x84, 0x24 }, by); // add rax, step
                     // a step past the largest number ends the loop
                     const fits = try c.jump(&.{ 0x0f, 0x81 }); // jno
                     try c.loadLocal(try local(&b, x.slot + 1));
@@ -2651,7 +3241,9 @@ const Compiler = struct {
         if (b.now == null) for (c.jobs.items[j].tails.items) |t| {
             if (t != j) c.jobs.items[j].out = c.jobs.items[t].out;
         };
-        if (b.now) |end| {
+        if (b.now != null) {
+            try c.freeze(&b);
+            const end = b.now.?;
             if (c.jobs.items[j].nout) |nout| {
                 if (end.depth != nout) return error.No;
             } else c.jobs.items[j].nout = end.depth;
@@ -2725,11 +3317,12 @@ const Compiler = struct {
     /// push rbp rbx r12 r13 r14 r15; take the arguments; note the stack; call; say how it went
     const trampoline = [_]u8{
         0x55, 0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57,
-        0x48, 0x89, 0xfb, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xd5,
-        0x49, 0x89, 0xe6, 0xff, 0xd1, 0x31, 0xc0, 0xeb, 0x08,
+        0x48, 0x89, 0xfb, 0x49, 0x89, 0xf4, 0x49, 0x89, 0xd5, 0x49,
+        0x89, 0xe6, 0xff, 0xd1, 0x31, 0xc0, 0xeb, 0x08,
         // giving up: back to the stack as it was
-        0x4c, 0x89, 0xf4, 0xb8, 0x01, 0x00, 0x00, 0x00,
-        0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0x5d, 0xc3,
+        0x4c, 0x89,
+        0xf4, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x41, 0x5f, 0x41, 0x5e,
+        0x41, 0x5d, 0x41, 0x5c, 0x5b, 0x5d, 0xc3,
     };
     const give_up = 28;
 
@@ -2810,6 +3403,19 @@ const Compiler = struct {
     }
 };
 
+/// How to divide by `k`, over 2 and no power of two, by multiplying: the high part of
+/// `times` the number, read as a whole number from 0 to 2^64, shifted right by `shift`,
+/// and one more for a negative number. (Warren, Hacker's Delight, chapter 10.)
+fn inverse(k: i32) struct { times: i64, shift: u8 } {
+    const by: u128 = @intCast(k);
+    // the least shift with which no number up to 2^63 is rounded the wrong way
+    const worst = (@as(u128, 1) << 63) - 1 - (@as(u128, 1) << 63) % by;
+    var p: u7 = 64;
+    while (@as(u256, 1) << p <= @as(u256, worst) * (by - (@as(u128, 1) << p) % by)) p += 1;
+    const m: u64 = @intCast(((@as(u128, 1) << p) + by - (@as(u128, 1) << p) % by) / by);
+    return .{ .times = @bitCast(m), .shift = p - 64 };
+}
+
 fn anyWide(vm: *const Vm, nin: u32) bool {
     const items = vm.stack.items;
     return for (items[items.len - nin ..]) |v| {
@@ -2827,10 +3433,30 @@ fn arityOf(vm: *Vm, w: *Word) Failed!u32 {
 
 /// Compile `w` for arguments like these.
 fn compile(vm: *Vm, w: *Word, given: Given, hopeless: *bool) Failed!?*Unit {
+    var maps: Guess = .{};
+    while (true) {
+        var better: ?Guess = null;
+        return compileWith(vm, w, given, hopeless, maps, &better) catch |e| {
+            if (e == error.No) if (better) |g| {
+                maps = g;
+                continue;
+            };
+            return e;
+        };
+    }
+}
+
+fn compileWith(vm: *Vm, w: *Word, given: Given, hopeless: *bool, maps: Guess, better: *?Guess) Failed!?*Unit {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = given.task };
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = given.task, .maps = maps };
     defer hopeless.* = c.hopeless;
+    // each of these can come once
+    defer better.* = c.better orelse if (c.tables and !maps.no_tables) without: {
+        var g = maps;
+        g.no_tables = true;
+        break :without g;
+    } else null;
     var root: Root = .{
         .region = false,
         .ncells = given.ncells,

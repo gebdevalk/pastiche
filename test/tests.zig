@@ -1999,6 +1999,114 @@ test "constants, true and false are compiled in" {
     );
 }
 
+test "division by a number written in the word, for every sort of number" {
+    var src: std.ArrayList(u8) = .empty;
+    defer src.deinit(testing.allocator);
+    try src.appendSlice(testing.allocator,
+        \\: hash ( num num -- num ) a b => a 1000003 mod 31 * b 1000000007 mod + ;
+        \\
+    );
+    // the largest and the smallest, those around 0, and some of every size
+    const from = [_][]const u8{ "9223372036854775807 i -", "i -9223372036854775807 + 1 -", "i 20 -", "i 1 - 4611686018427387904 +", "i 987654321987 * 5 -", "i -123456789123456 * 3 +" };
+    for ([_]i64{ 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 25, 64, 100, 125, 641, 4096, 1000003, 1073741824, 2147483646, 2147483647, 2147483648, 10000000000, -1, -2, -7, -64, -2147483648 }, 0..) |k, n| {
+        for (from, 0..) |x, m| {
+            // the smallest number has no opposite
+            if (k == -1 and m == 1) continue;
+            try src.print(testing.allocator,
+                \\: w{0d}-{1d} ( num num -- num ) lo hi => 0 to s lo hi for i => {2s} to x s x {3d} / hash x {3d} mod hash x {3d} mod 0 = if 1 + end to s end s ; 0 40 w{0d}-{1d} .
+                \\
+            , .{ n, m, x, k });
+        }
+    }
+    try sameCompiled(src.items);
+    const loop = ": w ( num -- num ) n => 0 to s 1 n for i => s ";
+    try expectErr(error.DivideByZero, loop ++ "i 0 / + to s end s ; 5 w");
+    try expectErr(error.DivideByZero, loop ++ "i 0 mod + to s end s ; 5 w");
+    // too large, with a number written in the word
+    try expectErr(error.OutOfRange, loop ++ "9223372036854775807 + 1 + to s end s ; 5 w");
+    try expectErr(error.OutOfRange, loop ++ "drop i -9223372036854775807 swap - to s end s ; 5 w");
+}
+
+test "conditions that jump at once" {
+    try sameCompiled(
+        \\: a ( num num -- num ) x n => 0 to s 0 n for i => i x < if s 1 + to s end i x < not if s 100 + to s end i x = not if s 10000 + to s end end s ;
+        \\3 7 a . -1 7 a . 9 7 a .
+        \\: b ( num -- num ) n => 0 to s 0 n for i => i 3 < i 5 = or i 6 = not and if s i + to s end 3 i < if s 100 + to s end end s ; 9 b .
+        \\: c ( num num -- num ) x n => 0 to s 0 n for i => x i 1.0 * < if s 1 + to s end x i 1.0 * < not if s 100 + to s end x x = if s 10000 + to s end end s ;
+        \\2.5 5 c . : big ( -- num ) 1.0 to x 0 400 for _ => x 10 * to x end x ; big big - 5 c .
+        \\: d ( num -- num ) n => 0 to s 0 n for i => i 4 mod 0 = if s 1 + to s else i 4 mod 3 = not if s 100 + to s end end end s ; 11 d . -3 d .
+        \\: e ( num -- bool ) n => false to f 0 n for i => i 2 = to f end f not ; 3 e . 5 e .
+        \\: f ( num -- num ) n => 0 to s while n 0 = not => n 2 mod 0 = to even n 1 - to n even if s n + to s end end s ; 9 f .
+    );
+}
+
+test "values that go straight from one word to the next" {
+    try sameCompiled(
+        \\: a ( num -- num ) n => 1 to s 0 n for i => i dup * i swap - s + dup 7 mod swap over - + to s end s ; 20 a .
+        \\: b ( num -- num ) n => 0 to s 0 n for i => s i to s i 1 + s * + s - to s end s ; 20 b .
+        \\: c ( num -- num num ) n => 0 to s 0 to t 0 n for i => s t to s 1 + to t end s t ; 9 c . .
+        \\: d ( num -- num ) n => 0 to s 0 n for i => i 1 + to j i j < if j else i end s + to s i j + s + to s end s ; 9 d .
+        \\: e ( num -- num ) n => 0 to s 0 n for i => 5 i - i 5 - * 3 and i or s + to s end s ; 9 e .
+        \\: f ( num num -- num ) n by => 0 to s 0 n by +for i => s i + to s i 9 for j => s j + to s end end s ; 9 2 f . 9 1 f . -9 -2 f .
+    );
+}
+
+test "maps in compiled words" {
+    try sameCompiled(
+        \\: sq ( num -- num ) n => <map> to m 0 n for i => m i 7 mod i assoc to m end 0 to a 0 n for i => a m i 7 mod get + to a end a ; 100 sq .
+        \\: own ( num -- Map ) n => <map> to m 0 n for i => m i 5 * i assoc to m end m ; 40 own . 0 own . 3 own length .
+        \\: freq ( num -- Map ) n => <map> to m 0 n for i => m i 10 mod >str m i 10 mod >str 0 at-or 1 + assoc to m end m ; 100 freq .
+        \\: words ( num -- Map ) n => <map> to m 0 n for i => m i i >str "." concat assoc to m end m ; 20 words .
+        \\: names ( num -- str ) n => <map> to m 0 n for i => m i >str m i 1 - >str "" at-or i >str concat assoc to m end m n 1 - >str get ; 12 names .
+        \\: decs ( num -- num ) n => <map> to m 0 n for i => m i 3 mod i 0.5 * assoc to m end m 1 get m length + ; 10 decs .
+        \\: has ( num -- num ) n => <map> to m 0 to a 0 n for i => m i 3 * i assoc to m m i has? if a 1 + to a end end a ; 50 has .
+        \\: old ( -- num num ) <map> to m 0 9 for i => m i i assoc to m end m to o m 5 99 assoc to m o 5 get m 5 get ; old . .
+        \\: held ( -- num ) <map> to m m 1 1 assoc to m 0 3 for i => end m m 1 2 assoc to m 1 get ; held .
+        \\: again ( num -- num ) n => 0 to a 0 n for i => <map> to m 0 i for j => m j i assoc to m end a m length + to a end a ; 30 again .
+        \\: two ( num -- num ) n => <map> to m <map> to k 0 n for i => m i i assoc to m k i 4 mod m i get assoc to k end k 2 get m length + ; 30 two .
+        \\: given ( Map num -- num ) m n => 0 to a 0 n for i => a m i 3 mod get + to a end a ;
+        \\{ 0 5 1 6 2 7 } 10 given . { 0 0.5 1 1.5 2 2.5 } 10 given . { } 0 given . { 0 5 1 6 2 7 } 3 9 assoc 10 given .
+        \\: grow ( Map num -- Map ) m n => 0 n for i => m i i assoc to m end m ; { } 40 grow length . { 1 2 } dup 5 grow . .
+        \\: lit ( num -- num ) n => 0 to a 0 n for i => { 1 i 2 n } to m a m 1 get + m 2 get + to a end a ; 9 lit .
+        \\: inner ( Map num -- Map ) m k => m k k assoc ; : outer ( num -- Map ) n => <map> to m 0 n for i => m i inner to m end m ; 9 outer .
+        \\: keys ( num -- num ) n => <map> to m 0 n for i => m i 0.5 * i assoc to m end m 2.0 get m 2 get + ; 9 keys .
+        \\: whole ( num -- num ) n => <map> to m 0 n for i => m i i assoc to m end m 2.0 get ; 9 whole .
+        \\: flags ( num -- num ) n => <map> to m 0 n for i => m i 2 mod 0 = i assoc to m end m true get ; 9 flags .
+        \\: mixed ( num -- any ) n => <map> to m 0 n for i => m i i assoc to m end m "a" 1.5 assoc to m m "a" get ; 9 mixed .
+        \\{ } <box> constant b : boxed ( Box num -- ) c n => 0 n for i => c @ i i assoc c ! end ; b 30 boxed b @ length .
+        \\: text ( Map num -- str ) m n => "" to s 0 n for i => s m >str concat to s end s ; { 1 2 } 2 text .
+        \\: same ( Map num -- bool ) m n => false to f 0 n for i => m m = to f end f ; { 1 2 } 2 same .
+        \\: many ( num -- num ) n => <map> to m 0 n for i => m i >str i >str assoc to m end 0 to a 0 n for i => a m i >str get length + to a end a ; 20000 many .
+        \\'( 20000 many . 100 freq . 300 again . ) spawn '( 50 has . 300 own length . ) spawn run-tasks
+        \\'( 0 200000 for i => { 1 2 } i 3 assoc to z end 7 . ) spawn run-tasks
+    );
+    const w = ": w ( num -- num ) n => <map> to m 0 n for i => m i i assoc to m end m n get ; ";
+    try expectErr(error.OutOfRange, w ++ "5 w");
+    try expectErr(error.OutOfRange, ": g ( Map num -- num ) m n => 0 to a 0 n for i => a m i get + to a end a ; { 0 1 } 5 g");
+}
+
+test "maps are compiled, and not left to the interpreter" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    if (@import("builtin").cpu.arch != .x86_64 or @import("builtin").os.tag != .linux) return;
+    try evalWhole(&vm,
+        \\: count ( num -- num ) n => <map> to m 0 n for i => m i >str m i >str 0 at-or 1 + assoc to m end m length ;
+        \\: given ( Map num -- num ) m n => 0 to a 0 n for i => a m i 2 mod get + to a end a ;
+        \\: grow ( Map num -- Map ) m n => 0 n for i => m i i assoc to m end m ;
+        \\9 count . { 0 1 1 2 } 9 given . { } 9 grow length .
+    );
+    for ([_][]const u8{ "count", "given", "grow" }) |name| {
+        const w = vm.lookup(name).?;
+        try testing.expect(w.jit == .units and w.jit.units.nmade == 1);
+    }
+    try testing.expectEqualStrings("9 13 9 ", aw.written());
+}
+
 test "a small word is interpreted until what it calls has grown" {
     var heap: root.Heap = .{};
     defer heap.deinit();
@@ -2290,6 +2398,14 @@ test "translated words run in tasks, which stop and go on" {
 /// Run `src` with busy words looked for and without: the same is printed, and `names` have
 /// come to run as Zig.
 fn sameAuto(src: []const u8, names: []const u8) !void {
+    return sameAutoFrom(true, src, names);
+}
+/// The same for words with maps, which as machine code are too quick to be found busy: they
+/// are interpreted until then.
+fn sameAutoMaps(src: []const u8, names: []const u8) !void {
+    return sameAutoFrom(false, src, names);
+}
+fn sameAutoFrom(native: bool, src: []const u8, names: []const u8) !void {
     var texts: [2][]u8 = undefined;
     for (&texts, [_][]const u8{ "false auto-zig ", "true auto-zig " }, 0..) |*text, first, n| {
         var heap: root.Heap = .{};
@@ -2298,6 +2414,7 @@ fn sameAuto(src: []const u8, names: []const u8) !void {
         defer aw.deinit();
         var vm = try root.Vm.init(heap.allocator(), &aw.writer);
         vm.heap = &heap;
+        vm.native = native;
         vm.io = testing.io;
         try root.loadPrelude(&vm);
         try evalWhole(&vm, first);
@@ -2328,6 +2445,7 @@ test "auto-zig times a translation, and keeps what is faster" {
     defer aw.deinit();
     var vm = try root.Vm.init(heap.allocator(), &aw.writer);
     vm.heap = &heap;
+    vm.native = false; // too quick to be found busy
     vm.io = testing.io;
     try root.loadPrelude(&vm);
     try evalWhole(&vm, "true auto-zig : count n => <map> to m 0 n for i => m i 100 mod i assoc to m end m 5 get ; " ++
@@ -2361,19 +2479,19 @@ test "to-zig: a word that calls one that calls itself and has no signature" {
 test "auto-zig translates the words a program spends its time in" {
     // called by a loop outside any word, by a word, and by tasks
     const count = ": count ( num -- num ) n => <map> to m 0 n for i => m i 100 mod i assoc to m end m 5 get ; ";
-    try sameAuto(count ++ "0 40 for i => 20000 count drop end zig-wait 20000 count . 0 40 for i => 20000 count drop end 9000 count .", "count");
-    try sameAuto(count ++ ": rounds ( -- ) 0 200 for i => 5000 count i + >str drop end ; rounds rounds zig-wait rounds 5000 count .", "count");
-    try sameAuto(count ++ "'( 0 60 for i => 9000 count drop 3 sleep end 9000 count . ) spawn '( 0 40 for i => 3 sleep end 7 . ) spawn run-tasks", "count");
+    try sameAutoMaps(count ++ "0 40 for i => 20000 count drop end zig-wait 20000 count . 0 40 for i => 20000 count drop end 9000 count .", "count");
+    try sameAutoMaps(count ++ ": rounds ( -- ) 0 200 for i => 5000 count i + >str drop end ; rounds rounds zig-wait rounds 5000 count .", "count");
+    try sameAutoMaps(count ++ "'( 0 60 for i => 9000 count drop 3 sleep end 9000 count . ) spawn '( 0 40 for i => 3 sleep end 7 . ) spawn run-tasks", "count");
     // one task that never sleeps
-    try sameAuto(count ++ "'( 0 90 for i => 9000 count drop end 9000 count . ) spawn run-tasks", "count");
+    try sameAutoMaps(count ++ "'( 0 90 for i => 9000 count drop end 9000 count . ) spawn run-tasks", "count");
     // defined again, the new one runs, and is found again
     const again = "0 40 for i => 20000 count drop end zig-wait 20000 count . ";
-    try sameAuto(count ++ again ++ ": count ( num -- num ) n => <map> to m 0 n for i => m i 50 mod i assoc to m end m 6 get ; " ++ again, "count");
+    try sameAutoMaps(count ++ again ++ ": count ( num -- num ) n => <map> to m 0 n for i => m i 50 mod i assoc to m end m 6 get ; " ++ again, "count");
     // with no signature, what it is given says what it takes, and other kinds get their own
-    try sameAuto(": w x n => <map> to m 0 n for i => m i 50 mod x assoc to m end m 7 get x + ; " ++
+    try sameAutoMaps(": w x n => <map> to m 0 n for i => m i 50 mod x assoc to m end m 7 get x + ; " ++
         "'( 0 40 for i => 1 20000 w drop end zig-wait 0 40 for i => 1.5 20000 w drop end zig-wait 0 40 for i => 1/3 20000 w drop end zig-wait ) spawn run-tasks " ++
         "1 60 w . 1.5 60 w . 1/3 60 w . 2 60 w .", "w");
-    try sameAuto(": w m n => 0 to s 0 n for i => s m i 3 mod get + to s end s ; " ++
+    try sameAutoMaps(": w m n => 0 to s 0 n for i => s m i 3 mod get + to s end s ; " ++
         "0 40 for i => { 0 5 1 6 2 7 } 90000 w drop end zig-wait { 0 5 1 6 2 7 } 100 w . { 0 0.5 1 6 2 7 } 100 w . { } 0 w .", "w");
     try sameAuto("struct Pt  x num y num ; : w p n => 0 to s 0 n for i => s p .x + p .y i * + 1000003 mod to s end s ; " ++
         "0 60 for i => #Pt{ 3 4 } 200000 w drop end zig-wait #Pt{ 3 4 } 100 w . 0 60 for i => #Pt{ 3 4 } 200000 w drop end #Pt{ 3 9 } 10 w .", "w");

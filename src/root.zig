@@ -87,6 +87,7 @@ test {
     _ = @import("rational.zig");
     _ = @import("pvec.zig");
     _ = @import("pmap.zig");
+    _ = @import("table.zig");
     _ = @import("heap.zig");
     _ = @import("system.zig");
     _ = @import("fmt.zig");

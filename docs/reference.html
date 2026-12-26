@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 18:52</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 21:04</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -545,8 +545,8 @@ holds unless a signature says it, so such a value is accepted wherever
 it goes, and code at the prompt or at the top of a file.</p>
 <h2 id="machine-code">Machine code</h2>
 <p>On x86-64 Linux, a word that only computes with whole numbers,
-decimals, ratios, flags and strings is compiled to machine code the
-first time it is called: arithmetic, comparisons,
+decimals, ratios, flags, strings and maps is compiled to machine code
+the first time it is called: arithmetic, comparisons,
 <code>dup drop swap over</code>, locals, <code>@</code> and
 <code>!</code> on boxes of numbers, flags or strings, <code>if</code>,
 <code>cond</code>, <code>while</code>, <code>for</code>, and calls of
@@ -559,7 +559,7 @@ has been written to.</p>
 when it is given others, such as decimals where it first had whole
 numbers: up to six ways, after which any new kind is interpreted. So is
 a call with something machine code does not hold, such as
-<code>nil</code> or a map. Constants that are numbers, flags or strings
+<code>nil</code> or a set. Constants that are numbers, flags or strings
 are compiled into the words that use them.</p>
 <p>In a task, compiled code stops when the task has had its share, as
 interpreted code does, and goes on from there later. Code that works on
@@ -597,6 +597,14 @@ slower. So is a ratio mixed with a decimal.</p>
 <code>=</code> and <code>&lt;</code> are compiled. Adding to the end of
 the string made last copies only what is added, so text can be built up
 in a loop.</p>
+<p>Of maps, <code>&lt;map&gt;</code>, <code>{ ... }</code>,
+<code>assoc</code>, <code>get</code>, <code>at-or</code>,
+<code>has?</code> and <code>length</code> are compiled, for a map whose
+values are all whole numbers, all decimals or all strings. One that
+starts empty in a word and always goes back to the same name is changed
+in place, which nothing can notice, and becomes an ordinary map when the
+word returns it:</p>
+<pre><code>: count ( num -- Map )  n =&gt; &lt;map&gt; to m 0 n for i =&gt; m i 10 mod i assoc to m end m ;</code></pre>
 <p>A struct that is built, read with <code>.field</code> and dropped is
 never made: its fields are held as locals are, and checked as the struct
 checks them.</p>

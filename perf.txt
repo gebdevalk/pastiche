@@ -1,11 +1,13 @@
 Pastiche performance
 
 Date     2026-12-26
-Commit   173b5f0 (branch gc-thread): the collector works in short turns
+Branch   no-to-zig: pastiche's own compiler made faster for whole numbers and maps
 Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
-All sections were measured again for this commit. "Before" in section 4 is 39683c1,
-the last commit without the new collector.
+The pastiche and to-zig columns of section 1 were measured again for this branch. The
+other languages, and sections 2 to 4, are from 173b5f0 (branch gc-thread), so Collatz and
+maps are still slow in those. "Before" in section 4 is 39683c1, the last commit without
+the new collector.
 
 Times in sections 1 and 3 are milliseconds for one whole run of the program,
 startup included.
@@ -14,18 +16,18 @@ startup included.
 1. Compared with other languages (12 benchmarks)
 
   benchmark                pastiche   to-zig      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
-  Recursive fib                26       23        7       38      599       24      237       48      280
-  Integer loop                 44       46       39       67      631       66      162       65      567
+  Recursive fib                20       23        7       38      599       24      237       48      280
+  Integer loop                 43       46       39       67      631       66      162       65      567
   Decimal loop                 22       12        6       34      611        5       23       33       79
-  Ratios                       59       53       40       77     1077        -        -      116      884
-  Collatz                    1100      211      100      250      845      518     3591     1079     9059
-  Mandelbrot                   51       15        7       37      600        8      145       36      245
+  Ratios                       53       53       40       77     1077        -        -      116      884
+  Collatz                     275      209      100      250      845      518     3591     1079     9059
+  Mandelbrot                   48       14        7       37      600        8      145       36      245
   Array: map, filter, sum      14        9        1       43      661       34      154      120      131
-  Decimal vector chain         68       15        8       39      806        9      111       41      542
-  Sieve with a buffer          60       33       21       54      653       23      343       58      478
-  Structs                      15       10        1       38      683        4      251       35      337
-  Maps                        268       13        6       50      762        6       18       37       72
-  Text                         52       42       39       53      709       40      234       50       73
+  Decimal vector chain         67       15        8       39      806        9      111       41      542
+  Sieve with a buffer          40       34       21       54      653       23      343       58      478
+  Structs                      12        9        1       38      683        4      251       35      337
+  Maps                         13       14        6       50      762        6       18       37       72
+  Text                         49       41       39       53      709       40      234       50       73
 
   pastiche  zig build -Doptimize=ReleaseFast, compiled by its own x86 compiler
   to-zig    the same program with its word translated by to-zig:, the library
@@ -41,8 +43,11 @@ startup included.
 
   In the to-zig column, iota/map/filter/sum chains become one loop with no vector
   made, a map that stays inside its word becomes a Zig hash map, and structs,
-  buffers and fractions are Zig's own. The interpreter's maps and vectors, which
-  the other pastiche column builds, are not the same work.
+  buffers and fractions are Zig's own. The pastiche column now keeps such a map in a
+  hash table too, but its vectors are still built, which is not the same work.
+
+  Before this branch pastiche took 1100 ms for Collatz, 268 for Maps and 60 for the
+  sieve.
 
   to-zig: differs from the pastiche column in two programs: the integer loop is
   written as a word there (pastiche's is a top-level loop on a box), and fib has
