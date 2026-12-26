@@ -553,6 +553,8 @@ pub const Vm = struct {
     capture: ?*Io.Writer.Allocating = null,
     /// the C functions declared (ffi.zig)
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
+    /// the words made from Zig functions (native.zig)
+    natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -823,7 +825,8 @@ pub const Vm = struct {
         };
         if (self.vocabs.get(name)) |v| return v;
         const path = try self.modulePath(name) orelse return self.findVocab(name);
-        const file = try basics.locate(self, path, .module) orelse return self.findVocab(name);
+        const files = try basics.locateModule(self, path);
+        if (files.zig == null and files.pstc == null) return self.findVocab(name);
         if (self.builders.items.len != 0 or self.braces.items.len != 0) {
             self.err_token = try std.fmt.allocPrint(self.a, "use: {s} loads a file, so it cannot stand inside a definition", .{name});
             return error.Failed;
@@ -844,18 +847,20 @@ pub const Vm = struct {
             self.private_mode = private;
             self.restoreVocabs(saved);
         }
-        try self.load(file.path, file.src);
+        // the Zig words first, so the Pastiche beside them can use them
+        if (files.zig) |file| try @import("native.zig").load(self, name, file);
+        if (files.pstc) |file| try self.load(file.path, file.src);
         return v;
     }
 
-    /// `a.b` as the file a/b.pstc; null for what cannot name a module
+    /// `a.b` as the path a/b, without an extension; null for what cannot name a module
     fn modulePath(self: *Vm, name: []const u8) Error!?[]const u8 {
         var parts = std.mem.splitScalar(u8, name, '.');
         while (parts.next()) |p| {
             if (p.len == 0 or std.mem.indexOfScalar(u8, p, '/') != null) return null;
         }
-        const path = try std.mem.concat(self.a, u8, &.{ name, ".pstc" });
-        std.mem.replaceScalar(u8, path[0..name.len], '.', '/');
+        const path = try self.a.dupe(u8, name);
+        std.mem.replaceScalar(u8, path, '.', '/');
         return path;
     }
 

@@ -1,0 +1,2 @@
+\ the Pastiche half of kit: it sees the Zig words
+: quad ( num -- num )  twice twice ;

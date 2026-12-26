@@ -117,6 +117,7 @@ const kernel = [_]Entry{
     .{ "time", "( quot -- )  run it, then print how long it took" },
     .{ "c-function", "( -- )  `c-function name \"lib.so\" \"symbol\" ( i32 -- f64 )` makes a word that calls C" },
     .{ "c-call", "( ... n -- x )  call the C function a word was declared for" },
+    .{ "zig-call", "( ... n -- x )  call the Zig function a word was made from" },
     .{ "profile", "( quot -- )  run it, then print the calls and time of each word" },
     .{ "debug", "( quot -- )  run it a step at a time: enter steps, n goes over, c goes on, q stops" },
     .{ "break", "( -- )  `break name` stops before every call of that word" },

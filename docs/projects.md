@@ -55,6 +55,11 @@ A module is looked for in the project's source folders, those of its dependencie
 folders of `$PASTICHE_PATH`, and `~/.local/share/pastiche/lib`. Modules that use one another
 in a circle are refused. `check` reports a module name that two source folders have.
 
+A module may be written in Zig: `src/dsp.zig` is the module `dsp`, and every `pub fn` in it
+a word ([Vocabularies in Zig](reference.md#vocabularies-in-zig)). `src/dsp.pstc` beside it
+adds words in Pastiche to the same module. A `.zig` file that another imports is its helper,
+and `check` does not take it for a module.
+
 ## Dependencies
 
 A dependency is another project: a folder, or a git repository at one commit.
@@ -73,8 +78,9 @@ name are an error. Their code runs as your program does: use what you trust.
 ## A program that runs by itself
 
 `pastiche build` copies the interpreter and adds the modules the program loads. The result
-needs no source and no installed Pastiche, and all its arguments are the program's. It is
-not compiled to machine code, and C libraries it calls must be on the machine that runs it.
+needs no source, no installed Pastiche and no Zig, and all its arguments are the program's.
+The library of each Zig module is packed in, built for this kind of machine. Pastiche code is
+not compiled ahead, and C libraries it calls must be on the machine that runs it.
 A module loaded only while running (by `load` on a name made then) is not packed in.
 
 ## Calling C

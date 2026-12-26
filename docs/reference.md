@@ -433,6 +433,50 @@ once and share nothing.
 `private`, and `<private ... private>`, keep words from being exported. `use: math` brings in
 the mathematical words.
 
+A vocabulary that is not there yet is loaded from files: `use: music.chords` reads
+`music/chords.pstc`, Pastiche, or `music/chords.zig`, Zig, or both.
+
+### Vocabularies in Zig
+
+Every `pub fn` of a `name.zig` file is a word. A `_` in its name is a `-` in the word, and
+`@"even?"` gives `even?`. A function that is not `pub` is a helper. With a `name.pstc` beside
+it, the two make one vocabulary: the Zig words come first, and the Pastiche can use them.
+
+    // dsp.zig
+    pub fn midi_hz(note: u7) f64 {
+        return 440.0 * @exp2((@as(f64, @floatFromInt(note)) - 69.0) / 12.0);
+    }
+
+    \ dsp.pstc
+    : a4 ( -- num )  69 midi-hz ;
+
+The parameters are taken from the stack, the last from the top, and the types are checked as
+any signature is.
+
+| Zig | Takes | Gives |
+|---|---|---|
+| `i8` to `i64`, `u4` to `u64` | a whole number that fits | a whole number |
+| `f32`, `f64` | any number | a decimal |
+| `bool` | a bool | a bool |
+| `[]const u8` | a string, or a `u8` array or buffer | a string (also `[]u8`) |
+| `[]const T`, `T` a number type | an array or buffer of `T` | an array of `T` |
+| `[]T` | a buffer of `T`, changed where it is | |
+| `!T` | | `T`, or an error: `FileNotFound` is `error.file-not-found`; `!void` gives `ok` |
+| `?T` | | `T` or `nil` |
+| `struct { A, B }` | | two values |
+
+A first parameter `std.mem.Allocator` takes nothing from the stack: it is scratch memory,
+good until the word is called again. Do not keep it, or a slice you were given, after the
+function returns. Any other type, and a generic function, is refused when the vocabulary is
+built; a helper that has one is not to be `pub`.
+
+A safety check that fails in Zig (an overflow, an index out of range) ends the program with
+`panic in a Zig word: ...`. It cannot be caught.
+
+The first `use:` runs `zig` (from the `PATH`, or `PASTICHE_ZIG`) to build the file, which
+takes a moment; the library is kept in `~/.cache/pastiche/native` until the file or
+something it imports changes. It is built with Zig 0.16.0's safety checks on.
+
 ## Editing at the prompt
 
 `see name` prints the source of a word, `see Name` of a struct or union. `edit name` opens

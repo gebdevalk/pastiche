@@ -1782,3 +1782,56 @@ test "buffers are read and written by machine code, to the same results and erro
     );
 }
 
+
+/// `src` with test/vocab among the folders modules come from
+fn vocabOutput(src: []const u8, expected: anyerror![]const u8) !void {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    vm.io = testing.io;
+    vm.search = &.{"test/vocab"};
+    try root.loadPrelude(&vm);
+    if (expected) |text| {
+        try evalWhole(&vm, src);
+        try testing.expectEqualStrings(text, aw.written());
+    } else |e| try testing.expectError(e, evalWhole(&vm, src));
+}
+
+test "a Zig vocabulary: values cross both ways" {
+    try vocabOutput("use: kit  200 100 add-u8 .  3 halve .  true flip .  \"abc\" shout print", "300 1.5 false ABC");
+    try vocabOutput("use: kit  4 even? .  7 2 div-mod . .  no-such-word", error.UnknownWord);
+    try vocabOutput("use: kit  4 even? .  7 2 div-mod . .", "true 1 3 ");
+    try vocabOutput("use: kit  8 half .  7 half .", "4 nil ");
+    try vocabOutput("use: kit  \"42\" parse-num .  \"x\" parse-num .", "42 error.invalid-character ");
+    try vocabOutput("use: kit  1 check-positive .  0 check-positive .", "ok error.not-positive ");
+}
+
+test "a Zig vocabulary: arrays and buffers" {
+    try vocabOutput("use: kit  \"four\" count-bytes .  #u8[ 1 2 ] count-bytes .  5 squares .", "4 2 #i32[0 1 4 9 16] ");
+    try vocabOutput("use: kit  #i64[ 1 2 3 ] total .", "6 ");
+    try vocabOutput(
+        \\use: kit  2 buffer f32 to out  2 buffer f32 to in  in 0 2.0 set!  in 1 4.0 set!
+        \\out in 0.5 add-scaled  out 1 get .  out 0 get .
+    , "2.0 1.0 ");
+    // an array is not to be written in, and the kind of number must be right
+    try vocabOutput("use: kit  #f32[ 1.0 ] #f32[ 1.0 ] 1 add-scaled", error.TypeMismatch);
+    try vocabOutput("use: kit  #i32[ 1 ] total", error.TypeMismatch);
+}
+
+test "a Zig vocabulary: what does not fit" {
+    try vocabOutput("use: kit  256 0 add-u8", error.OutOfRange);
+    try vocabOutput("use: kit  biggest", error.OutOfRange);
+    try vocabOutput("use: kit  -1 squares", error.OutOfRange);
+    try vocabOutput("use: kit  : f ( -- num )  \"a\" 1 add-u8 ;", error.TypeMismatch);
+    try vocabOutput("use: kit  helper", error.UnknownWord);
+}
+
+test "a Zig vocabulary: helpers, Pastiche beside it, refer and threads" {
+    try vocabOutput("use: kit  5 twice .  5 quad .  : f ( -- num ) 3 quad 1 0 add-u8 + ;  f .", "10 20 13 ");
+    try vocabOutput("refer kit as k  2 k/twice .", "4 ");
+    // a thread that printed would write to the test runner's own output
+    try vocabOutput("use: kit  '( 21 twice 42 assert= ) thread wait  \"done\" print", "done");
+}

@@ -240,6 +240,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `words` | `( -- )` | list the words in reach |
 | `write-file` | `( text path -- ok\|error )` | write a file |
 | `yield` | `( -- )` | in a task: let the others that are due run first |
+| `zig-call` | `( ... n -- x )` | call the Zig function a word was made from |
 | `zip` | `( [a] [b] -- [Vec] )` | pairs of the items of a and b, as long as the shorter |
 | `{` | `( -- )` | start a map, keys and values in turn: { :a 1 } |
 | `}` | `( -- )` | end a map, or a struct |
