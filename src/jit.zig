@@ -137,8 +137,8 @@ pub const State = union(enum) {
 };
 
 /// A word of at most this many operations is quicker interpreted, at about 5 ns each: to
-/// go into native code and come back takes about 50.
-const max_light = 9;
+/// go into native code and come back takes about 25.
+const max_light = 4;
 const max_light_calls = 4;
 
 /// Add the weight of `code` to `sum`, and the words it calls to `deps`. False when it is
@@ -270,6 +270,8 @@ pub fn mark(vm: *Vm) void {
 /// A word as it was when compiled; a redefinition makes the machine code stale.
 const Dep = struct { word: *const Word, impl: usize };
 
+const max_plain = 8;
+
 pub const Unit = struct {
     enter: Trampoline,
     entry: [*]const u8,
@@ -277,6 +279,10 @@ pub const Unit = struct {
     given: Given,
     nout: u32,
     out: Kinds,
+    /// for `enterPlain`, and the kinds of what it then takes and leaves
+    plain: bool,
+    takes: [max_plain]Ty = undefined,
+    leaves: [max_plain]Ty = undefined,
     /// may it stop part of the way? Not one that others would see half done
     stops: bool,
     /// it could not, and took longer than a task may: left to the interpreter there
@@ -358,8 +364,7 @@ pub noinline fn call(vm: *Vm, w: *Word) Ran {
         },
     };
     if (vm.stack.items.len < us.nin) return .no;
-    const kinds = brief(vm, us.nin);
-    if (kinds != 0 and kinds == us.known) return .no;
+    if (us.nmade == 0 and us.known != 0 and brief(vm, us.nin) == us.known) return .no;
     for (us.made[0..us.nmade]) |u| {
         if (u.given.task != (vm.running != null)) continue;
         for (u.deps) |d| if (implOf(d.word) != d.impl) {
@@ -367,8 +372,10 @@ pub noinline fn call(vm: *Vm, w: *Word) Ran {
             w.jit = .untried;
             return call(vm, w);
         };
-        if (enter(vm, w, u)) |ran| return ran;
+        if (if (u.plain) enterPlain(vm, w, u) else enter(vm, w, u)) |ran| return ran;
     }
+    const kinds = brief(vm, us.nin);
+    if (kinds != 0 and kinds == us.known) return .no;
     // other kinds than any so far, or ones it cannot be compiled for
     const given = Given.of(vm, us.nin) orelse {
         // but a ratio may be a smaller one next time
@@ -399,7 +406,35 @@ pub noinline fn call(vm: *Vm, w: *Word) Ran {
     } orelse return .no;
     us.made[us.nmade] = made;
     us.nmade += 1;
-    return enter(vm, w, made) orelse .no;
+    return (if (made.plain) enterPlain(vm, w, made) else enter(vm, w, made)) orelse .no;
+}
+
+/// `enter` for a word that takes and leaves a few numbers, flags or strings, and that
+/// runs to its end: with nothing to put back or clear away.
+fn enterPlain(vm: *Vm, w: *Word, unit: *const Unit) ?Ran {
+    const stack = &vm.stack;
+    const base = stack.items.len - unit.nin;
+    if (base + unit.nout > stack.capacity) return .no;
+    const slots = vm.jit_stack;
+    for (stack.items[base..], unit.takes[0..unit.nin], slots[0..unit.nin]) |v, ty, *x| {
+        x.* = switch (ty) {
+            .num => if (v == .int) v.int else return null,
+            .float => if (v == .float) @bitCast(v.float) else return null,
+            else => rawAlone(vm, v, ty) orelse return null,
+        };
+    }
+    const depth = @min(unit.depth, vm.frames.capacity - vm.frames.items.len);
+    if (unit.enter(slots.ptr, slots.ptr + stack_len, depth, unit.entry) != 0) {
+        w.jit = .{ .never = w.impl.code };
+        return .no;
+    }
+    stack.items.len = base + unit.nout;
+    for (stack.items[base..], unit.leaves[0..unit.nout], slots[0..unit.nout]) |*v, ty, x| v.* = switch (ty) {
+        .num => .{ .int = x },
+        .float => .{ .float = @bitCast(x) },
+        else => value(x, ty),
+    };
+    return .done;
 }
 
 /// Run `unit` on what is on the stack. Null when that is of other kinds than it is for.
@@ -2712,6 +2747,8 @@ const Compiler = struct {
             .given = given,
             .nout = first.nout.?,
             .out = first.out,
+            // one that looks at the clock may give up only for being late
+            .plain = given.boxes == 0 and given.vecs == 0 and !c.scratch and !c.polled and first.nin <= max_plain and first.nout.? <= max_plain,
             .stops = given.task and given.boxes == 0 and given.vecs == 0 and !c.scratch and c.polled,
             .depth = c.deepest(),
             // kept where the collector looks, so that a body compiled is not given to another
@@ -2719,6 +2756,10 @@ const Compiler = struct {
             .kept = try vm.a.dupe(*const Head, c.kept.items),
             .memory = memory,
         };
+        if (u.plain) {
+            for (u.takes[0..u.nin], 0..) |*ty, i| ty.* = tyAt(first.in, i);
+            for (u.leaves[0..u.nout], 0..) |*ty, i| ty.* = tyAt(first.out, i);
+        }
         if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
         return u;
     }

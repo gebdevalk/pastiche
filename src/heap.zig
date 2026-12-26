@@ -287,9 +287,15 @@ pub const Heap = struct {
 
     /// Mark the blocks the words of a range point into.
     fn scan(h: *Heap, todo: *std.ArrayList(Block), at: usize, len: usize) Allocator.Error!void {
+        const chunks = h.chunks.items;
+        if (chunks.len == 0) return;
+        // most words are nowhere near the heap, and need no more than this to tell
+        const low = chunks[0].base;
+        const span = chunks[chunks.len - 1].base + chunks[chunks.len - 1].len - low;
         var p = std.mem.alignForward(usize, at, @sizeOf(usize));
         while (p + @sizeOf(usize) <= at + len) : (p += @sizeOf(usize)) {
             const word = @as(*const usize, @ptrFromInt(p)).*;
+            if (word -% low >= span) continue;
             const c = h.chunks.items[h.find(word) orelse continue];
             const slot = c.slot();
             const i = (word - c.base) / slot;

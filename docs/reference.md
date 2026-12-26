@@ -322,7 +322,7 @@ Everything else is interpreted, as is all code under the debugger and the profil
 hands a box to a word too large to be put in its place, and code where two names it uses hold
 one box. `PASTICHE_JIT=0` turns it off.
 
-A word of up to about nine operations and no loop is interpreted when interpreted code calls
+A word of up to four operations and no loop is interpreted when interpreted code calls
 it, as that is quicker than going into machine code and back. In a compiled word it is
 compiled like any other. `PASTICHE_JIT=all` compiles the smallest too.
 
