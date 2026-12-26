@@ -1,4 +1,4 @@
-//! Tasks: coroutines that take turns. A task has stacks of its own and runs until it
+//! Tasks: coroutines that take turns. A task runs until it
 //! says `yield`, `sleep` or `sleep-until`, or comes to its end; nothing interrupts it.
 //! The one whose moment came first runs next, so tasks that only yield go round in turn
 //! and tasks that sleep wake in order of time.
@@ -11,8 +11,10 @@
 //! A task's `time` is the moment it last meant to wake. `sleep` counts from there, not
 //! from when the task got to run, so a voice does not drift.
 //!
-//! The running task's stacks are swapped with the VM's, so the primitives need not know
-//! about tasks, and meanwhile the task holds those of whoever called `run-tasks`.
+//! There is one data stack. What a task has on it is set aside when it stops, and put
+//! back, above what the caller of `run-tasks` has there, when it goes on. Its other
+//! stacks are swapped with the VM's, so the primitives need not know about tasks, and
+//! meanwhile the task holds those of whoever called `run-tasks`.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
@@ -22,18 +24,20 @@ const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
 
-const stack_size = 1024;
 const marks_size = 64;
 const locals_size = 1024;
 const max_depth = 1024;
 /// how long a task may go on before it is interrupted
 const slice = std.time.ns_per_ms;
 
-/// the parts of the VM each task has for itself
-const own = .{ "stack", "marks", "ls", "fp", "frames" };
+/// the parts of the VM each task has for itself, besides what it has on the stack
+const own = .{ "marks", "ls", "fp", "frames" };
 
 pub const Task = struct {
-    stack: std.ArrayList(Value) = .empty,
+    /// what it had on the data stack when it stopped
+    set_aside: std.ArrayList(Value) = .empty,
+    /// and while it runs, the caller's part of that stack
+    below: std.ArrayList(Value) = .empty,
     marks: std.ArrayList(usize) = .empty,
     ls: std.ArrayList(Value) = .empty,
     fp: usize = 0,
@@ -52,6 +56,26 @@ fn swap(vm: *Vm, t: *Task) void {
     inline for (own) |f| std.mem.swap(@TypeOf(@field(vm, f)), &@field(vm, f), &@field(t, f));
 }
 
+/// Let `t` have the stacks. Follow with `leave`, also after an error.
+fn enter(vm: *Vm, t: *Task) Error!void {
+    swap(vm, t);
+    const s = vm.stack;
+    t.below = s;
+    vm.stack = .initBuffer(s.unusedCapacitySlice());
+    if (t.set_aside.items.len > vm.stack.capacity) return error.StackOverflow;
+    vm.stack.appendSliceAssumeCapacity(t.set_aside.items);
+}
+
+/// Set aside what `t` has on the stack, and go back to the caller's.
+fn leave(vm: *Vm, t: *Task) Error!void {
+    const has = vm.stack.items;
+    vm.stack = t.below;
+    t.below = .empty;
+    swap(vm, t);
+    t.set_aside.clearRetainingCapacity();
+    try t.set_aside.appendSlice(vm.a, has);
+}
+
 fn schedule(vm: *Vm, t: *Task, wake: i128) void {
     vm.turns += 1;
     t.wake = wake;
@@ -62,15 +86,12 @@ fn schedule(vm: *Vm, t: *Task, wake: i128) void {
 pub fn spawn(vm: *Vm, q: *vm_mod.Closure) Error!void {
     const t = try vm.a.create(Task);
     t.* = .{};
-    try t.stack.ensureTotalCapacityPrecise(vm.a, stack_size);
     try t.marks.ensureTotalCapacityPrecise(vm.a, marks_size);
     try t.ls.ensureTotalCapacityPrecise(vm.a, locals_size);
     try t.frames.ensureTotalCapacityPrecise(vm.a, max_depth);
-    {
-        swap(vm, t);
-        defer swap(vm, t);
-        try vm.callClosure(q);
-    }
+    const called = if (enter(vm, t)) |_| vm.callClosure(q) else |e| e;
+    try leave(vm, t);
+    try called;
     // one made by a task keeps that task's time
     t.time = if (vm.running) |parent| parent.time else 0;
     schedule(vm, t, prims.nowNs());
@@ -177,13 +198,15 @@ pub fn runAll(vm: *Vm) Error!void {
             try vm.idle(t.wake);
             prims.waitNs(t.wake);
         }
+        var left: Error!void = {};
         const done = done: {
             vm.running = t;
-            swap(vm, t);
+            const entered = enter(vm, t);
             defer {
-                swap(vm, t);
+                left = leave(vm, t);
                 vm.running = null;
             }
+            try entered;
             const before = t.seq;
             vm.slice_end = prims.nowNs() + slice;
             const token = vm.err_token;
@@ -203,10 +226,11 @@ pub fn runAll(vm: *Vm) Error!void {
             // it came to its end if it did not stop
             break :done t.seq == before;
         };
+        try left;
         if (done) {
             auto.gone(vm, t);
             _ = vm.tasks.orderedRemove(next);
-            inline for (.{ "stack", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
+            inline for (.{ "set_aside", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
             vm.a.destroy(t);
         }
     }

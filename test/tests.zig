@@ -489,7 +489,10 @@ test "the fixed capacities" {
     // the return stack
     try expectErr(error.StackOverflow, ": r 1 r ; r");
     // the data stack
-    try expectErr(error.StackOverflow, "0 17000 for _ => 1 end");
+    try expectErr(error.StackOverflow, "0 1025 for _ => 1 end");
+    try expectOut("1 ", "0 1024 for _ => 1 end .");
+    try expectErr(error.StackOverflow, "[ " ++ "1 " ** 1025 ++ "]");
+    try expectOut("1024 ", "[ " ++ "1 " ** 1024 ++ "] length .");
 }
 
 
@@ -1514,12 +1517,12 @@ test "C functions of a shared library" {
     try expectErr(error.Failed, "c-function f \"libc.so.6\" \"abs\" ( int -- )");
 }
 
-test "fractions have 64-bit parts and the stacks are larger" {
+test "fractions have 64-bit parts and calls go deep" {
     try expectOut("10000000000/1 1/10000000000 ", "10000000000 1 ratio . 1 10000000000 ratio .");
     try expectOut("20000000001/2 ", "10000000000 1/2 + .");
     try expectErr(error.OutOfRange, "1 4000000000000 ratio 1 4000000000001 ratio *");
     try expectOut("20000 ", ": down ( n -- n ) dup 0 = not if 1- down 1+ end ; 20000 down .");
-    try expectOut("5000 ", "0 5000 for i => i end depth .");
+    try expectOut("1000 ", "0 1000 for i => i end depth .");
 }
 
 test "structs inside unions and structs" {
@@ -2650,4 +2653,34 @@ test "a word given a vector is compiled, whether it goes through it or keeps it"
         try testing.expect(w.jit == .units and w.jit.units.nmade == 1);
     }
     try testing.expectEqualStrings("3 [1 2 1] 2 [\"a\" \"a\" \"a\"] ", aw.written());
+}
+
+test "what is only on the stack is kept by the collector" {
+    try expectOut("[7 8] ab ",
+        \\: work ( num -- [num] str ) n => [ n n 1 + ] "a" "b" concat 0 200 for i => 2000 iota '(1 +) map drop end gc ;
+        \\7 work swap . .
+    );
+}
+
+test "tasks share one stack, and each finds there what it left" {
+    try expectOut("[1 2] 6000 ",
+        \\0 <box> constant c
+        \\: one ( num -- ) [ 1 ] yield swap yield add length yield c @ + c ! ;
+        \\1 to a [ a 2 ] 0 30 for i => 0 100 for j => '(j one) spawn end run-tasks end . c @ .
+    );
+    // what waits is set aside: together they have more than the stack has room for
+    try expectOut("3 2000 ",
+        \\0 <box> constant c
+        \\3 0 20 for i => '(0 100 for j => 1 end yield 0 99 for j => + end c @ + c !) spawn end run-tasks . c @ .
+    );
+    // with collections between, also of what a waiting task has
+    try expectOut("5 5 5 ",
+        \\'([ 1 ] [ 2 3 4 5 ] yield concat length .) spawn '([ 1 ] yield [ 2 3 4 5 ] concat length .) spawn
+        \\'([ 1 ] yield 0 100 for i => 2000 iota '(1 +) map drop end gc yield [ 2 3 4 5 ] concat length .) spawn run-tasks
+    );
+    // one that fails leaves nothing behind for the others or the caller
+    try expectTaskFailure("1 task: stack underflow\n9 ", "9 '(1 yield .) spawn '(5 6 yield drop drop drop) spawn run-tasks .");
+    // the caller's part counts: there is one stack
+    try expectErr(error.StackOverflow, "0 1000 for _ => 1 end [ " ++ "1 " ** 30 ++ "]");
+    try expectTaskFailure("task: stack overflow\n7 ", "0 1000 for _ => 7 end '([ " ++ "1 " ** 30 ++ "]) spawn run-tasks .");
 }

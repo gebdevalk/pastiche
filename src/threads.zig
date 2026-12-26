@@ -293,6 +293,7 @@ const Thread = struct {
 
     fn destroy(t: *Thread) void {
         jit.release(&t.vm);
+        t.vm.deinit();
         t.heap.deinit();
         gpa.destroy(t);
     }

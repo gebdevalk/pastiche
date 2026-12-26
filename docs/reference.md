@@ -388,6 +388,11 @@ word that can fail leaves its result or an error; with nothing to give it leaves
 drops an `ok`. It stands directly in a definition, not in `'()` or `[ ]`. `catch` replaces
 an error by what its quotation gives, drops an `ok`, and leaves other values alone.
 
+The stack is one array of 1024 cells, each of which holds any value. More is `stack overflow`.
+Tasks share it: what a waiting task has there is set aside until it goes on. The items of a
+literal such as `[ 1 2 3 ]` are on the stack until its end, so a literal has at most 1024 of
+them, or 512 pairs in a map; `add`, `map` and `iota` make longer ones.
+
 Values nested more than 10000 deep cannot be compared, used as keys or sent, and files
 may `load` one another 64 deep: both end in an error.
 

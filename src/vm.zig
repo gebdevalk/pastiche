@@ -50,7 +50,9 @@ const max_depth = 50_000;
 
 /// Fixed capacities, allocated once in `Vm.init`; none of these ever grows
 /// (overflow is `error.StackOverflow`).
-const stack_size = 16384; // data stack, values
+/// The data stack: one plain array of any values. It is not on the heap, so it is never
+/// collected; the collector only looks at the cells in use.
+pub const Cells = [1024]Value;
 const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
 /// how long the collector goes on at a time, and what it is given for the rest of its work
@@ -519,6 +521,9 @@ pub const Vm = struct {
     aliases: std.StringHashMapUnmanaged(*Vocab) = .empty,
     /// `use:` vocabularies, front first.
     order: std.ArrayList(*Vocab) = .empty,
+    cells: *Cells = undefined,
+    /// The part of `cells` in use by what is running. A task's begins above what the
+    /// caller of `run-tasks` has there.
     stack: std.ArrayList(Value) = .empty,
     /// Stack depths recorded by `mark`, consumed by `mark>vec` and its kin.
     marks: std.ArrayList(usize) = .empty,
@@ -708,7 +713,9 @@ pub const Vm = struct {
         vm.kernel = kernel;
         vm.current = kernel;
         vm.home = kernel;
-        try vm.stack.ensureTotalCapacityPrecise(a, stack_size);
+        vm.cells = try std.heap.page_allocator.create(Cells);
+        errdefer vm.deinit();
+        vm.stack = .initBuffer(vm.cells);
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
@@ -718,6 +725,11 @@ pub const Vm = struct {
         }
         try @import("prims.zig").register(&vm);
         return vm;
+    }
+
+    /// Give back what is not on the heap. The rest goes with the heap.
+    pub fn deinit(self: *Vm) void {
+        std.heap.page_allocator.destroy(self.cells);
     }
 
     // ---- memory ----
@@ -774,7 +786,10 @@ pub const Vm = struct {
             .turn => return heap.turn(prims.nowNs() + gc_turn, prims.nowNs),
             .begin, .collect => {
                 clearEnds(self);
-                for (self.tasks.items) |t| clearEnds(t);
+                for (self.tasks.items) |t| {
+                    clearEnds(t);
+                    @memset(t.set_aside.unusedCapacitySlice(), .nil);
+                }
             },
             // that would have all of them looked at again; what is popped now is kept
             // until the next time
@@ -783,6 +798,8 @@ pub const Vm = struct {
         var roots: std.ArrayList([]const u8) = .empty;
         defer roots.deinit(std.heap.page_allocator);
         try roots.append(std.heap.page_allocator, std.mem.asBytes(self));
+        const used = self.stack.items.ptr + self.stack.items.len - @as([*]Value, self.cells);
+        try roots.append(std.heap.page_allocator, std.mem.sliceAsBytes(self.cells[0..used]));
         try fibers.roots(self, &roots);
         const at = fibers.here(self);
         const other: ?@import("heap.zig").Other = if (at) |x| .{ x[0], x[1] } else null;
@@ -795,7 +812,7 @@ pub const Vm = struct {
 
     /// Clear what was popped from the stacks of a VM or a task.
     fn clearEnds(of: anytype) void {
-        inline for (.{ &of.stack, &of.marks, &of.ls, &of.frames }) |s| {
+        inline for (.{ &of.marks, &of.ls, &of.frames }) |s| {
             const ends = std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]);
             // they are large and hardly used: past this much that is clear all of it is
             const enough = 64 << 10;
