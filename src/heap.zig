@@ -662,7 +662,9 @@ pub const Heap = struct {
     }
 
     /// Mark the blocks the words of a range point into.
-    fn scan(h: *Heap, from: usize, len: usize) void {
+    /// Aligned, as its loop is most of a collection, and was a fifth slower in builds
+    /// where it happened to start elsewhere.
+    noinline fn scan(h: *Heap, from: usize, len: usize) align(64) void {
         const low = h.base;
         const span = h.top << chunk_shift;
         var p = std.mem.alignForward(usize, from, word);

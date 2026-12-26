@@ -37,6 +37,7 @@ const Word = vm_mod.Word;
 const Value = vm_mod.Value;
 const Map = vm_mod.Map;
 const Table = @import("table.zig").Table;
+const Vec = vm_mod.Vec;
 const Code = vm_mod.Code;
 
 pub const supported = builtin.cpu.arch == .x86_64 and builtin.os.tag == .linux;
@@ -64,8 +65,10 @@ const first_object = 128;
 /// numerator in the low 32 bits and its denominator in the high ones; one with a larger
 /// part is left to the interpreter. The next three are maps, by what all their values
 /// are: whole numbers, decimals or strings. From `first_record` up it is the address of a
-/// struct or a union, of the type with that number in `Vm.known`.
-pub const Ty = enum(u5) {
+/// struct or a union, of the type with that number in `Vm.known`, and from `first_vec` up that
+/// of a vector whose items are of the kind in `Vm.rows`. That they are is seen when one is
+/// taken out: until then only the first has been looked at.
+pub const Ty = enum(u6) {
     num,
     flag,
     float,
@@ -78,7 +81,11 @@ pub const Ty = enum(u5) {
 
     fn record(ty: Ty) ?usize {
         const n: usize = @intFromEnum(ty);
-        return if (n >= first_record) n - first_record else null;
+        return if (n >= first_record and n < first_vec) n - first_record else null;
+    }
+    fn vec(ty: Ty) ?usize {
+        const n: usize = @intFromEnum(ty);
+        return if (n >= first_vec) n - first_vec else null;
     }
     /// may what it stands for hold on to something on the heap?
     fn onHeap(ty: Ty) bool {
@@ -107,17 +114,19 @@ pub const Ty = enum(u5) {
     }
 };
 /// The kinds of some slots, so many bits to each.
-const Kinds = u320;
-const kind_bits = 5;
+const Kinds = u384;
+const kind_bits = 6;
 
 const first_record = 8;
+const first_vec = first_record + max_known;
+pub const max_rows = 24;
 
 /// A type compiled code has met. `seen` is what a field or a variant whose kind says too
 /// little (`num`, `any`, `Map`) held the first time: code is made for that, and looks
 /// whether it is so.
 pub const Known = struct { type: *const records.Type, seen: [max_fields]?Ty = @splat(null) };
 const max_fields = 16;
-pub const max_known = 24;
+pub const max_known = 32;
 
 /// Where in a `Value` its parts are, which Zig does not promise. Null when they are not
 /// where compiled code could get at them.
@@ -175,6 +184,19 @@ fn recordTy(vm: *Vm, t: *const records.Type) ?Ty {
     return @enumFromInt(first_record + vm.nknown - 1);
 }
 
+/// The kind for vectors of what `item` says, if there is one or room for one more.
+fn vecTy(vm: *Vm, item: Ty) ?Ty {
+    for (vm.rows[0..vm.nrows], first_vec..) |x, i| if (x == item) return @enumFromInt(i);
+    if (vm.nrows == max_rows or Layout.of() == null) return null;
+    vm.rows[vm.nrows] = item;
+    vm.nrows += 1;
+    return @enumFromInt(first_vec + vm.nrows - 1);
+}
+/// what the items of a vector of this kind are
+fn itemTy(vm: *const Vm, ty: Ty) ?Ty {
+    return vm.rows[ty.vec() orelse return null];
+}
+
 /// What compiled code takes field or variant `i` to hold; null for what it does not hold.
 fn fieldTy(vm: *Vm, ty: Ty, i: usize) ?Ty {
     const known = &vm.known[ty.record().?];
@@ -182,6 +204,7 @@ fn fieldTy(vm: *Vm, ty: Ty, i: usize) ?Ty {
     return switch (t.kinds[i]) {
         .num, .any => known.seen[i] orelse .num,
         .map => known.seen[i] orelse .nums,
+        .vec => known.seen[i] orelse vecTy(vm, .num),
         .bool => .flag,
         .str => .str,
         .f32, .f64 => .float,
@@ -199,15 +222,20 @@ fn learn(vm: *Vm, ty: Ty, r: *const records.Record, deep: u32) void {
     if (deep == 6) return;
     for (r.values, if (t.is_union) r.tag else 0..) |v, i| {
         switch (t.kinds[i]) {
-            .num, .any, .map => {
+            .num, .any, .map, .vec => {
                 if (known.seen[i] != null) continue;
                 known.seen[i] = tyAlone(vm, v);
             },
             .record => {},
             else => continue,
         }
-        if (v == .record) learn(vm, recordTy(vm, v.record.type) orelse continue, v.record, deep + 1);
+        learnFrom(vm, v, deep + 1);
     }
+}
+
+fn learnFrom(vm: *Vm, v: Value, deep: u32) void {
+    const x = if (v == .vec and v.vec.len != 0) v.vec.get(0) else v;
+    if (x == .record) learn(vm, recordTy(vm, x.record.type) orelse return, x.record, deep);
 }
 
 /// Is a value of this type one that compiled code can take apart? Of a union that is what
@@ -217,6 +245,11 @@ fn admits(vm: *Vm, ty: Ty, r: *const records.Record) bool {
     const t = known.type;
     if (r.type != t) return false;
     for (r.values, if (t.is_union) r.tag else 0..) |v, i| switch (t.kinds[i]) {
+        // a struct may have one that is not held, as long as nothing reads it
+        .vec => {
+            if (known.seen[i] == null) learn(vm, ty, r, 0);
+            if (v.vec.len != 0 and (t.is_union or known.seen[i] != null) and (known.seen[i] == null or tyAlone(vm, v) != known.seen[i])) return false;
+        },
         .num, .any, .map => {
             const has = tyAlone(vm, v) orelse return false;
             if (known.seen[i] == null) learn(vm, ty, r, 0);
@@ -267,11 +300,11 @@ fn textOf(x: i64) []const u8 {
 }
 
 fn tyAt(k: Kinds, i: usize) Ty {
-    return @enumFromInt(@as(u5, @truncate(k >> @intCast(kind_bits * i))));
+    return @enumFromInt(@as(u6, @truncate(k >> @intCast(kind_bits * i))));
 }
 fn with(k: Kinds, i: usize, t: Ty) Kinds {
     const at: std.math.Log2Int(Kinds) = @intCast(kind_bits * i);
-    return (k & ~(@as(Kinds, 31) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
+    return (k & ~(@as(Kinds, 63) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
 }
 /// The bits of the first `n` slots.
 fn lowest(n: usize) Kinds {
@@ -297,12 +330,14 @@ fn tyAlone(vm: *Vm, v: Value) ?Ty {
             else => null,
         },
         .record => |r| recordTy(vm, r.type),
+        .vec => |x| vecTy(vm, if (x.len == 0) .num else tyAlone(vm, x.get(0)) orelse return null),
         else => tyOf(v),
     };
 }
 /// The same, for what a word is given: not a struct or union it could not take apart.
 fn tyGiven(vm: *Vm, v: Value) ?Ty {
     const ty = tyAlone(vm, v) orelse return null;
+    if (v == .vec) learnFrom(vm, v, 0);
     return if (v == .record and !admits(vm, ty, v.record)) null else ty;
 }
 /// The same, for an item of a vector.
@@ -400,15 +435,24 @@ const Given = struct {
     /// those of them that are buffers or arrays, and of what
     mems: [max_slots]u8 = @splat(0),
     task: bool,
+    /// is there a vector, and is it held as one? The other way is to have its items
+    /// unpacked, which is quicker for a word that only goes through them
+    vec: bool = false,
+    whole: bool = false,
 
     /// Null when one of them is something native code does not hold.
-    fn of(vm: *Vm, nin: u32) ?Given {
-        var g: Given = .{ .task = vm.running != null };
+    fn of(vm: *Vm, nin: u32, whole: bool) ?Given {
+        var g: Given = .{ .task = vm.running != null, .whole = whole };
         const items = vm.stack.items;
         if (items.len < nin) return null;
         for (items[items.len - nin ..], 0..) |v, i| switch (v) {
             .int, .boolean, .float, .rat, .str, .map, .record => g.in = with(g.in, i, tyGiven(vm, v) orelse return null),
             .vec => |x| {
+                g.vec = true;
+                if (whole) {
+                    g.in = with(g.in, i, tyGiven(vm, v) orelse return null);
+                    continue;
+                }
                 g.vecs |= @as(u64, 1) << @intCast(i);
                 if (x.len != 0) g.vec_flags = with(g.vec_flags, i, tyItem(vm, x.get(0)) orelse return null);
                 g.nvec += 1;
@@ -442,10 +486,10 @@ inline fn brief(vm: *Vm, nin: u32) u64 {
             .float => 3,
             .str => 4,
             .rat => 5,
-            .map, .record => if (tyGiven(vm, v)) |ty| @as(u8, 7) + @intFromEnum(ty) else 6,
+            .map, .record, .vec => if (tyGiven(vm, v)) |ty| @as(u8, 7) + @intFromEnum(ty) else 6,
             .array, .buffer => |a| 0x80 | memCode(a.elem, v == .buffer),
             // what these hold is looked at with more care
-            .vec, .box => return 0,
+            .box => return 0,
             else => 6,
         };
         x = x << 8 | code;
@@ -579,36 +623,39 @@ pub noinline fn call(vm: *Vm, w: *Word) align(64) Ran {
     const kinds = brief(vm, us.nin);
     if (kinds != 0 and kinds == us.known) return .no;
     // other kinds than any so far, or ones it cannot be compiled for
-    const given = Given.of(vm, us.nin) orelse {
-        // but a ratio may be a smaller one next time
-        if (kinds != 0 and !anyWide(vm, us.nin)) us.known = kinds;
-        return .no;
-    };
-    for (us.failed[0..us.nfailed]) |g| if (std.meta.eql(g, given)) {
-        us.known = kinds;
-        return .no;
-    };
-    for (us.made[0..us.nmade]) |u| if (std.meta.eql(u.given, given)) return .no;
-    if (us.nmade + us.nfailed == max_ways) {
-        if (us.nmade == 0) w.jit = .{ .never = code };
-        return .no;
-    }
+    var some = false;
     var hopeless = false;
-    const made = compile(vm, w, given, &hopeless) catch |e| {
-        if (e == error.OutOfMemory) return .no;
-        if (hopeless) {
-            discard(vm, us);
-            w.jit = .{ .never = code };
+    for ([_]bool{ false, true }) |whole| {
+        const given = Given.of(vm, us.nin, whole) orelse continue;
+        if (whole and !given.vec) break;
+        some = true;
+        for (us.failed[0..us.nfailed]) |g| {
+            if (std.meta.eql(g, given)) break;
         } else {
-            us.known = kinds;
-            us.failed[us.nfailed] = given;
-            us.nfailed += 1;
+            for (us.made[0..us.nmade]) |u| if (std.meta.eql(u.given, given)) return .no;
+            if (us.nmade + us.nfailed == max_ways) {
+                if (us.nmade == 0) w.jit = .{ .never = code };
+                return .no;
+            }
+            const made = compile(vm, w, given, &hopeless) catch |e| {
+                if (e == error.OutOfMemory) return .no;
+                if (hopeless) {
+                    discard(vm, us);
+                    w.jit = .{ .never = code };
+                    return .no;
+                }
+                us.failed[us.nfailed] = given;
+                us.nfailed += 1;
+                continue;
+            } orelse return .no;
+            us.made[us.nmade] = made;
+            us.nmade += 1;
+            return (if (made.plain) enterPlain(vm, w, made) else enter(vm, w, made)) orelse .no;
         }
-        return .no;
-    } orelse return .no;
-    us.made[us.nmade] = made;
-    us.nmade += 1;
-    return (if (made.plain) enterPlain(vm, w, made) else enter(vm, w, made)) orelse .no;
+    }
+    // but a ratio may be a smaller one next time
+    if (some or kinds != 0 and !anyWide(vm, us.nin)) us.known = kinds;
+    return .no;
 }
 
 /// `enter` for a word that takes and leaves a few numbers, flags or strings, and that
@@ -775,6 +822,7 @@ fn rawAlone(vm: *Vm, v: Value, ty: Ty) ?i64 {
         // an empty one is of every kind
         .map => |m| return if (tyAlone(vm, v) == ty or m.marks >> 8 == 0 and ty.holds() != null) @bitCast(@intFromPtr(m)) else null,
         .record => |x| return if (ty.record() != null and admits(vm, ty, x)) @bitCast(@intFromPtr(x)) else null,
+        .vec => |x| return if (ty.vec() != null and (x.len == 0 or tyAlone(vm, v) == ty)) @bitCast(@intFromPtr(x)) else null,
         else => return raw(v, ty),
     }
 }
@@ -783,7 +831,7 @@ fn value(x: i64, ty: Ty) Value {
     return switch (ty) {
         .str => .{ .str = textOf(x) },
         .nums, .decimals, .texts => .{ .map = mapAt(x) },
-        _ => .{ .record = recordAt(x) },
+        _ => if (ty.record() != null) .{ .record = recordAt(x) } else .{ .vec = vecAt(x) },
         .num => .{ .int = x },
         .flag => .{ .boolean = x != 0 },
         .float => .{ .float = @bitCast(x) },
@@ -859,7 +907,7 @@ fn mapAt(x: i64) *const Map {
 /// from `s` on, and what it leaves goes to the first. `how` says of what kind the keys and
 /// the values are.
 const Maps = struct {
-    const How = packed struct(u32) { key: Ty, value: Ty, len: u22 = 0 };
+    const How = packed struct(u32) { key: Ty, value: Ty, len: u20 = 0 };
 
     /// from keys and values in turn, `len` of them
     fn make(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
@@ -986,6 +1034,10 @@ const Records = struct {
         s[0] = rawAlone(vm, v.*, @enumFromInt(ty)) orelse return 1;
         return 0;
     }
+    fn sameVec(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
+        out.* = @intFromBool(vm_mod.valuesEqual(.{ .vec = vecAt(x) }, .{ .vec = vecAt(y) }));
+        return 0;
+    }
     fn same(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
         out.* = @intFromBool(vm_mod.valuesEqual(.{ .record = recordAt(x) }, .{ .record = recordAt(y) }));
         return 0;
@@ -993,6 +1045,129 @@ const Records = struct {
     fn sameMap(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
         out.* = @intFromBool(vm_mod.valuesEqual(.{ .map = mapAt(x) }, .{ .map = mapAt(y) }));
         return 0;
+    }
+};
+
+fn vecAt(x: i64) *const Vec {
+    return @ptrFromInt(@as(usize, @bitCast(x)));
+}
+
+/// A vector native code keeps for itself, as `Table` is a map: adding to it changes it.
+const Row = extern struct { len: usize, items: [*]i64, room: usize };
+
+/// Work on vectors, called as `Records` are. `ty` says what is put in, or what the items are.
+const Vecs = struct {
+    fn leaveVec(s: [*]i64, v: Vec, vm: *Vm) u64 {
+        const x = prims.vecValue(vm, v) catch return 1;
+        s[0] = @bitCast(@intFromPtr(x.vec));
+        return 0;
+    }
+    /// where the item is: whoever takes it from there looks at what it is
+    fn get(s: [*]i64, _: usize, _: u64, _: *Vm) callconv(.c) u64 {
+        const v = vecAt(s[0]);
+        if (s[1] < 0 or s[1] >= v.len) return 1;
+        s[0] = @bitCast(@intFromPtr(v.ptrTo(@intCast(s[1]))));
+        return 0;
+    }
+    fn add(s: [*]i64, _: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        return leaveVec(s, vecAt(s[0]).push(vm.a, value(s[1], @enumFromInt(ty))) catch return 1, vm);
+    }
+    fn assoc(s: [*]i64, _: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        const v = vecAt(s[0]);
+        if (s[1] < 0 or s[1] >= v.len) return 1;
+        vm.maybeCollect() catch return 1;
+        return leaveVec(s, v.set(vm.a, @intCast(s[1]), value(s[2], @enumFromInt(ty))) catch return 1, vm);
+    }
+    /// leaves where the last item is second
+    fn pop(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        const v = vecAt(s[0]);
+        if (v.len == 0) return 1;
+        vm.maybeCollect() catch return 1;
+        s[1] = @bitCast(@intFromPtr(v.ptrTo(v.len - 1)));
+        return leaveVec(s, v.pop(vm.a) catch return 1, vm);
+    }
+    fn skip(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        return leaveVec(s, vecAt(s[0]).skip(vm.a, @intCast(@max(0, s[1]))) catch return 1, vm);
+    }
+    fn concat(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        var out = vecAt(s[0]).*;
+        const more = vecAt(s[1]);
+        for (0..more.len) |i| out = out.push(vm.a, more.get(i)) catch return 1;
+        return leaveVec(s, out, vm);
+    }
+    fn has(s: [*]i64, _: usize, ty: u64, _: *Vm) callconv(.c) u64 {
+        const v = vecAt(s[0]);
+        const x = value(s[1], @enumFromInt(ty));
+        s[0] = @intFromBool(for (0..v.len) |i| {
+            if (vm_mod.valuesEqual(v.get(i), x)) break true;
+        } else false);
+        return 0;
+    }
+
+    const Raw = struct {
+        items: [*]const i64,
+        ty: Ty,
+        pub fn at(x: Raw, i: usize) Value {
+            return value(x.items[i], x.ty);
+        }
+    };
+    /// from what is in the first `n` slots
+    fn make(s: [*]i64, n: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        return leaveVec(s, Vec.build(vm.a, n, Raw{ .items = s, .ty = @enumFromInt(ty) }) catch return 1, vm);
+    }
+    /// from the items at an address, and how many
+    fn gather(s: [*]i64, _: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        const items: [*]const i64 = @ptrFromInt(@as(usize, @bitCast(s[0])));
+        return leaveVec(s, Vec.build(vm.a, @intCast(s[1]), Raw{ .items = items, .ty = @enumFromInt(ty) }) catch return 1, vm);
+    }
+    /// room for so many items
+    fn space(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const items = vm.a.alloc(i64, @intCast(@max(1, s[0]))) catch return 1;
+        s[0] = @bitCast(@intFromPtr(items.ptr));
+        return 0;
+    }
+    /// the other way round: the items of a vector, to go through
+    fn spread(s: [*]i64, _: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const v = vecAt(s[0]);
+        const items = vm.a.alloc(i64, @max(1, v.len)) catch return 1;
+        const of: Ty = @enumFromInt(ty);
+        for (items[0..v.len], 0..) |*x, i| {
+            const item = v.ptrTo(i);
+            // a string in place is laid out as a `Head`
+            x.* = if (of == .str and item.* == .str) @bitCast(@intFromPtr(&item.str)) else rawAlone(vm, item.*, of) orelse return 1;
+        }
+        s[0] = @bitCast(@intFromPtr(items.ptr));
+        s[1] = @intCast(v.len);
+        return 0;
+    }
+
+    fn newRow(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const x = vm.a.create(Row) catch return 1;
+        x.* = .{ .len = 0, .items = (vm.a.alloc(i64, 8) catch return 1).ptr, .room = 8 };
+        s[0] = @bitCast(@intFromPtr(x));
+        return 0;
+    }
+    /// add to one that is full
+    fn grow(s: [*]i64, _: usize, _: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const x: *Row = @ptrFromInt(@as(usize, @bitCast(s[0])));
+        const items = vm.a.alloc(i64, x.room * 2) catch return 1;
+        @memcpy(items[0..x.len], x.items[0..x.len]);
+        items[x.len] = s[1];
+        x.* = .{ .len = x.len + 1, .items = items.ptr, .room = items.len };
+        return 0;
+    }
+    /// the vector a row stands for
+    fn freeze(s: [*]i64, _: usize, ty: u64, vm: *Vm) callconv(.c) u64 {
+        const x: *const Row = @ptrFromInt(@as(usize, @bitCast(s[0])));
+        return leaveVec(s, Vec.build(vm.a, x.len, Raw{ .items = x.items, .ty = @enumFromInt(ty) }) catch return 1, vm);
     }
 };
 
@@ -1377,7 +1552,7 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false, close_map, assoc, at_or, has };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false, close_map, assoc, at_or, has, close_vec, append, pop, skip };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },              .{ "-", .sub },         .{ "*", .mul },       .{ "/", .div },
     .{ "mod", .mod },            .{ "=", .eq },          .{ "<", .lt },        .{ "and", .@"and" },
@@ -1386,6 +1561,7 @@ const prim_names = [_]struct { []const u8, Prim }{
     .{ "curry", .curry },        .{ "length", .length }, .{ "mark", .mark },   .{ "mark>one", .one },
     .{ "mark>struct", .build },  .{ "ratio", .ratio },   .{ "get", .get },     .{ "set!", .set },
     .{ "new-buffer", .new },     .{ "<box>", .box },     .{ "true", .true },   .{ "false", .false },
+    .{ "mark>vec", .close_vec }, .{ "add", .append },    .{ "pop", .pop },     .{ "skip", .skip },
     .{ "mark>map", .close_map }, .{ "assoc", .assoc },   .{ "at-or", .at_or }, .{ "has?", .has },
     .{ "concat", .concat },      .{ ">str", .str },      .{ "upper", .upper }, .{ "lower", .lower },
 };
@@ -1420,7 +1596,7 @@ const Stream = struct {
         /// the numbers below what the local holds
         count: u32,
         /// an argument: a local with the address of its items, one with how many
-        array: struct { ptr: u32, len: u32, ty: Ty },
+        array: struct { ptr: u32, len: u32, ty: Ty, row: u8 = 0 },
     },
     stages: []const Stage,
 };
@@ -1432,12 +1608,14 @@ const Built = struct { type: *const records.Type, fields: []const Cap };
 /// one that was there before the run, whose writes are remembered.
 const Mem = struct { elem: records.FieldKind, ptr: u32, len: u32, mutable: bool, outside: bool };
 /// `elem` is the kind written after `buffer`, which `new-buffer` reads.
-const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem, cell: Cell, table: Kept };
+const Object = union(enum) { quote: Quote, stream: Stream, spec: *const records.Record, record: Built, elem: records.FieldKind, mem: Mem, cell: Cell, table: Kept, row: Line };
 
 /// A map that is only ever one name's: a `Table`, whose address is in a local. What puts
 /// something in it has to put it back under that name at once, and nothing else may hold
 /// it then.
 const Kept = struct { local: u32 };
+/// The same for a vector: a `Row`, with what its items are and where it was made.
+const Line = struct { local: u32, ty: Ty, site: usize };
 
 /// What is taken to be so of the maps a word makes, until that turns out to be wrong; then
 /// it is compiled once more with what was found.
@@ -1447,6 +1625,11 @@ const Guess = struct {
     key: Ty = .num,
     value_found: bool = false,
     key_found: bool = false,
+    /// what vectors made empty hold, and those made at some places
+    item: Ty = .num,
+    item_found: bool = false,
+    sites: [8]struct { at: usize, ty: Ty } = undefined,
+    nsites: usize = 0,
     /// make persistent ones only
     no_tables: bool = false,
 };
@@ -1511,6 +1694,8 @@ const Compiler = struct {
     better: ?Guess = null,
     /// were tables made?
     tables: bool = false,
+    /// where the op being compiled is
+    here: usize = 0,
     /// the op after the one being compiled, if that is the only way to get there
     next: ?vm_mod.Op = null,
     /// does it make buffers, which are given up when any native code ends?
@@ -1686,6 +1871,22 @@ const Compiler = struct {
         try c.deps.append(c.a, .{ .word = w, .impl = implOf(w) });
     }
 
+    /// The struct, union or vector a signature speaks of.
+    fn saidTy(c: *Compiler, t: @import("signature.zig").T) ?Ty {
+        return switch (t) {
+            .record => |x| recordTy(c.vm, x),
+            .vec => |x| vecTy(c.vm, c.saidTy(x.*) orelse if (x.* == .kind) switch (x.kind) {
+                .num => .num,
+                .str => .str,
+                .bool => .flag,
+                .map => c.maps.value.mapOf().?,
+                else => return null,
+            } else c.maps.item),
+            .kind => |k| if (k == .vec) vecTy(c.vm, c.maps.item) else null,
+            else => null,
+        };
+    }
+
     /// The job for a word given arguments of these kinds, new or not.
     fn job(c: *Compiler, w: *Word, nin: u32, in: Kinds) Failed!usize {
         for (c.jobs.items, 0..) |j, i| if (j.word == w and j.in == in and j.root == null) return i;
@@ -1706,7 +1907,7 @@ const Compiler = struct {
             const flag = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .bool else false;
             const text = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .str else i + 1 == effect.out and c.leavesText(w.impl.code, 0);
             const mapped = if (w.sig) |s| s.out[i] == .map or s.out[i] == .kind and s.out[i].kind == .map else false;
-            const of: ?Ty = if (w.sig) |s| (if (s.out[i] == .record) recordTy(c.vm, s.out[i].record) else null) else if (i + 1 == effect.out) c.leavesVariant(w.impl.code) else null;
+            const of: ?Ty = if (w.sig) |s| c.saidTy(s.out[i]) else if (i + 1 == effect.out) c.leavesVariant(w.impl.code) else null;
             likely = with(likely, i, if (of) |ty| ty else if (mapped) c.maps.value.mapOf().? else if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
         }
         try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out, .out = likely });
@@ -2014,6 +2215,7 @@ const Compiler = struct {
                 // interpreter; a number and a flag are never equal, and have no order
                 if (x.ty != y.ty or (p == .lt and !x.ty.number() and x.ty != .str)) return error.No;
                 if (x.ty.holds() != null) return c.callText(&Records.sameMap, x, .{ .slot = y.d }, try push(b, .flag));
+                if (x.ty.vec() != null) return c.callText(&Records.sameVec, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty.record() != null) return c.callText(&Records.same, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .str) return c.callText(if (p == .eq) &Text.same else &Text.less, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .float) {
@@ -2122,8 +2324,32 @@ const Compiler = struct {
             .close_map => try c.closeMap(b),
             .assoc => try c.assoc(b),
             .at_or => try c.atOr(b),
+            .close_vec => try c.closeVec(b),
+            .append => try c.append(b),
+            .pop => {
+                const m = try popValue(b);
+                const ty = itemTy(c.vm, m.ty) orelse return error.No;
+                _ = try push(b, m.ty);
+                const d = try push(b, ty);
+                try c.callRecords(&Vecs.pop, m.d, 0, 0);
+                try c.takeAt(d, ty);
+            },
+            .skip => {
+                try c.settle(b, 1);
+                _ = try popNum(b);
+                const m = try popValue(b);
+                if (m.ty.vec() == null) return error.No;
+                try c.callRecords(&Vecs.skip, try push(b, m.ty), 0, 0);
+            },
             .has => {
+                try c.settle(b, 1);
                 const key = try popValue(b);
+                const s = b.now.?;
+                if (s.depth != 0 and s.boxes[s.depth - 1] == 0 and tyAt(s.kinds, s.depth - 1).vec() != null) {
+                    const m = try popValue(b);
+                    _ = try push(b, .flag);
+                    return c.callRecords(&Vecs.has, m.d, 0, @intFromEnum(key.ty));
+                }
                 try c.lookUp(b, key, null, &Maps.tableHas, &Maps.has, .flag);
             },
             .length => {
@@ -2131,6 +2357,16 @@ const Compiler = struct {
                 if (c.table(x.box)) |t| {
                     try c.loadLocal(t.local);
                     try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Table, "count") }); // mov rax, [rax+count]
+                    return c.store(try push(b, .num));
+                }
+                if (c.row(x.box)) |t| {
+                    try c.loadLocal(t.local);
+                    try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Row, "len") });
+                    return c.store(try push(b, .num));
+                }
+                if (x.box == 0 and x.ty.vec() != null) {
+                    try c.load(x.d);
+                    try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Vec, "len") });
                     return c.store(try push(b, .num));
                 }
                 if (x.box == 0 and x.ty.holds() != null) {
@@ -2148,15 +2384,21 @@ const Compiler = struct {
                     return c.store(try push(b, .num));
                 }
                 const s = c.stream(x.box) orelse return error.No;
-                try c.loop(b, s, null);
+                _ = try c.loop(b, s, null, false);
             },
             .true, .false => {
                 try c.constant(@intFromBool(p == .true));
                 try c.store(try push(b, .flag));
             },
             .concat => {
+                try c.settle(b, 0);
+                try c.settle(b, 1);
                 const y = try popValue(b);
                 const x = try popValue(b);
+                if (x.ty.vec() != null) {
+                    if (x.ty != y.ty) return error.No;
+                    return c.callRecords(&Vecs.concat, try push(b, x.ty), 0, 0);
+                }
                 if (x.ty != .str or y.ty != .str) return error.No;
                 try c.callText(&Text.join, x, .{ .slot = y.d }, try push(b, .str));
             },
@@ -2170,9 +2412,27 @@ const Compiler = struct {
                 try c.callText(&Text.upper, x, .{ .number = @intFromBool(p == .lower) }, try push(b, .str));
             },
             .get => {
+                try c.settle(b, 1);
                 const s = b.now.?;
                 if (s.depth < 2) return error.No;
                 const box = s.boxes[s.depth - 2];
+                if (c.row(box)) |t| {
+                    const i = try popNum(b);
+                    _ = try pop(b);
+                    try c.take(i);
+                    try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, t.local); // mov rcx, row
+                    try c.bytes(&.{ 0x48, 0x3b, 0x41, @offsetOf(Row, "len") }); // cmp rax, [rcx+len]
+                    try c.bail(&.{ 0x0f, 0x83 }); // jae
+                    try c.bytes(&.{ 0x48, 0x8b, 0x49, @offsetOf(Row, "items"), 0x48, 0x8b, 0x04, 0xc1 }); // mov rcx, [rcx+items]; mov rax, [rcx+rax*8]
+                    return c.store(try push(b, t.ty));
+                }
+                if (box == 0) if (itemTy(c.vm, tyAt(s.kinds, s.depth - 2))) |ty| {
+                    _ = try popNum(b);
+                    _ = try pop(b);
+                    const d = try push(b, ty);
+                    try c.callRecords(&Vecs.get, d, 0, 0);
+                    return c.takeAt(d, ty);
+                };
                 if (c.table(box) == null and (box != 0 or tyAt(s.kinds, s.depth - 2).holds() == null)) return c.getItem(b);
                 const key = try popValue(b);
                 try c.lookUp(b, key, null, &Maps.tableGet, &Maps.get, null);
@@ -2389,7 +2649,7 @@ const Compiler = struct {
         if (known and c.table(b.local_box[k]) == null) return false;
         const box = if (known) b.local_box[k] else try c.object(.{ .table = .{ .local = try hidden(b) } });
         // the one of before is lost, unless the stack still has it
-        if (onStack(b, box)) return error.No;
+        if (c.onStack(b, box)) return error.No;
         c.tables = true;
         const d = try push(b, .num);
         try c.callMaps(&Maps.newTable, d, .{ .key = c.maps.key, .value = c.maps.value });
@@ -2398,9 +2658,13 @@ const Compiler = struct {
         b.now.?.boxes[d] = box;
         return true;
     }
-    fn onStack(b: *const Body, box: u8) bool {
+    fn onStack(c: *const Compiler, b: *const Body, box: u8) bool {
         const s = b.now.?;
-        return std.mem.indexOfScalar(u8, s.boxes[0..s.depth], box) != null;
+        return for (s.boxes[0..s.depth]) |x| {
+            if (x == box) break true;
+            // a chain that is still to go through it
+            if (c.stream(x)) |y| if (y.source == .array and y.source.array.row == box) break true;
+        } else false;
     }
 
     /// A table is given a name, or is put back under it.
@@ -2415,15 +2679,18 @@ const Compiler = struct {
     }
 
     fn assoc(c: *Compiler, b: *Body) Failed!void {
+        if (b.now.?.depth == 0) return error.No;
+        try c.made(b, b.now.?.depth - 1);
+        try c.settle(b, 2);
         const x = try popValue(b);
         const key = try popValue(b);
         const m = try pop(b);
+        if (c.row(m.box) != null or m.box == 0 and m.ty.vec() != null) return c.replace(b, m, key, x);
         if (c.table(m.box)) |t| {
             if (x.ty != c.maps.value) return c.wrongValue(x.ty);
             if (key.ty != c.maps.key) return c.wrongKey(key.ty);
             // back under its name at once, with nothing else that has it
-            const next = c.next orelse return error.No;
-            if (next != .local_set or b.local_box[try local(b, next.local_set)] != m.box or onStack(b, m.box)) return error.No;
+            try c.goesHome(b, m.box);
             try c.loadLocal(t.local);
             try c.store(m.d);
             try c.callMaps(&Maps.tablePut, m.d, .{ .key = key.ty, .value = x.ty });
@@ -2458,6 +2725,154 @@ const Compiler = struct {
         }
         const d = try push(b, gives orelse holds);
         try c.callMaps(if (t != null) in_table else in_map, d, .{ .key = key.ty, .value = holds });
+    }
+
+    // ---- vectors ----
+
+    fn row(c: *const Compiler, ref: u8) ?Line {
+        if (ref < first_object) return null;
+        return switch (c.objects.items[ref - first_object]) {
+            .row => |x| x,
+            else => null,
+        };
+    }
+
+    /// The item whose address is in slot `d`, put there itself.
+    fn takeAt(c: *Compiler, d: u32, ty: Ty) Failed!void {
+        try c.load(d);
+        try c.bytes(&.{ 0x48, 0x89, 0xc1 }); // mov rcx, rax
+        try c.takeValue(true, ty, d);
+    }
+
+    /// What vectors that turn out to hold `ty` were taken to hold is wrong.
+    fn wrongItem(c: *Compiler, line: ?Line, ty: Ty) error{No} {
+        const g = &c.maps;
+        if (line) |x| {
+            if (g.nsites == g.sites.len) return error.No;
+            for (g.sites[0..g.nsites]) |s| if (s.at == x.site) return error.No;
+            c.better = g.*;
+            c.better.?.sites[g.nsites] = .{ .at = x.site, .ty = ty };
+            c.better.?.nsites += 1;
+        } else if (!g.item_found) {
+            c.better = g.*;
+            c.better.?.item = ty;
+            c.better.?.item_found = true;
+        }
+        return error.No;
+    }
+
+    /// what is since the mark, as a vector
+    fn closeVec(c: *Compiler, b: *Body) Failed!void {
+        const s = &b.now.?;
+        if (s.nmarks == 0) return error.No;
+        const from = s.marks[s.nmarks - 1];
+        for (from..s.depth) |i| try c.made(b, @intCast(i));
+        s.nmarks -= 1;
+        const n = s.depth - from;
+        if (n == 0) {
+            const ty = for (c.maps.sites[0..c.maps.nsites]) |x| {
+                if (x.at == c.here) break x.ty;
+            } else c.maps.item;
+            if (try c.newRow(b, ty)) return;
+            return c.callRecords(&Vecs.make, try push(b, vecTy(c.vm, ty) orelse return error.No), 0, 0);
+        }
+        const ty = tyAt(s.kinds, from);
+        for (from..s.depth) |i| if (s.boxes[i] != 0 or tyAt(s.kinds, i) != ty) return error.No;
+        s.depth = from;
+        try c.callRecords(&Vecs.make, try push(b, vecTy(c.vm, ty) orelse return error.No), n, @intFromEnum(ty));
+    }
+
+    /// An empty vector that gets a name, as `newTable`.
+    fn newRow(c: *Compiler, b: *Body, ty: Ty) Failed!bool {
+        const next = c.next orelse return false;
+        if (next != .local_set or c.maps.no_tables or b.root != null and b.root.?.region) return false;
+        const k = try local(b, next.local_set);
+        const known = b.local_known >> @intCast(k) & 1 != 0;
+        if (known and (c.row(b.local_box[k]) == null or c.row(b.local_box[k]).?.ty != ty)) return false;
+        const box = if (known) b.local_box[k] else try c.object(.{ .row = .{ .local = try hidden(b), .ty = ty, .site = c.here } });
+        if (c.onStack(b, box)) return error.No;
+        c.tables = true;
+        const d = try push(b, .num);
+        try c.callRecords(&Vecs.newRow, d, 0, 0);
+        try c.load(d);
+        try c.storeLocal(c.row(box).?.local);
+        b.now.?.boxes[d] = box;
+        return true;
+    }
+
+    /// Is a table or row about to be changed put back under its name at once, with nothing
+    /// else that has it?
+    fn goesHome(c: *Compiler, b: *Body, box: u8) Failed!void {
+        const next = c.next orelse return error.No;
+        if (next != .local_set or b.local_box[try local(b, next.local_set)] != box or c.onStack(b, box)) return error.No;
+    }
+
+    fn append(c: *Compiler, b: *Body) Failed!void {
+        const depth = b.now.?.depth;
+        if (depth < 2) return error.No;
+        try c.made(b, depth - 1);
+        try c.settle(b, 1);
+        const x = try popValue(b);
+        const m = try pop(b);
+        if (c.row(m.box)) |t| {
+            if (x.ty != t.ty) return c.wrongItem(t, x.ty);
+            try c.goesHome(b, m.box);
+            try c.take(x.d);
+            try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, t.local); // mov rcx, row
+            try c.bytes(&.{ 0x48, 0x8b, 0x51, @offsetOf(Row, "len"), 0x48, 0x3b, 0x51, @offsetOf(Row, "room") }); // mov rdx, [rcx+len]; cmp rdx, [rcx+room]
+            const full = try c.jump(&.{ 0x0f, 0x83 }); // jae
+            // inc [rcx+len]; mov rcx, [rcx+items]; mov [rcx+rdx*8], rax
+            try c.bytes(&.{ 0x48, 0xff, 0x41, @offsetOf(Row, "len"), 0x48, 0x8b, 0x49, @offsetOf(Row, "items"), 0x48, 0x89, 0x04, 0xd1 });
+            const done = try c.jump(&.{0xe9});
+            c.patch(full, c.out.items.len);
+            try c.store(x.d);
+            try c.loadLocal(t.local);
+            try c.store(m.d);
+            try c.callRecords(&Vecs.grow, m.d, 0, 0);
+            c.patch(done, c.out.items.len);
+            _ = try again(b, m);
+            return;
+        }
+        if (m.box != 0) return error.No;
+        if (x.ty != itemTy(c.vm, m.ty) orelse return error.No) return c.wrongItem(null, x.ty);
+        try c.callRecords(&Vecs.add, try push(b, m.ty), 0, @intFromEnum(x.ty));
+    }
+
+    /// `assoc` on a vector: what is replaced has to be of the same kind.
+    fn replace(c: *Compiler, b: *Body, m: Item, i: Item, x: Item) Failed!void {
+        if (i.ty != .num) return error.No;
+        if (c.row(m.box)) |t| {
+            if (x.ty != t.ty) return c.wrongItem(t, x.ty);
+            try c.goesHome(b, m.box);
+            try c.take(x.d);
+            try c.slot(&.{ 0x48, 0x8b, 0x93 }, i.d); // mov rdx, [i]
+            try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, t.local); // mov rcx, row
+            try c.bytes(&.{ 0x48, 0x3b, 0x51, @offsetOf(Row, "len") }); // cmp rdx, [rcx+len]
+            try c.bail(&.{ 0x0f, 0x83 }); // jae
+            try c.bytes(&.{ 0x48, 0x8b, 0x49, @offsetOf(Row, "items"), 0x48, 0x89, 0x04, 0xd1 }); // mov rcx, [rcx+items]; mov [rcx+rdx*8], rax
+            _ = try again(b, m);
+            return;
+        }
+        if (x.ty != itemTy(c.vm, m.ty).?) return error.No;
+        try c.callRecords(&Vecs.assoc, try push(b, m.ty), 0, @intFromEnum(x.ty));
+    }
+
+    /// A chain so many below the top that has to be a vector now is made one. One that is
+    /// only an argument stays as it is.
+    fn settle(c: *Compiler, b: *Body, below: u32) Failed!void {
+        const depth = b.now.?.depth;
+        if (depth > below) try c.keep(b, depth - 1 - below);
+    }
+    fn keep(c: *Compiler, b: *Body, i: u32) Failed!void {
+        const s = &b.now.?;
+        const x = c.stream(s.boxes[i]) orelse return;
+        if (x.source == .array and x.stages.len == 0) return;
+        const d = s.depth;
+        const ty = try c.loop(b, x, null, true);
+        try c.load(d);
+        try c.store(i);
+        s.boxes[i] = 0;
+        s.kinds = with(s.kinds, i, vecTy(c.vm, ty) orelse return error.No);
     }
 
     // ---- structs and unions as values ----
@@ -2514,6 +2929,7 @@ const Compiler = struct {
     fn checkField(c: *Compiler, t: *const records.Type, i: usize, ty: Ty) Failed!void {
         switch (t.kinds[i]) {
             .map => if (ty.holds() == null) return error.No,
+            .vec => if (ty.vec() == null) return error.No,
             .record => {
                 const n = ty.record() orelse return error.No;
                 if (c.vm.known[n].type != (t.of[i] orelse t)) return error.No;
@@ -2525,11 +2941,12 @@ const Compiler = struct {
     /// A struct in slot `i` that was not built yet is.
     fn made(c: *Compiler, b: *Body, i: u32) Failed!void {
         const s = &b.now.?;
+        try c.keep(b, i);
         const x = c.built(s.boxes[i]) orelse return;
         const ty = recordTy(c.vm, x.type) orelse return error.No;
         const from = s.depth;
         const n: u32 = @intCast(x.fields.len);
-        if (from + n > max_slots or n > 12) return error.No;
+        if (from + n > max_slots or n > 10) return error.No;
         b.max = @max(b.max, from + n);
         var kinds: u64 = 0;
         for (x.fields, 0..) |f, k| {
@@ -2550,11 +2967,17 @@ const Compiler = struct {
     /// Field or variant `i` of the value whose address is in rax goes to slot `d`, taken to
     /// be of kind `ty`; if it is not, that is for the interpreter.
     fn takeOut(c: *Compiler, t: *const records.Type, i: usize, ty: Ty, d: u32) Failed!void {
-        const l = Layout.of().?;
         try c.bytes(&.{ 0x48, 0x8b, 0x48, @offsetOf(records.Record, "values") }); // mov rcx, [rax+values]
         const at = if (t.is_union) 0 else i;
         try c.bytes(&.{ 0x48, 0x8d, 0x89 }); // lea rcx, [rcx+at]
         try c.imm32(@intCast(at * @sizeOf(Value)));
+        // most kinds say all there is to know
+        return c.takeValue(t.kinds[i] == .num or t.kinds[i] == .any, ty, d);
+    }
+
+    /// The value whose address is in rcx goes to slot `d`. `look`: it may be of another kind.
+    fn takeValue(c: *Compiler, look: bool, ty: Ty, d: u32) Failed!void {
+        const l = Layout.of().?;
         const tag: ?std.meta.Tag(Value) = switch (ty) {
             .num => .int,
             .float => .float,
@@ -2565,10 +2988,9 @@ const Compiler = struct {
                 try c.store(d);
                 return c.callRecords(&Records.unwrap, d, 0, @intFromEnum(ty));
             },
-            _ => .record,
+            _ => if (ty.record() != null) .record else .vec,
         };
-        // most kinds say all there is to know
-        if (t.kinds[i] == .num or t.kinds[i] == .any) {
+        if (look) {
             try c.bytes(&.{ 0x80, 0x79, l.tag, @intFromEnum(tag.?) }); // cmp byte [rcx+tag], tag
             try c.bail(&.{ 0x0f, 0x85 }); // jne
         }
@@ -2637,8 +3059,16 @@ const Compiler = struct {
         const s = &b.now.?;
         for (0..s.depth) |i| {
             try c.made(b, @intCast(i));
-            const t = c.table(s.boxes[i]) orelse continue;
             const d: u32 = @intCast(i);
+            if (c.row(s.boxes[i])) |x| {
+                try c.loadLocal(x.local);
+                try c.store(d);
+                try c.callRecords(&Vecs.freeze, d, 0, @intFromEnum(x.ty));
+                s.boxes[i] = 0;
+                s.kinds = with(s.kinds, i, vecTy(c.vm, x.ty) orelse return error.No);
+                continue;
+            }
+            const t = c.table(s.boxes[i]) orelse continue;
             try c.loadLocal(t.local);
             try c.store(d);
             try c.callMaps(&Maps.freeze, d, .{ .key = c.maps.key, .value = c.maps.value });
@@ -2784,6 +3214,7 @@ const Compiler = struct {
         s.nmarks -= 1;
         const from = s.marks[s.nmarks];
         if (s.depth < from) return error.No;
+        for (from..s.depth) |i| try c.made(b, @intCast(i));
         const given = s.depth - from;
         const named = of.values.len > 0 or given == 0;
         if (given != if (named) of.values.len else t.fields.len) return error.No;
@@ -2803,7 +3234,7 @@ const Compiler = struct {
                 ty = tyOf(d) orelse return error.No;
                 try c.constant(raw(d, ty).?);
             }
-            try c.check(t.kinds[i], ty);
+            try c.checkField(t, i, ty);
             field.* = .{ .local = try hidden(b), .ty = ty };
             try c.storeLocal(field.local);
         }
@@ -2888,7 +3319,31 @@ const Compiler = struct {
     }
     fn popStream(c: *Compiler, b: *Body) Failed!Stream {
         const x = try pop(b);
-        return c.stream(x.box) orelse error.No;
+        if (c.stream(x.box)) |s| return s;
+        const ptr = try hidden(b);
+        const len = try hidden(b);
+        if (c.row(x.box)) |t| {
+            for ([_]u8{ @offsetOf(Row, "items"), @offsetOf(Row, "len") }, [_]u32{ ptr, len }) |from, to| {
+                try c.loadLocal(t.local);
+                try c.bytes(&.{ 0x48, 0x8b, 0x40, from }); // mov rax, [rax+from]
+                try c.storeLocal(to);
+            }
+            return .{ .source = .{ .array = .{ .ptr = ptr, .len = len, .ty = t.ty, .row = x.box } }, .stages = &.{} };
+        }
+        if (x.box != 0) return error.No;
+        const ty = itemTy(c.vm, x.ty) orelse return error.No;
+        // above what may still be on the way: a start and a quotation
+        const d = x.d + 3;
+        if (d + 2 > max_slots) return error.No;
+        b.max = @max(b.max, d + 2);
+        try c.load(x.d);
+        try c.store(d);
+        try c.callRecords(&Vecs.spread, d, 0, @intFromEnum(ty));
+        for ([_]u32{ ptr, len }, d..) |to, at| {
+            try c.load(@intCast(at));
+            try c.storeLocal(to);
+        }
+        return .{ .source = .{ .array = .{ .ptr = ptr, .len = len, .ty = ty } }, .stages = &.{} };
     }
     fn popQuote(c: *Compiler, b: *Body) Failed!Quote {
         const x = try pop(b);
@@ -2996,7 +3451,7 @@ const Compiler = struct {
                 const q = try c.popQuote(b);
                 const init = try popValue(b);
                 const s = try c.popStream(b);
-                try c.loop(b, s, .{ .quote = q, .init = init });
+                _ = try c.loop(b, s, .{ .quote = q, .init = init }, false);
             },
         }
     }
@@ -3086,10 +3541,11 @@ const Compiler = struct {
     }
 
     /// Walk a stream: fold it, or with no quotation count what comes out of it.
-    fn loop(c: *Compiler, b: *Body, s: Stream, fold: ?struct { quote: Quote, init: Item }) Failed!void {
+    fn loop(c: *Compiler, b: *Body, s: Stream, fold: ?struct { quote: Quote, init: Item }, collect: bool) Failed!Ty {
         const index = try hidden(b);
         const item = try hidden(b);
         const acc = try hidden(b);
+        const into = if (collect) try hidden(b) else 0;
         // free slots, from the first above what stays on the stack
         const d = b.now.?.depth;
         if (d + 2 > max_slots) return error.No;
@@ -3137,12 +3593,19 @@ const Compiler = struct {
         try c.constant(0);
         try c.storeLocal(index);
 
-        const top = c.out.items.len;
-        c.nrecent = 0;
         const limit = switch (s.source) {
             .count => |n| n,
             .array => |a| a.len,
         };
+        if (collect) {
+            try c.loadLocal(limit);
+            try c.store(d);
+            try c.callRecords(&Vecs.space, d, 0, 0);
+            try c.load(d);
+            try c.storeLocal(into);
+        }
+        const top = c.out.items.len;
+        c.nrecent = 0;
         try c.loadLocal(index);
         try c.slot(&.{ 0x48, 0x3b, 0x84, 0x24 }, limit); // cmp rax, limit
         const done = try c.jump(&.{ 0x0f, 0x8d }); // jge
@@ -3189,7 +3652,15 @@ const Compiler = struct {
                 try c.constant(1);
                 try c.storeLocal(at);
             }
-        } else try c.increment(acc);
+        } else {
+            if (collect) {
+                try c.load(d);
+                try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, into); // mov rcx, into
+                try c.slot(&.{ 0x48, 0x8b, 0x94, 0x24 }, acc); // mov rdx, acc
+                try c.bytes(&.{ 0x48, 0x89, 0x04, 0xd1 }); // mov [rcx+rdx*8], rax
+            }
+            try c.increment(acc);
+        }
         for (skips.items) |at| c.patch(at, c.out.items.len);
         try c.increment(index);
         try c.poll();
@@ -3203,8 +3674,17 @@ const Compiler = struct {
             try c.bytes(&.{ 0x48, 0x85, 0xc0 });
             try c.bail(&.{ 0x0f, 0x84 });
         }
+        if (collect) {
+            try c.loadLocal(into);
+            try c.store(d);
+            try c.loadLocal(acc);
+            try c.store(d + 1);
+            try c.callRecords(&Vecs.gather, d, 0, @intFromEnum(ty));
+            return ty;
+        }
         try c.loadLocal(acc);
         try c.store(try push(b, acc_ty));
+        return ty;
     }
 
     /// Is the body short and made of primitives and words like itself, so that it can be
@@ -3246,6 +3726,7 @@ const Compiler = struct {
         const x: usize = switch (v) {
             .map => |m| @intFromPtr(m),
             .record => |m| @intFromPtr(m),
+            .vec => |m| @intFromPtr(m),
             else => return c.literal(b, v),
         };
         const ty = tyGiven(c.vm, v) orelse return error.No;
@@ -3351,10 +3832,13 @@ const Compiler = struct {
             try c.depend(w);
             return c.walk(b, kind);
         }
-        if (try c.partOfChain(b, w)) {
+        // one with names of its own, or with blocks, is not put in place
+        const flat = w.impl.code.nslots == 0 and for (w.impl.code.ops) |op| {
+            if (op != .push and op != .call) break false;
+        } else true;
+        if (flat and try c.partOfChain(b, w)) {
             const code = w.impl.code;
-            // one with names of its own, or with blocks, is not put in place
-            if (code.nslots != 0 or b.inlined == 16) return error.No;
+            if (b.inlined == 16) return error.No;
             b.inlined += 1;
             defer b.inlined -= 1;
             try c.depend(w);
@@ -3481,6 +3965,7 @@ const Compiler = struct {
             b.places[i] = c.out.items.len;
             if (i == ops.len) break;
             if (b.now == null) continue;
+            c.here = @intFromPtr(&ops[i]);
             c.next = if (i + 1 < ops.len and b.shapes[i + 1] == null) ops[i + 1] else null;
             switch (ops[i]) {
                 .push => |v| try c.literal(&b, v),
@@ -3518,6 +4003,7 @@ const Compiler = struct {
                 },
                 .local_set => |to| {
                     const k = try local(&b, to);
+                    try c.settle(&b, 0);
                     const v = try pop(&b);
                     if (c.mem(v.box)) |m| {
                         try c.setMem(&b, k, m);
@@ -3527,7 +4013,7 @@ const Compiler = struct {
                         try c.setStruct(&b, k, r);
                         continue;
                     }
-                    if (c.table(v.box) != null) {
+                    if (c.table(v.box) != null or c.row(v.box) != null) {
                         try nameTable(&b, k, v.box);
                         continue;
                     }
@@ -3780,13 +4266,19 @@ const Compiler = struct {
             c.calls.clearRetainingCapacity();
             c.objects.clearRetainingCapacity();
             c.frame_words = 0;
+            c.better = null;
+            var failed = false;
             try c.bytes(&trampoline);
             for (c.jobs.items) |*x| x.tails.clearRetainingCapacity();
             var assumed: std.ArrayList(Kinds) = .empty;
             var j: usize = 0;
             while (j < c.jobs.items.len) : (j += 1) {
                 while (assumed.items.len < c.jobs.items.len) try assumed.append(c.a, c.jobs.items[assumed.items.len].out);
-                try c.body(j);
+                c.body(j) catch |e| {
+                    if (e != error.No or c.hopeless) return e;
+                    // perhaps for what another was taken to leave: once more, if that was wrong
+                    failed = true;
+                };
             }
             while (assumed.items.len < c.jobs.items.len) try assumed.append(c.a, c.jobs.items[assumed.items.len].out);
             const right = for (c.jobs.items, assumed.items) |x, was| {
@@ -3797,6 +4289,7 @@ const Compiler = struct {
                 break false;
             } else true;
             if (!right) continue;
+            if (failed) return error.No;
             for (c.calls.items) |x| c.patch(x.at, c.jobs.items[x.job].at);
             for (c.bails.items) |at| c.patch(at, give_up);
             return;

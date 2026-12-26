@@ -265,7 +265,7 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 ## Machine code
 
-On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings, maps, structs and unions is compiled to
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings, vectors, maps, structs and unions is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
 locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, and calls of
 words that are the same. A `for` or `while` outside any definition is compiled too. It gives
@@ -313,6 +313,17 @@ becomes an ordinary map when the word returns it:
 
     : count ( num -- Map )  n => <map> to m 0 n for i => m i 10 mod i assoc to m end m ;
 
+Of vectors, `[ ... ]`, `add`, `get`, `first`, `last`, `tail`, `skip`, `pop`, `deq`, `assoc`,
+`concat`, `has?`, `length` and `=` are compiled, for one whose items are all of one kind: whole
+numbers, decimals, ratios, flags, strings, maps, vectors, or one type of struct or union. One
+with mixed items is interpreted. As with maps, one that starts as `[ ]` in a word and always
+goes back to the same name is added to in place, and is an ordinary vector when it is returned:
+
+    : squares ( num -- [num] )  n => [ ] to out 0 n for i => out i i * add to out end out ;
+
+With `add`, `assoc`, `get`, `length` and a chain that is so; a word that also takes from it, with
+`pop` or `tail`, makes a new version each time, still in machine code.
+
 A struct that is built, read with `.field` and dropped is never made: its fields are held as
 locals are, and checked as the struct checks them.
 
@@ -326,7 +337,7 @@ machine code, and `.field` reads it there. A word that stores or prints one is i
 Unions are compiled too: making one, `match`, which is a jump on the variant like a `switch` in
 Zig, and `=`. What a field or a variant of kind `num`, `any` or `Map` holds the first time says
 what the code is made for; a word given one that holds something else is interpreted for that
-call. So it is for a variant with something machine code does not hold, such as a vector.
+call. So it is for a variant with something machine code does not hold, such as a set.
 
 Buffers are compiled too: `get`, `set!`, `length` and `n buffer u8`, on a buffer made in the
 word or given to it, and `get` and `length` on an array. When such a word gives up, what it
@@ -342,10 +353,11 @@ however it is split into words:
     : work     100000 iota doubled thirds sum ;
 
 It starts at `iota` or a vector argument, goes through any number of `map` and `filter`, and
-ends in `fold`, `sum` or `length`, inside a definition or a loop. The items must be whole
-numbers, decimals or flags, all of one kind, and the quotations ones that could be compiled. Words with names of their own
-(`v =>`) or with blocks are not put into a chain. A vector that is kept, named, printed or
-returned is built step by step, each step a native loop, as is one outside a definition.
+ends in `fold`, `sum` or `length`, inside a definition or a loop. The items must be
+all of one kind, and the quotations ones that could be compiled. Words with names of their own
+(`v =>`) or with blocks are not put into a chain. Where the vector is given a name, returned or
+handed to such a word, the loop builds it. Outside a definition it is built step by step, each
+step a native loop.
 
 Everything else is interpreted, as is all code under the debugger and the profiler. So is a loop that
 hands a box to a word too large to be put in its place, and code where two names it uses hold

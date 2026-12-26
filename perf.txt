@@ -1,8 +1,8 @@
 Pastiche performance
 
 Date     2026-12-26
-Branch   no-to-zig: pastiche's own compiler made faster for whole numbers, maps
-         and unions
+Branch   no-to-zig: pastiche's own compiler made faster for whole numbers, maps,
+         unions and vectors
 Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
 The pastiche and to-zig columns of section 1 were measured again for this branch. The
@@ -53,6 +53,13 @@ startup included.
   Unions are not among the 12. A word that makes 2,000,000 small unions and takes
   each apart with match took 464 ms before this branch and takes 113 now; to-zig
   takes 315 and Java 53.
+
+  Nor are vectors kept as values. Before this branch and now, in ms:
+    build a Vec of 1000 numbers and add it up, 1000 times       143 ->  40
+    map 100 numbers to a named Vec, 100,000 times              2531 -> 193
+    make, transpose and add up 500 notes, 1000 times            405 -> 222
+    use a Vec as a queue, 1,000,000 times                       260 -> 125
+    use a Vec as a stack, 300,000 times                         171 -> 146
 
   to-zig: differs from the pastiche column in two programs: the integer loop is
   written as a word there (pastiche's is a top-level loop on a box), and fib has

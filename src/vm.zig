@@ -609,6 +609,9 @@ pub const Vm = struct {
     carried: []jit.Carried = &.{},
     known: [jit.max_known]jit.Known = undefined,
     nknown: usize = 0,
+    /// and what the items were of the vectors
+    rows: [jit.max_rows]jit.Ty = undefined,
+    nrows: usize = 0,
     /// those a block now running has written in it
     jit_kept: []const *const jit.Head = &.{},
     /// how deep translated code and what it calls are on the machine stack

@@ -2150,7 +2150,8 @@ test "unions and structs run as machine code, to the same results" {
         \\struct T t num u num ; : t ( num -- T ) n => #T{ n 2 } ; : tt ( num -- num ) n => 0 to s 0 n for i => s i t .t + to s end s ; 50 tt . 3 t 3 t = . 3 t 4 t = . 3 t .
         \\: same ( T T -- bool ) = ; 3 t 3 t same . 3 t 5 t same .
         \\: bothways ( num -- str ) n => n 2 mod 0 = if n t >str else n Odd.small >str end ; 2 bothways . 3 bothways .
-        \\'( 60000 last o . 30000 wide . ) spawn '( 200 wide . 12 make total . ) spawn run-tasks
+        \\0 <box> constant r1 0 <box> constant r2 \ which task ends first is a matter of time
+        \\'( 60000 last o 30000 wide + r1 ! ) spawn '( 200 wide 12 make total + r2 ! ) spawn run-tasks r1 @ . r2 @ .
     );
     // these are found before anything runs
     const u = "union U  a num b num c ; : loop ( num -- num ) n => 0 to t 0 n for i => i 5 = if U.c else i U.a end ";
@@ -2595,4 +2596,58 @@ test "to-zig: builds nothing while a source is only read" {
     try evalWhole(&vm, ": f ( num -- num ) 77 + ; to-zig!: f");
     try testing.expect(vm.lookup("f").?.gear == null);
     try testing.expectError(error.UnknownWord, evalWhole(&vm, "to-zig: nothing"));
+}
+test "vectors run as machine code, to the same results" {
+    try sameCompiled(
+        \\struct P x num y num ; union U a num b v Vec t str ;
+        \\: squares ( num -- [num] ) n => [ ] to out 0 n for i => out i i * add to out end out ;
+        \\: total ( [num] -- num ) v => 0 to s 0 v length for i => s v i get + to s end s ;
+        \\0 squares . 1 squares . 100 squares total . 1100 squares dup length . total . [ 0.5 1.5 ] total . [ 1/2 1/3 ] total . [ 1 0.5 ] total . [ 2 1/2 ] total .
+        \\: words ( num -- [str] ) n => [ ] to v 0 n for i => v i >str add to v end v ; 40 words . 40 words "39" has? . 40 words "x" has? .
+        \\: ps ( num -- [P] ) n => [ ] to v 0 n for i => v #P{ i i 2 * } add to v end v ; 3 ps . : px ( [P] -- num ) v => 0 to s 0 v length for i => s v i get .y + to s end s ; 50 ps px .
+        \\: up ( [P] -- [P] ) v => v to out 0 v length for i => v i get to p out i #P{ p .x 1 + p .y } assoc to out end out ; 40 ps to old old up px . old up first . old first .
+        \\: ends ( [num] -- num ) v => v first v last - v tail first + v 2 skip length + ; 70 squares ends . 70 squares tail ends .
+        \\: queue ( num -- num ) n => [ 1 2 3 4 5 ] to q 0 to t 0 n for i => q deq to x to q t x + to t q x 1 + 7 mod add to q end t ; 900 queue .
+        \\: stack ( num -- num ) n => [ ] to s 0 to t 0 n for i => s i add i 1 + add to s s pop to x to s t x + to t end t s length + ; 900 stack .
+        \\: shared ( num -- [num] [num] ) n => [ ] to a 0 n for i => a i add to a end a to b a 0 99 assoc to a b 7 add to b a b ; 5 shared . . 40 shared . .
+        \\: joined ( num -- [num] ) n => [ n 1 ] [ 2 n ] concat ; 5 joined . 5 joined 5 joined = . 5 joined 6 joined = .
+        \\: twice ( [num] -- [num] ) '(2 *) map ; : big ( num -- [num] ) iota '(3 >) filter twice ; 9 big . 100 big length . 100 big total . 2 big .
+        \\: later ( num -- num ) n => n iota '(1 +) map to v  v length v 3 get + ; 9 later .
+        \\: list ( num -- U ) n => [ n n ] U.v ; : len ( U -- num ) match :v v => v length :a x => x :t s => s length :b => 0 end ; 4 list len . 5 U.a len . [ "a" 1 ] U.v len . 4 list .
+        \\: mixed ( num -- Vec ) n => [ n "a" 0.5 ] ; 3 mixed . 3 mixed length .
+        \\: rows ( num -- num ) n => 0 to t 0 n for i => [ [ i 1 ] [ 2 i ] ] to m t m 1 get 1 get + to t end t ; 50 rows .
+        \\: none ( -- [str] ) [ ] ; none . none length . none "a" add .
+        \\0 <box> constant r1 0 <box> constant r2 \ which task ends first is a matter of time
+        \\'( 3000 squares total 900 stack + r1 ! ) spawn '( 900 queue 40 ps px + r2 ! ) spawn run-tasks r1 @ . r2 @ .
+    );
+    try expectErr(error.OutOfRange, ": f ( num -- num ) n => [ ] to v 0 n for i => v i add to v end v n get ; 20 f");
+    try expectErr(error.OutOfRange, ": f ( num -- num ) n => [ ] to v 0 n for i => v i add to v end v 0 1 - get ; 20 f");
+    try expectErr(error.OutOfRange, ": f ( [num] -- num ) v => 0 to s 0 99 for i => s v i get + to s end s ; [ 1 2 3 ] f");
+    try expectErr(error.OutOfRange, ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v n 5 assoc ; 20 f");
+    try expectErr(error.OutOfRange, ": f ( [num] -- [num] num ) v => 0 to s 0 9 for i => v pop to s to v end v s ; [ 1 2 3 ] f");
+}
+
+test "a word given a vector is compiled, whether it goes through it or keeps it" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    if (@import("builtin").cpu.arch != .x86_64 or @import("builtin").os.tag != .linux) return;
+    vm.native_small = true;
+    try evalWhole(&vm,
+        \\struct Pt x num y num ;
+        \\: total ( [num] -- num ) v => 0 to s 0 v length for i => s v i get + to s end s ;
+        \\: more ( [num] -- [num] ) v => v 1 add ;
+        \\: points ( num -- [Pt] ) n => [ ] to v 0 n for i => v #Pt{ i 1 } add to v end v ;
+        \\: names ( num -- [str] ) n => [ ] to v 0 n for i => v "a" add to v end v ;
+        \\[ 1 2 ] total . [ 1 2 ] more . 2 points length . 3 names .
+    );
+    for ([_][]const u8{ "total", "more", "points", "names" }) |name| {
+        const w = vm.lookup(name).?;
+        try testing.expect(w.jit == .units and w.jit.units.nmade == 1);
+    }
+    try testing.expectEqualStrings("3 [1 2 1] 2 [\"a\" \"a\" \"a\"] ", aw.written());
 }

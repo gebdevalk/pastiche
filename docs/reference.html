@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 21:20</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 21:44</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -545,9 +545,9 @@ holds unless a signature says it, so such a value is accepted wherever
 it goes, and code at the prompt or at the top of a file.</p>
 <h2 id="machine-code">Machine code</h2>
 <p>On x86-64 Linux, a word that only computes with whole numbers,
-decimals, ratios, flags, strings, maps, structs and unions is compiled
-to machine code the first time it is called: arithmetic, comparisons,
-<code>dup drop swap over</code>, locals, <code>@</code> and
+decimals, ratios, flags, strings, vectors, maps, structs and unions is
+compiled to machine code the first time it is called: arithmetic,
+comparisons, <code>dup drop swap over</code>, locals, <code>@</code> and
 <code>!</code> on boxes of numbers, flags or strings, <code>if</code>,
 <code>cond</code>, <code>while</code>, <code>for</code>, and calls of
 words that are the same. A <code>for</code> or <code>while</code>
@@ -605,6 +605,21 @@ starts empty in a word and always goes back to the same name is changed
 in place, which nothing can notice, and becomes an ordinary map when the
 word returns it:</p>
 <pre><code>: count ( num -- Map )  n =&gt; &lt;map&gt; to m 0 n for i =&gt; m i 10 mod i assoc to m end m ;</code></pre>
+<p>Of vectors, <code>[ ... ]</code>, <code>add</code>, <code>get</code>,
+<code>first</code>, <code>last</code>, <code>tail</code>,
+<code>skip</code>, <code>pop</code>, <code>deq</code>,
+<code>assoc</code>, <code>concat</code>, <code>has?</code>,
+<code>length</code> and <code>=</code> are compiled, for one whose items
+are all of one kind: whole numbers, decimals, ratios, flags, strings,
+maps, vectors, or one type of struct or union. One with mixed items is
+interpreted. As with maps, one that starts as <code>[ ]</code> in a word
+and always goes back to the same name is added to in place, and is an
+ordinary vector when it is returned:</p>
+<pre><code>: squares ( num -- [num] )  n =&gt; [ ] to out 0 n for i =&gt; out i i * add to out end out ;</code></pre>
+<p>With <code>add</code>, <code>assoc</code>, <code>get</code>,
+<code>length</code> and a chain that is so; a word that also takes from
+it, with <code>pop</code> or <code>tail</code>, makes a new version each
+time, still in machine code.</p>
 <p>A struct that is built, read with <code>.field</code> and dropped is
 never made: its fields are held as locals are, and checked as the struct
 checks them.</p>
@@ -621,7 +636,7 @@ jump on the variant like a <code>switch</code> in Zig, and
 <code>any</code> or <code>Map</code> holds the first time says what the
 code is made for; a word given one that holds something else is
 interpreted for that call. So it is for a variant with something machine
-code does not hold, such as a vector.</p>
+code does not hold, such as a set.</p>
 <p>Buffers are compiled too: <code>get</code>, <code>set!</code>,
 <code>length</code> and <code>n buffer u8</code>, on a buffer made in
 the word or given to it, and <code>get</code> and <code>length</code> on
@@ -637,12 +652,12 @@ however long it is and however it is split into words:</p>
 <p>It starts at <code>iota</code> or a vector argument, goes through any
 number of <code>map</code> and <code>filter</code>, and ends in
 <code>fold</code>, <code>sum</code> or <code>length</code>, inside a
-definition or a loop. The items must be whole numbers, decimals or
-flags, all of one kind, and the quotations ones that could be compiled.
-Words with names of their own (<code>v =&gt;</code>) or with blocks are
-not put into a chain. A vector that is kept, named, printed or returned
-is built step by step, each step a native loop, as is one outside a
-definition.</p>
+definition or a loop. The items must be all of one kind, and the
+quotations ones that could be compiled. Words with names of their own
+(<code>v =&gt;</code>) or with blocks are not put into a chain. Where
+the vector is given a name, returned or handed to such a word, the loop
+builds it. Outside a definition it is built step by step, each step a
+native loop.</p>
 <p>Everything else is interpreted, as is all code under the debugger and
 the profiler. So is a loop that hands a box to a word too large to be
 put in its place, and code where two names it uses hold one box.
