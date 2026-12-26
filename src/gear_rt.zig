@@ -37,7 +37,8 @@ pub const Host = extern struct {
     /// a struct of the type of constant `n`, with these fields
     record: *const fn (*anyopaque, u32, [*]const Val, u32, *Val) callconv(.c) u32,
     /// field `n` of a struct
-    field: *const fn (*const Val, u32, *Val) callconv(.c) void,
+    /// which must be of the type of constant `of`
+    field: *const fn (*anyopaque, *const Val, u32, u32, *Val) callconv(.c) u32,
     concat: *const fn (*anyopaque, *const Slot, *const Slot, *Slot) callconv(.c) u32,
     upper: *const fn (*anyopaque, *const Slot, *Slot) callconv(.c) u32,
     to_str: *const fn (*anyopaque, i64, *Slot) callconv(.c) u32,
@@ -72,6 +73,26 @@ pub fn fdiv(a: f64, b: f64) Fail!f64 {
 }
 pub fn float(x: i64) f64 {
     return @floatFromInt(x);
+}
+/// A whole number against a decimal, exactly, as vm.orderIntFloat: turning it into a
+/// decimal would round a large one. Null for a decimal that is not a number.
+fn order(i: i64, f: f64) ?std.math.Order {
+    if (std.math.isNan(f)) return null;
+    if (f >= 0x1p63) return .lt;
+    if (f < -0x1p63) return .gt;
+    const below = @floor(f);
+    const n: i64 = @intFromFloat(below);
+    if (i != n) return std.math.order(i, n);
+    return if (f > below) .lt else .eq;
+}
+pub fn same(i: i64, f: f64) bool {
+    return order(i, f) == .eq;
+}
+pub fn less(i: i64, f: f64) bool {
+    return order(i, f) == .lt;
+}
+pub fn more(i: i64, f: f64) bool {
+    return order(i, f) == .gt;
 }
 
 fn exact(e: rational.Error) Fail {
@@ -134,9 +155,9 @@ pub fn record(h: *const Host, n: u32, fields: []const Val) Fail!Val {
     return out;
 }
 
-pub fn field(h: *const Host, x: Val, n: u32) Val {
+pub fn field(h: *const Host, x: Val, n: u32, of: u32) Fail!Val {
     var out: Val = undefined;
-    h.field(&x, n, &out);
+    try ok(h.field(h.ctx, &x, n, of, &out));
     return out;
 }
 
@@ -178,6 +199,10 @@ pub fn unbox(h: *const Host, x: Val, k: Kind) Fail!Slot {
 }
 pub fn call(h: *const Host, word: u32, depth: u32, args: []const Val, out: []Val, marked: bool) Fail!void {
     try ok(h.call(h.ctx, word, depth, args.ptr, @intCast(args.len), out.ptr, @intCast(out.len), marked));
+}
+/// `try` on what is an error or `ok`
+pub fn isError(h: *const Host, x: Val) bool {
+    return h.outcome(&x) == 1;
 }
 /// `try` on a value of which nothing is known: true if it is an error to leave with
 pub fn failed(h: *const Host, x: Val) Fail!bool {

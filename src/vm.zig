@@ -20,6 +20,7 @@ const tasks_mod = @import("tasks.zig");
 const basics = @import("basics.zig");
 const types = @import("types.zig");
 const signature = @import("signature.zig");
+const gear = @import("gear.zig");
 const jit = @import("jit.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
@@ -123,6 +124,20 @@ fn hashInt(i: i64) u32 {
 /// one as its int, any other as its decimal. A keyword hashes by its name, so the order
 /// of a map's entries is the same from one run to the next.
 pub const KeyContext = struct {
+    /// a bit for the type of the key, and one for that of the value
+    pub fn mark(k: Value, v: Value) u16 {
+        return markOf(k) | markOf(v) << 8;
+    }
+    pub fn markOf(v: Value) u16 {
+        return switch (v) {
+            .int => 1,
+            .float => 2,
+            .boolean => 4,
+            .str => 8,
+            .rat => 16,
+            else => 32,
+        };
+    }
     pub fn hash(k: Value) u32 {
         return switch (k) {
             .int => |i| hashInt(i),
@@ -386,6 +401,8 @@ pub const Word = struct {
     sig: ?*const signature.Sig = null,
     /// its machine code, made when it is first called (jit.zig)
     jit: jit.State = .untried,
+    /// its translation to Zig, good for as long as `impl` is what was translated (gear.zig)
+    gear: ?*const gear.Gear = null,
     impl: union(enum) {
         undefined,
         prim: Prim,
@@ -564,8 +581,6 @@ pub const Vm = struct {
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
     /// the words made from Zig functions (native.zig)
     natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
-    /// the words translated to Zig (gear.zig)
-    gears: std.ArrayList(*const anyopaque) = .empty,
     /// how deep translated code and what it calls are on the machine stack
     gear_depth: u32 = 0,
     /// read the source without running it: what a language server does (lsp.zig)
@@ -1502,6 +1517,7 @@ pub const Vm = struct {
                 return error.Syntax;
             },
             .code => |c| {
+                if (w.gear) |g| if (try gear.run(self, w, g)) return;
                 // a debugger, coverage and tasks all need to see each op go by
                 if (self.native and !coverage.enabled and self.watch == null and self.running == null and jit.call(self, w)) return;
                 try self.enter(c);

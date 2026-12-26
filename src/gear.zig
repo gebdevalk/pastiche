@@ -34,12 +34,15 @@ comptime {
 /// translated frames on the machine stack at once; deeper is left to the interpreter
 const max_depth = 1500;
 
+/// what `lambda` calls the word it makes of a quotation
+const quotation_name = "quotation";
+
 /// what the code knows of a value: its type, and for some what it is
 const Ty = struct {
     kind: Tag,
     k: Kind = .int,
     v: Kind = .int,
-    /// an error or `ok`, as a word that can fail leaves
+    /// for certain an error or `ok`, as a word that can fail leaves
     outcome: bool = false,
     /// a value written in the word, or a quotation with values curried onto it
     known: ?Value = null,
@@ -110,7 +113,7 @@ const Ty = struct {
     /// what is known of a value that came either way
     fn join(a: Ty, b: Ty) Ty {
         var t = if (a.eql(b)) a else any;
-        t.outcome = a.outcome or b.outcome;
+        t.outcome = a.outcome and b.outcome;
         const kept = a.known != null and b.known != null and std.meta.eql(a.known.?, b.known.?) and a.curried == b.curried;
         t.known = if (kept) a.known else null;
         t.curried = if (kept) a.curried else 0;
@@ -121,18 +124,16 @@ const Ty = struct {
     }
 };
 
-const Gear = struct {
+pub const Gear = struct {
+    /// what was translated: the word's own code, which still runs when this cannot
+    code: *const Code,
     /// null while it is still being built
     entry: std.atomic.Value(?Entry_) = .init(null),
     /// where a build in the background puts it
     later: ?*const std.atomic.Value(?Entry_) = null,
-    /// the last map each parameter was checked for; being held, its address is not reused
-    seen: [abi.max_params]?*const Map = @splat(null),
     in: []const Ty,
     out: []const Ty,
-    /// the word as it was, for when the code cannot be used
-    plain: *Word,
-    /// the words written into the code, as they were then
+    /// the words written into the code or counted on by it, as they were then
     deps: []const Dep,
     /// the values and words the code asks for by number
     consts: []const rt.Val,
@@ -186,6 +187,8 @@ const Writer = struct {
     shapes: std.ArrayList(Shape) = .empty,
     /// keep maps as Pastiche's, when a table of the word's own did not work out
     no_dicts: bool = false,
+    /// code gone through that does not look at the whole stack
+    modest: std.AutoHashMapUnmanaged(*const Code, void) = .empty,
     /// the map of each `{` in a body that holds only constants
     literals: std.AutoHashMapUnmanaged(*const vm_mod.Op, *const Map) = .empty,
 
@@ -198,6 +201,68 @@ const Writer = struct {
         for (list.items, 0..) |had, i| if (std.meta.eql(had, x)) return @intCast(i);
         try list.append(w.a, x);
         return @intCast(list.items.len - 1);
+    }
+
+    /// the code is out of date once `word` is defined again
+    fn depend(w: *Writer, word: *const Word) Error!void {
+        if (word == w.root or w.vm.kernel.words.get(word.name) == word) return;
+        for (w.deps.items) |d| if (d.word == word) return;
+        try w.deps.append(w.a, .{ .word = word, .impl = word.impl });
+    }
+
+    /// Does running `code` come to a word that looks at the whole stack?
+    fn looksDown(w: *Writer, code: *const Code) Error!?[]const u8 {
+        if ((try w.modest.getOrPut(w.a, code)).found_existing) return null;
+        for (code.ops) |op| switch (op) {
+            .push => |v| if (try w.valueLooksDown(v)) |found| return found,
+            .call => |word| if (try w.wordLooksDown(word)) |found| return found,
+            else => {},
+        };
+        return null;
+    }
+    fn wordLooksDown(w: *Writer, word: *const Word) Error!?[]const u8 {
+        if (w.vm.kernel.words.get(word.name) == word and (std.mem.eql(u8, word.name, "depth") or std.mem.eql(u8, word.name, ".s"))) return word.name;
+        try w.depend(word);
+        const found = switch (word.impl) {
+            .code => |c| try w.looksDown(c),
+            .closure => |q| try w.valueLooksDown(.{ .quot = q }),
+            else => null,
+        };
+        // asked for again, it has to say so again
+        if (found != null and word.impl == .code) _ = w.modest.remove(word.impl.code);
+        return found;
+    }
+    fn valueLooksDown(w: *Writer, v: Value) Error!?[]const u8 {
+        switch (v) {
+            .quot => |q| {
+                for (q.curried) |x| if (try w.valueLooksDown(x)) |found| return found;
+                const found = try w.looksDown(q.code);
+                if (found != null) _ = w.modest.remove(q.code);
+                return found;
+            },
+            .word => |x| return w.wordLooksDown(x),
+            else => return null,
+        }
+    }
+
+    /// Can what `code` runs leave with an error by `try`, whatever its signature says?
+    fn mayFail(w: *Writer, code: *const Code, seen: *std.AutoHashMapUnmanaged(*const Code, void)) Error!bool {
+        if ((try seen.getOrPut(w.a, code)).found_existing) return false;
+        for (code.ops) |op| switch (op) {
+            .@"try" => return true,
+            .push => |v| if (v == .quot and try w.mayFail(v.quot.code, seen)) return true,
+            .call => |word| if (try w.wordMayFail(word, seen)) return true,
+            else => {},
+        };
+        return false;
+    }
+    fn wordMayFail(w: *Writer, word: *const Word, seen: *std.AutoHashMapUnmanaged(*const Code, void)) Error!bool {
+        try w.depend(word);
+        return switch (word.impl) {
+            .code => |c| w.mayFail(c, seen),
+            .closure => |q| w.mayFail(q.code, seen),
+            else => false,
+        };
     }
 
     /// the function for `word` given these arguments, written once
@@ -314,7 +379,7 @@ const Writer = struct {
         try out.print(w.a, "S{d}{{ ", .{n});
         for (w.shapes.items[n].fields, 0..) |f, k| {
             const kind = f.scalar();
-            try out.print(w.a, ".f{d} = {s}((try rt.unbox(h, rt.field(h, {s}, {d}), .{s}))){s}, ", .{ k, opener(kind), x, k, @tagName(kind), closer(kind) });
+            try out.print(w.a, ".f{d} = {s}((try rt.unbox(h, try rt.field(h, {s}, {d}, {d}), .{s}))){s}, ", .{ k, opener(kind), x, k, w.shapes.items[n].of, @tagName(kind), closer(kind) });
         }
         try out.appendSlice(w.a, "}");
         return out.items;
@@ -343,8 +408,11 @@ const Writer = struct {
         const ops = j.code.ops;
         const states = try w.a.alloc(?State, ops.len + 1);
         @memset(states, null);
+        // where the text is entered from elsewhere, and where each op goes on
         const leaders = try w.a.alloc(bool, ops.len + 1);
         @memset(leaders, false);
+        const goes_on = try w.a.alloc(usize, ops.len);
+        for (goes_on, 1..) |*g, next| g.* = next;
         const locals = try w.a.alloc(?Ty, j.code.nslots);
         @memset(locals, null);
         states[0] = .{ .stack = j.in, .locals = locals };
@@ -358,9 +426,19 @@ const Writer = struct {
             try step.run(pc, states[pc].?);
             for (step.next.items) |to| {
                 if (to.pc > ops.len) return w.refuse("{s}: a jump out of the word", .{j.word.name});
-                if (to.pc != (step.skips_to orelse pc + 1) or !step.falls) leaders[to.pc] = true;
                 if (try w.meet(&states[to.pc], to.state, j)) try work.append(w.a, to.pc);
             }
+            // `continue :sw` needs its case, also when that is the next op
+            for (step.jumps.items) |to| leaders[to] = true;
+            goes_on[pc] = step.skips_to orelse pc + 1;
+        }
+        // an op that took those after it goes round them when they are reached another way
+        const around_them = try w.a.alloc(bool, ops.len);
+        for (around_them, goes_on, 0..) |*x, to, pc| {
+            x.* = for (states[pc + 1 .. to]) |s| {
+                if (s != null) break states[pc] != null;
+            } else false;
+            if (x.*) leaders[to] = true;
         }
         const end = states[ops.len];
         if (j.recursed) {
@@ -418,7 +496,13 @@ const Writer = struct {
             }
             try step.run(pc, state);
             open = step.falls;
-            if (step.falls) if (step.after) |now| try step.edge(now, step.skips_to orelse pc + 1);
+            if (step.falls) {
+                if (step.after) |now| try step.edge(now, goes_on[pc]);
+                if (around_them[pc]) {
+                    try step.line("continue :sw {d};", .{goes_on[pc]});
+                    open = false;
+                }
+            }
             try code.appendSlice(w.a, step.text.items);
         }
         // a word that never comes to its end, as one that always fails
@@ -592,7 +676,7 @@ const Writer = struct {
 };
 
 const more: std.StaticStringMap([]const u8) = .initComptime(.{
-    .{ "<", ". . -- b" },     .{ "and", "b b -- b" },  .{ "or", "b b -- b" }, .{ "not", "b -- b" },
+    .{ "<", ". . -- b" },     .{ "and", ". . -- ." },  .{ "or", ". . -- ." }, .{ "not", ". -- ." },
     .{ "get", ". . -- ." },   .{ "add", ". . -- ." },  .{ "remove", ". . -- ." },
     .{ "concat", ". . -- ." }, .{ "field", ". . -- ." }, .{ "skip", ". n -- ." },
     .{ "pop", ". -- . ." },   .{ "assoc", ". . . -- ." }, .{ "curry", ". . -- ." },
@@ -600,7 +684,7 @@ const more: std.StaticStringMap([]const u8) = .initComptime(.{
 
 /// words that look at the whole stack or at how they are run
 const refused: std.StaticStringMap(void) = .initComptime(.{
-    .{"depth"}, .{".s"}, .{"pick"}, .{"spawn"}, .{"time"}, .{"gear-call"},
+    .{"depth"}, .{".s"}, .{"pick"}, .{"spawn"}, .{"time"},
 });
 
 /// One op: what it does to the types, the Zig for it, and where it goes on.
@@ -616,6 +700,8 @@ const Step = struct {
     pc: usize = 0,
     text: std.ArrayList(u8) = .empty,
     next: std.ArrayList(struct { pc: usize, state: State }) = .empty,
+    /// the ops `continue :sw` was written for
+    jumps: std.ArrayList(usize) = .empty,
     stack: std.ArrayList(Ty) = .empty,
     marks: std.ArrayList(usize) = .empty,
     locals: []?Ty = &.{},
@@ -728,6 +814,7 @@ const Step = struct {
     fn jump(s: *Step, pc: usize) Failed!void {
         const now = try s.snapshot();
         try s.next.append(s.w.a, .{ .pc = pc, .state = now });
+        try s.jumps.append(s.w.a, pc);
         try s.edge(now, pc);
         try s.line("continue :sw {d};", .{pc});
     }
@@ -746,7 +833,10 @@ const Step = struct {
         try s.marks.appendSlice(a, before.marks);
         s.locals = try a.dupe(?Ty, before.locals);
         switch (s.j.code.ops[pc]) {
-            .push => |v| try s.literal(v),
+            .push => |v| {
+                if (try s.w.valueLooksDown(v)) |found| return s.w.refuse("{s} uses {s}, which is not translated", .{ s.j.word.name, found });
+                try s.literal(v);
+            },
             .local_get => |i| {
                 if (i >= s.locals.len) return s.w.refuse("{s}: a local from outside", .{s.j.word.name});
                 const t = s.locals[i] orelse return s.w.refuse("{s}: a local that may not be set", .{s.j.word.name});
@@ -813,10 +903,13 @@ const Step = struct {
             // leave with an error; `ok` is dropped
             .@"try" => {
                 const x = try s.pop();
-                if (x.ty.outcome) {
-                    const n = try s.convert(x.name, x.ty, .any);
+                if (x.ty.known != null and x.ty.known.? == .@"error") {
                     try s.stack.append(a, x.ty);
-                    try s.jumpIf("rt.failed(h, {s}) catch |e| if (e == error.Type) false else return e", .{n}, s.j.code.ops.len);
+                    s.falls = false;
+                    return s.jump(s.j.code.ops.len);
+                } else if (x.ty.outcome) {
+                    try s.stack.append(a, x.ty);
+                    try s.jumpIf("rt.isError(h, {s})", .{x.name}, s.j.code.ops.len);
                     _ = s.stack.pop();
                 } else {
                     try s.stack.append(a, x.ty);
@@ -831,7 +924,7 @@ const Step = struct {
 
     fn literal(s: *Step, v: Value) Failed!void {
         switch (v) {
-            .int => |x| try s.push(.int, "@as(i64, {d})", .{x}),
+            .int => |x| try s.push(.{ .kind = .int, .known = v }, "@as(i64, {d})", .{x}),
             .float => |x| try s.push(.float, "@as(f64, @bitCast(@as(u64, {d})))", .{@as(u64, @bitCast(x))}),
             .boolean => |x| try s.push(.flag, "{}", .{x}),
             .str => |x| try s.push(.text, "\"{f}\"", .{std.zig.fmtString(x)}),
@@ -938,16 +1031,12 @@ const Step = struct {
             if (refused.has(word.name)) return w.refuse("{s} uses {s}, which is not translated", .{ s.j.word.name, word.name });
             if (try s.core(word)) return;
         }
-        var code = switch (word.impl) {
+        const code = switch (word.impl) {
             .code => |c| c,
             else => return s.outside(word),
         };
         if (try s.fieldOf(code)) return;
-        // a word translated before is written again from what it was
-        if (isGear(vm, code)) code = gearAt(vm, code).plain.impl.code;
-        if (word != w.root and vm.kernel.words.get(word.name) != word) for (w.deps.items) |d| {
-            if (d.word == word) break;
-        } else try w.deps.append(w.a, .{ .word = word, .impl = word.impl });
+        try w.depend(word);
         // how much it takes: what its signature says, or as little as it can do with
         var nin: usize = if (word.sig) |sig| sig.in.len else 0;
         const number = while (true) : (nin += 1) {
@@ -990,8 +1079,20 @@ const Step = struct {
     fn outside(s: *Step, word: *Word) Failed!void {
         const w = s.w;
         const n = try w.arity(word);
+        if (try w.wordLooksDown(word)) |found| return w.refuse("{s} uses {s}, which is not translated", .{ word.name, found });
+        var seen: std.AutoHashMapUnmanaged(*const Code, void) = .empty;
+        var fails = try w.wordMayFail(word, &seen);
+        if (fails and n.out == 0) return w.refuse("{s}: what {s} leaves when it fails is not said", .{ s.j.word.name, word.name });
+        if (word.impl != .prim) for (s.stack.items[s.stack.items.len -| n.in ..]) |t| {
+            if (t.known) |v| if (v == .quot and try w.mayFail(v.quot.code, &seen)) {
+                fails = true;
+            };
+        };
         var out: std.ArrayList(Ty) = .empty;
-        if (word.sig != null) {
+        if (fails) {
+            // the error, or what it says it leaves
+            try out.appendNTimes(w.a, .any, n.out);
+        } else if (word.sig != null) {
             // a `num` it leaves may be any number
             try out.appendSlice(w.a, try w.declared(word, false, true));
         } else if (w.fromTable(word)) |text| {
@@ -1099,9 +1200,25 @@ const Step = struct {
             const x = try s.pop();
             try s.push(.int, "try rt.mod({s}, {s})", .{ x.name, y.name });
         } else if (eq(w, "not")) {
+            const t = try s.peek(0);
+            if (t.kind == .int) {
+                const x = try s.pop();
+                try s.push(.int, "~{s}", .{x.name});
+                return true;
+            }
+            if (t.kind != .boolean) return false;
             const x = try s.want(.boolean);
             try s.push(.flag, "!({s})", .{x});
         } else if (eq(w, "and") or eq(w, "or")) {
+            // flags, or the bits of whole numbers
+            const t = [_]Ty.Tag{ (try s.peek(0)).kind, (try s.peek(1)).kind };
+            if (t[0] == .int and t[1] == .int) {
+                const y = try s.pop();
+                const x = try s.pop();
+                try s.push(.int, "{s} {s} {s}", .{ x.name, if (eq(w, "and")) "&" else "|", y.name });
+                return true;
+            }
+            if (t[0] != .boolean and t[1] != .boolean) return false;
             const y = try s.want(.boolean);
             const x = try s.want(.boolean);
             try s.push(.flag, "({s}) {s} ({s})", .{ x, w, y });
@@ -1263,6 +1380,10 @@ const Step = struct {
             } else if (eq(w, "at-or")) {
                 try s.push(.int, "{s}.get({s}) orelse {s}", .{ table, key.name, second.?.name });
             } else {
+                // it is changed in place, so it has to go back where it was
+                const ops = s.j.code.ops;
+                if (s.pc + 1 >= ops.len or ops[s.pc + 1] != .local_set or ops[s.pc + 1].local_set != m.ty.n)
+                    return s.w.refuse("{s}: a table of its own is not shared", .{s.j.word.name});
                 // nothing else may be holding the table as it was
                 for (s.stack.items) |t| if (t.kind == .dict and t.n == m.ty.n) return s.w.refuse("{s}: a table of its own is not shared", .{s.j.word.name});
                 try s.line("{s}.put(rt.gpa, {s}, {s}) catch return error.Range;", .{ table, key.name, second.?.name });
@@ -1373,8 +1494,9 @@ const Step = struct {
     /// a quotation written there, as a function of its own that needs no interpreter
     fn lambda(s: *Step, v: Value, in: []const Ty) Failed!?struct { number: usize, out: Ty } {
         if (v != .quot or v.quot.curried.len != 0) return null;
-        const word = try s.w.a.create(Word);
-        word.* = .{ .name = "quotation", .impl = .{ .code = v.quot.code } };
+        // the code calls it by number when it is too deep, so it stays
+        const word = try s.w.vm.a.create(Word);
+        word.* = .{ .name = quotation_name, .impl = .{ .code = v.quot.code } };
         const before = s.w.jobs.items.len;
         const number = s.w.job(word, v.quot.code, in) catch |e| switch (e) {
             error.Failed, error.Underflow, error.Loosen => return null,
@@ -1394,7 +1516,7 @@ const Step = struct {
         const kernel = &s.w.vm.kernel.words;
         const ops = s.j.code.ops;
         if (s.stack.items.len == 0 or (try s.peek(0)).kind != .int) return false;
-        const count: ?i64 = if (pc > 0 and ops[pc - 1] == .push and ops[pc - 1].push == .int) ops[pc - 1].push.int else null;
+        const count: ?i64 = if ((try s.peek(0)).known) |v| v.int else null;
         var body: std.ArrayList(u8) = .empty;
         var item: Ty = .int;
         var x: []const u8 = "k";
@@ -1502,6 +1624,13 @@ const Step = struct {
             return true;
         }
         const ints = x.kind == .int and y.kind == .int;
+        // the whole number first
+        if (compares and x.kind != y.kind) {
+            const f: []const u8 = if (w[0] == '=') "same" else if (x.kind == .int) "less" else "more";
+            const i, const d = if (x.kind == .int) .{ a.name, b.name } else .{ b.name, a.name };
+            try s.push(.flag, "rt.{s}({s}, {s})", .{ f, i, d });
+            return true;
+        }
         const l = if (ints or x.kind == .float) a.name else try s.print("rt.float({s})", .{a.name});
         const r = if (ints or y.kind == .float) b.name else try s.print("rt.float({s})", .{b.name});
         if (compares) {
@@ -1690,8 +1819,13 @@ fn hRecord(ctx: *anyopaque, n: u32, fields: [*]const rt.Val, count: u32, out: *r
     out.* = valOf(.{ .record = r });
     return 0;
 }
-fn hField(x: *const rt.Val, n: u32, out: *rt.Val) callconv(.c) void {
-    out.* = valOf(valueOf(x).record.values[n]);
+fn hField(ctx: *anyopaque, x: *const rt.Val, n: u32, of: u32, out: *rt.Val) callconv(.c) u32 {
+    const c = Ctx.of(ctx);
+    const v = valueOf(x);
+    // a word can leave something else than it says
+    if (v != .record or v.record.type != valueOf(&c.gear.consts[of]).record.type) return c.stop(error.TypeMismatch);
+    out.* = valOf(v.record.values[n]);
+    return 0;
 }
 fn hConcat(ctx: *anyopaque, x: *const Slot, y: *const Slot, out: *Slot) callconv(.c) u32 {
     const r = std.mem.concat(making(ctx).a, u8, &.{ rt.text(x.*), rt.text(y.*) }) catch return Ctx.of(ctx).stop(error.OutOfMemory);
@@ -1730,9 +1864,8 @@ fn hLen(m: *const anyopaque) callconv(.c) i64 {
     return @intCast(mapOf(m).count);
 }
 
-/// what a value the word takes must be for the code to take it. A map never changes, so
-/// one gone through once is not gone through again.
-fn fits(vm: *Vm, g: *const Gear, v: Value, t: Ty, seen: *?*const Map) Error!bool {
+/// what a value the word takes must be for the code to take it
+fn fits(g: *const Gear, v: Value, t: Ty) bool {
     if (t.kind == .any) return true;
     if (t.kind == .record) {
         const s = g.shapes[t.n];
@@ -1741,34 +1874,50 @@ fn fits(vm: *Vm, g: *const Gear, v: Value, t: Ty, seen: *?*const Map) Error!bool
         return true;
     }
     if (toSlot(v, t.scalar()) == null) return false;
-    if (t.kind != .map or seen.* == v.map) return true;
-    const entries = try vm.a.alloc(Map.Entry, v.map.count);
-    v.map.copyTo(entries);
-    for (entries) |e| {
-        if (kindOf(e.key) != t.k or kindOf(e.value) != t.v) return false;
-    }
-    seen.* = v.map;
-    return true;
+    if (t.kind != .map) return true;
+    // the map knows what was ever put in it, so nothing need be gone through
+    return v.map.marks & ~(markOf(t.k) | markOf(t.v) << 8) == 0;
 }
 
-/// ( args... n -- results... )  what a translated word runs
-fn gearCall(vm: *Vm) Error!void {
-    const n = try vm.popInt();
-    if (n < 0 or n >= vm.gears.items.len) return error.OutOfRange;
-    const g: *const Gear = @ptrCast(@alignCast(vm.gears.items[@intCast(n)]));
+/// the mark of a key or value of this kind, as vm.KeyContext gives it
+fn markOf(k: Kind) u16 {
+    return switch (k) {
+        .int => 1,
+        .float => 2,
+        .boolean => 4,
+        .str => 8,
+        .rat => 16,
+        .map => 32,
+    };
+}
+
+fn entryOf(g: *const Gear) ?Entry_ {
+    return g.entry.load(.acquire) orelse (if (g.later) |l| l.load(.acquire) else null);
+}
+
+/// is `g` the translation of what `w` is now, and built?
+pub fn ready(w: *const Word, g: *const Gear) bool {
+    return w.impl == .code and w.impl.code == g.code and entryOf(g) != null;
+}
+
+/// Run `w` as the Zig it was translated into: false, with nothing done, if that cannot be.
+pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!bool {
+    if (w.impl.code != g.code) return false;
     // not built yet, or watched, or deep already: run the word as it was
-    const entry = g.entry.load(.acquire) orelse (if (g.later) |l| l.load(.acquire) else null) orelse return vm.callWord(g.plain);
-    if (vm.gear_depth >= max_depth or vm.running != null or vm.watch != null or vm_mod.coverage.enabled) return vm.callWord(g.plain);
+    const entry = entryOf(g) orelse return false;
+    if (vm.gear_depth >= max_depth or vm.running != null or vm.watch != null or vm_mod.coverage.enabled) return false;
     // a word written into the code and since redefined: the code is out of date
-    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return vm.callWord(g.plain);
-    if (vm.stack.items.len < g.in.len) return error.StackUnderflow;
+    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return false;
+    if (vm.stack.items.len < g.in.len) return false;
     const base = vm.stack.items.len - g.in.len;
     var args: [abi.max_params]rt.Val = undefined;
-    for (args[0..g.in.len], g.in, vm.stack.items[base..], 0..) |*x, t, v, i| {
-        if (!try fits(vm, g, v, t, &@constCast(g).seen[i])) return vm.callWord(g.plain);
+    for (args[0..g.in.len], g.in, vm.stack.items[base..]) |*x, t, v| {
+        if (!fits(g, v, t)) return false;
         // the code takes a typed value apart itself
         x.* = valOf(v);
     }
+    // taken: a word called from the code does not find them. `args` keeps them alive
+    vm.stack.shrinkRetainingCapacity(base);
     var out: [abi.max_results]rt.Val = undefined;
     var ctx: Ctx = .{ .vm = vm, .gear = g };
     var host: rt.Host = .{
@@ -1790,7 +1939,6 @@ fn gearCall(vm: *Vm) Error!void {
         .map_put = hPut,
         .map_len = hLen,
     };
-    // as the word would have, a failure leaves the values it took gone
     errdefer vm.stack.shrinkRetainingCapacity(@min(base, vm.stack.items.len));
     switch (entry(&host, &args, &out, vm.gear_depth)) {
         0 => {},
@@ -1801,6 +1949,52 @@ fn gearCall(vm: *Vm) Error!void {
     }
     vm.stack.shrinkRetainingCapacity(base);
     for (out[0..g.out.len]) |*x| try vm.push(valueOf(x));
+    return true;
+}
+
+/// The translation of `from` for `to`, its copy in a new thread: the same code, with
+/// words, types and values of the thread's own. `c` is threads.zig's copier.
+pub fn copy(c: anytype, from: *const Word, to: *Word) Error!?*const Gear {
+    const g = from.gear.?;
+    if (from.impl != .code or from.impl.code != g.code or to.impl != .code) return null;
+    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return null;
+    const a = c.a;
+    const deps = try a.alloc(Dep, g.deps.len);
+    for (deps, g.deps) |*d, x| {
+        const word = try c.word(x.word);
+        d.* = .{ .word = word, .impl = word.impl };
+    }
+    const consts = try a.alloc(rt.Val, g.consts.len);
+    for (consts, g.consts) |*x, *y| x.* = valOf(try c.value(valueOf(y)));
+    const calls = try a.alloc(*Word, g.calls.len);
+    for (calls, g.calls) |*x, y| x.* = if (y.name.ptr == quotation_name.ptr) made: {
+        // no word of a vocabulary's
+        const written = try a.create(vm_mod.Closure);
+        written.* = .{ .code = y.impl.code, .curried = &.{} };
+        const q = (try c.value(.{ .quot = written })).quot;
+        const word = try a.create(Word);
+        word.* = .{ .name = quotation_name, .impl = .{ .code = q.code } };
+        break :made word;
+    } else try c.word(y);
+    const matches = try a.alloc(*const vm_mod.Match, g.matches.len);
+    for (matches, g.matches) |*x, y| x.* = try c.match(y);
+    const shapes = try a.alloc(Shape, g.shapes.len);
+    for (shapes, g.shapes) |*x, y| x.* = .{ .type = try c.recordType(y.type), .fields = try a.dupe(Ty, y.fields), .of = y.of };
+    const out = try a.create(Gear);
+    out.* = .{
+        .code = to.impl.code,
+        .entry = .init(g.entry.load(.acquire)),
+        .later = g.later,
+        .in = try a.dupe(Ty, g.in),
+        .out = try a.dupe(Ty, g.out),
+        .deps = deps,
+        .consts = consts,
+        .calls = calls,
+        .matches = matches,
+        .shapes = shapes,
+        .source = try a.dupe(u8, g.source),
+    };
+    return out;
 }
 
 // ---------------------------------------------------------------- building --
@@ -1808,9 +2002,10 @@ fn gearCall(vm: *Vm) Error!void {
 /// The library for `source`: its path, and how to make it if it is not there.
 const Build = struct {
     lib: [:0]const u8,
-    folder: []const u8,
     source: []const u8,
     argv: []const []const u8,
+    /// a folder of this build's own: another may be making the same code
+    own: []const u8,
     part: [:0]const u8,
 
     fn done(b: *const Build, io: Io) bool {
@@ -1821,9 +2016,9 @@ const Build = struct {
     /// Run zig. Uses no more of the VM than `io`, so it may be on a thread of its own.
     fn run(b: *const Build, a: std.mem.Allocator, io: Io) !void {
         const dir = Io.Dir.cwd();
-        try dir.createDirPath(io, b.folder);
+        try dir.createDirPath(io, b.own);
         for ([_][2][]const u8{ .{ "gear.zig", b.source }, .{ "rt.zig", rt_src }, .{ "abi.zig", abi_src }, .{ "rational.zig", rational_src } }) |f| {
-            try dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ b.folder, f[0] }), .data = f[1] });
+            try dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ b.own, f[0] }), .data = f[1] });
         }
         const r = try std.process.run(a, io, .{ .argv = b.argv });
         if (r.term != .exited or r.term.exited != 0) {
@@ -1831,21 +2026,31 @@ const Build = struct {
             return error.ZigFailed;
         }
         if (std.c.rename(b.part.ptr, b.lib.ptr) != 0) return error.CannotWrite;
+        dir.deleteTree(io, b.own) catch {};
     }
 
-    fn load(b: *const Build) ?Entry_ {
-        const handle = std.c.dlopen(b.lib.ptr, .{ .NOW = true }) orelse return null;
+    fn load(path: [:0]const u8) ?Entry_ {
+        const handle = std.c.dlopen(path.ptr, .{ .NOW = true }) orelse return null;
         return @ptrCast(@alignCast(std.c.dlsym(handle, "gear_entry") orelse return null));
+    }
+
+    /// what a built program carries the library for `source` under
+    fn key(a: std.mem.Allocator, source: []const u8) Error![]const u8 {
+        var h = std.crypto.hash.sha2.Sha256.init(.{});
+        for ([_][]const u8{ source, rt_src, abi_src, rational_src }) |part| h.update(part);
+        return std.fmt.allocPrint(a, "#gear-{s}", .{std.fmt.bytesToHex(h.finalResult()[0..16].*, .lower)});
     }
 
     fn of(w: *Writer, a: std.mem.Allocator, source: []const u8) Error!Build {
         const zig: []const u8 = if (std.c.getenv("PASTICHE_ZIG")) |z| std.mem.span(z) else "zig";
         var h = std.crypto.hash.sha2.Sha256.init(.{});
-        for ([_][]const u8{ zig, source, rt_src, abi_src, rational_src }) |part| h.update(part);
+        for ([_][]const u8{ source, rt_src, abi_src, rational_src }) |part| h.update(part);
+        h.update(zig);
         const hex = std.fmt.bytesToHex(h.finalResult()[0..16].*, .lower);
         const folder = try std.fs.path.join(a, &.{ try native.cacheFolder(w.vm), &hex });
         const lib = try std.fs.path.joinZ(a, &.{ folder, "gear.so" });
-        const part = try std.fmt.allocPrintSentinel(a, "{s}.{d}", .{ lib, std.c.getpid() }, 0);
+        const own = try std.fmt.allocPrint(a, "{s}/{d}-{d}", .{ folder, std.c.getpid(), builds.fetchAdd(1, .monotonic) });
+        const part = try std.fs.path.joinZ(a, &.{ own, "gear.so" });
         const argv = try a.dupe([]const u8, &.{
             try a.dupe(u8, zig),
             "build-lib",
@@ -1855,19 +2060,21 @@ const Build = struct {
             "-lc",
             "--dep",
             "rt",
-            try std.mem.concat(a, u8, &.{ "-Mroot=", folder, "/gear.zig" }),
+            try std.mem.concat(a, u8, &.{ "-Mroot=", own, "/gear.zig" }),
             "--dep",
             "abi",
-            try std.mem.concat(a, u8, &.{ "-Mrt=", folder, "/rt.zig" }),
-            try std.mem.concat(a, u8, &.{ "-Mabi=", folder, "/abi.zig" }),
+            try std.mem.concat(a, u8, &.{ "-Mrt=", own, "/rt.zig" }),
+            try std.mem.concat(a, u8, &.{ "-Mabi=", own, "/abi.zig" }),
             "--name",
             "gear",
             try std.mem.concat(a, u8, &.{ "-femit-bin=", part }),
         });
-        return .{ .lib = lib, .folder = folder, .source = try a.dupe(u8, source), .argv = argv, .part = part };
+        return .{ .lib = lib, .source = try a.dupe(u8, source), .argv = argv, .own = own, .part = part };
     }
 };
 
+/// how many builds this program began
+var builds: std.atomic.Value(u32) = .init(0);
 /// builds still going on, for `zig-wait`
 var pending: std.atomic.Value(u32) = .init(0);
 
@@ -1875,6 +2082,8 @@ var pending: std.atomic.Value(u32) = .init(0);
 const Later = struct {
     arena: std.heap.ArenaAllocator,
     build: Build,
+    /// the word it is for
+    name: []const u8,
     io: Io,
     /// where the code goes when it is there
     entry: *std.atomic.Value(?Entry_),
@@ -1886,20 +2095,12 @@ const Later = struct {
             _ = pending.fetchSub(1, .release);
         }
         l.build.run(l.arena.allocator(), l.io) catch |e| {
-            std.debug.print("zig-later: {s}; the word stays as it is\n", .{@errorName(e)});
+            std.debug.print("zig-later: {s}: {s}; the word stays as it is\n", .{ l.name, @errorName(e) });
             return;
         };
-        if (l.build.load()) |f| l.entry.store(f, .release);
+        if (Build.load(l.build.lib)) |f| l.entry.store(f, .release);
     }
 };
-
-fn isGear(vm: *const Vm, code: *const Code) bool {
-    return code.ops.len == 2 and code.ops[1] == .call and code.ops[1].call == vm.kernel.words.get("gear-call").?;
-}
-
-fn gearAt(vm: *const Vm, code: *const Code) *const Gear {
-    return @ptrCast(@alignCast(vm.gears.items[@intCast(code.ops[0].push.int)]));
-}
 
 /// the whole source: the functions, and the one the host calls
 fn whole(w: *Writer, root: usize) Error![]const u8 {
@@ -1955,6 +2156,12 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         vm.err_token = name;
         return error.UnknownWord;
     };
+    if (vm.data_only) {
+        vm.err_token = "to-zig: not in a file that only describes";
+        return error.Failed;
+    }
+    // only being read, for an editor: there is nothing to run faster
+    if (vm.dry) return;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var w: Writer = .{ .vm = vm, .a = arena.allocator(), .root = word };
@@ -1963,7 +2170,7 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         else => return w.refuse("{s} is not a word defined with `:`", .{name}),
     };
     if (vm.kernel.words.get(word.name) == word) return w.refuse("{s} is the library's", .{name});
-    if (isGear(vm, code)) return;
+    if (word.gear) |g| if (g.code == code) return;
     const in = try w.declared(word, true, false);
     if (in.len > abi.max_params) return w.refuse("{s} takes too much", .{name});
     const root = w.job(word, code, in) catch |first| again: {
@@ -1987,10 +2194,13 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     var held: std.heap.ArenaAllocator = .init(gpa);
     errdefer held.deinit();
     const source = try whole(&w, root);
-    const b = try Build.of(&w, held.allocator(), source);
+    // a program built with `pastiche build` carries the code, and has no Zig to make it
+    const carried: ?Entry_ = if (vm.bundle) |bundle|
+        Build.load(try native.inMemory(vm, name, bundle.get(try Build.key(w.a, source)) orelse return held.deinit())) orelse return held.deinit()
+    else
+        null;
+    const b = if (carried == null) try Build.of(&w, held.allocator(), source) else undefined;
 
-    const plain = try vm.a.create(Word);
-    plain.* = word.*;
     const consts = try vm.a.alloc(rt.Val, w.consts.items.len);
     for (consts, w.consts.items) |*x, v| x.* = valOf(v);
     // the arena the field types were written in goes
@@ -1999,7 +2209,7 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     g.* = .{
         .in = try vm.a.dupe(Ty, in),
         .out = try vm.a.dupe(Ty, out),
-        .plain = plain,
+        .code = code,
         .deps = try vm.a.dupe(Dep, w.deps.items),
         .consts = consts,
         .calls = try vm.a.dupe(*Word, w.calls.items),
@@ -2013,14 +2223,15 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
 
     // built in the background, the word runs as it was until the code is there
     var thread = false;
-    if (!b.done(io)) {
-        if (later) {
+    if (carried == null and !b.done(io)) {
+        // a program being built needs the code there and then
+        if (later and vm.found == null) {
             // never freed: the thread may outlive the VM
             const cell = try gpa.create(std.atomic.Value(?Entry_));
             cell.* = .init(null);
             const l = try held.allocator().create(Later);
             _ = pending.fetchAdd(1, .acquire);
-            l.* = .{ .arena = held, .build = b, .io = io, .entry = cell };
+            l.* = .{ .arena = held, .build = b, .name = try held.allocator().dupe(u8, name), .io = io, .entry = cell };
             const t = std.Thread.spawn(.{}, Later.run, .{l}) catch {
                 _ = pending.fetchSub(1, .release);
                 return w.refuse("cannot start a thread", .{});
@@ -2028,19 +2239,18 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
             t.detach();
             g.later = cell;
             thread = true;
-        } else b.run(held.allocator(), io) catch |e| return w.refuse("zig could not build the translation in {s}: {s} (set PASTICHE_ZIG)", .{ b.folder, @errorName(e) });
+        } else b.run(held.allocator(), io) catch |e| return w.refuse("zig could not build the translation in {s}: {s} (set PASTICHE_ZIG)", .{ b.own, @errorName(e) });
     }
     if (!thread) {
-        g.entry.store(b.load() orelse return w.refuse("cannot open {s}", .{b.lib}), .release);
+        g.entry.store(carried orelse Build.load(b.lib) orelse return w.refuse("cannot open {s}", .{b.lib}), .release);
+        if (vm.found) |found| {
+            const bytes = Io.Dir.cwd().readFileAlloc(io, b.lib, found.a, .limited(64 << 20)) catch return w.refuse("cannot read {s}", .{b.lib});
+            try found.files.put(found.a, try Build.key(found.a, source), bytes);
+        }
         held.deinit();
     }
 
-    const index = vm.gears.items.len;
-    try vm.gears.append(vm.a, g);
-    const ops = try vm.a.dupe(vm_mod.Op, &.{ .{ .push = .{ .int = @intCast(index) } }, .{ .call = vm.kernel.words.get("gear-call").? } });
-    const made = try vm.a.create(Code);
-    made.* = .{ .ops = ops, .nslots = 0, .name = word.name };
-    word.impl = .{ .code = made };
+    word.gear = g;
 }
 
 /// `to-zig: name`
@@ -2067,8 +2277,8 @@ fn zigWait(vm: *Vm) Error!void {
 /// `see-zig: name` prints what `to-zig:` wrote
 fn seeZig(vm: *Vm) Error!void {
     const name = try vm.nextWordToken();
-    if (vm.lookup(name)) |word| if (word.impl == .code and isGear(vm, word.impl.code)) {
-        try vm.out.writeAll(gearAt(vm, word.impl.code).source);
+    if (vm.lookup(name)) |word| if (word.gear) |g| if (word.impl == .code and word.impl.code == g.code) {
+        try vm.out.writeAll(g.source);
         return;
     };
     vm.err_token = try std.fmt.allocPrint(vm.a, "{s} has not been translated", .{name});
@@ -2076,5 +2286,5 @@ fn seeZig(vm: *Vm) Error!void {
 }
 
 pub const Entry = struct { []const u8, *const fn (*Vm) Error!void };
-pub const words = [_]Entry{ .{ "gear-call", gearCall }, .{ "zig-wait", zigWait } };
+pub const words = [_]Entry{ .{ "zig-wait", zigWait } };
 pub const immediates = [_]Entry{ .{ "to-zig:", toZig }, .{ "to-zig!:", toZigAnyway }, .{ "zig-later:", zigLater }, .{ "see-zig:", seeZig } };

@@ -26,6 +26,7 @@ const coverage = @import("coverage.zig");
 
 const records = vm_mod.records;
 const arrays = @import("arrays.zig");
+const gear = @import("gear.zig");
 const regs = @import("regs.zig");
 const rational = @import("rational.zig");
 const Vm = vm_mod.Vm;
@@ -145,7 +146,8 @@ pub const Unit = struct {
 
 fn implOf(w: *const Word) usize {
     return switch (w.impl) {
-        .code => |c| @intFromPtr(c),
+        // with a translation that has come, callers may have to be made anew
+        .code => |c| @intFromPtr(c) +% if (w.gear) |g| (if (gear.ready(w, g)) @intFromPtr(g) else 0) else 0,
         .prim => |p| @intFromPtr(p),
         else => 0,
     };
@@ -1564,6 +1566,13 @@ const Compiler = struct {
         return false;
     }
 
+    /// does the word go round, over numbers, a vector or itself?
+    fn long(c: *Compiler, w: *const Word) bool {
+        const code = w.impl.code;
+        for (code.ops) |op| if (op == .call and op.call == w) return true;
+        return loops(code) or c.walks(code, 0);
+    }
+
     /// Does the body end by making one number of a vector?
     fn consumes(c: *Compiler, code: *const Code, deep: u32) bool {
         if (deep == 6 or code.ops.len == 0) return false;
@@ -1884,6 +1893,9 @@ const Compiler = struct {
             return c.prim(b, p);
         }
         if (w.impl != .code) return error.No;
+        // Work that goes round is worth leaving to its translation, which only the
+        // interpreter calls; a word that does little is quicker as part of this code
+        if (w.gear) |g| if (gear.ready(w, g) and c.jobs.items[0].word != w and c.long(w)) return error.No;
         if (c.reads(w)) |name| {
             try c.depend(w);
             const x = try pop(b);

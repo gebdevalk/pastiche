@@ -118,7 +118,6 @@ const kernel = [_]Entry{
     .{ "time", "( quot -- )  run it, then print how long it took" },
     .{ "c-function", "( -- )  `c-function name \"lib.so\" \"symbol\" ( i32 -- f64 )` makes a word that calls C" },
     .{ "c-call", "( ... n -- x )  call the C function a word was declared for" },
-    .{ "gear-call", "( ... n -- x )  run the Zig a word was translated into" },
     .{ "to-zig:", "( -- )  `to-zig: name` translates a word to Zig and runs it as that (a trial)" },
     .{ "to-zig!:", "( -- )  `to-zig!: name` is `to-zig:` for a word it would leave be as too slow" },
     .{ "zig-later:", "( -- )  `zig-later: name` is `to-zig:` without the wait: built behind, then used" },

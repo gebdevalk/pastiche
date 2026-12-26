@@ -2026,3 +2026,87 @@ test "a failure in a translated callee stops the word there" {
     }
     try sameInZig(words, "said", "1 said .");
 }
+
+test "a translated word is used in a thread, and keeps to its own machine code" {
+    const words =
+        \\struct P  x num  y num ;
+        \\union S  circle num  none ;
+        \\: k ( num -- num ) n => n to s s ;
+        \\: sq ( num -- num ) dup * ;
+        \\: area ( S -- num ) match :circle r => r sq else => drop 0 end ;
+        \\: f ( num -- num ) n => 0 to s 0 n for i => s i S.circle area + #P{ i 2 } .y + to s end s ;
+        \\: deep ( num -- num ) n => n 0 = if 0 else n 1 - deep 1 + end ;
+    ;
+    try sameInZig(words, "k f area deep", "'( 2.5 k drop 10 f drop 5000 deep drop ) thread wait 2.5 k . 2.5 k . 10 f . 5000 deep .");
+    // compiled before it was translated, and run with what the translation does not take
+    try sameInZig(
+        \\: f ( num -- num ) n => 0 to s n 3 * s + to s n 4 * s + to s n 5 * s + to s n 6 * s + to s s ;
+        \\: g ( num -- num ) n => 0 to s n 3 * s + to s n 4 * s + to s n 5 * s + to s n 6 * s + to s n 7 * s + to s n 8 * s + to s s ;
+        \\5 f .
+    , "f", "5 f . 5 g . 0.5 f . 5 g .");
+}
+
+test "errors go through translated words as values" {
+    try sameInZig(
+        \\struct P  x i64 ;
+        \\: made ( num -- P ) n => n 0 = if error.zero try end "a" "b" = if 1 . end #P{ n } ;
+        \\: a ( num -- P ) made ;
+        \\: said ( num -- str ) n => n 0 = if error.zero try end n '( >str ) call ;
+        \\: b ( num -- str ) said ;
+        \\: last ( str num -- str ) 0 = if drop "/tmp" end read-file try ;
+        \\: only ( str -- str ) read-file try ;
+        \\: written ( str -- num ) "x" swap write-file try 5 ;
+        \\: maybe ( num -- any ) dup 0 = if drop error.zero end try 1 + ;
+        \\: nothing ( num -- num ) dup 5 = if end ;
+    , "a b last only written maybe nothing",
+        \\3 a . 0 a . 3 b . 0 b . "/nonexistent/x" 1 last . "/nonexistent/x" only . "/nonexistent/x" written .
+        \\5 maybe . 0 maybe . 3 nothing . 5 nothing .
+    );
+}
+
+test "translated words answer as the interpreter does at the edges" {
+    try sameInZig(
+        \\: dropped ( -- num ) <map> to m m 1 2 assoc drop m length ;
+        \\: both ( -- num ) <map> to m m 1 2 assoc length m length + ;
+        \\: fused ( Vec bool -- num ) if drop 5 iota end '( 2 * ) map sum ;
+        \\: none ( num bool -- num ) if drop 5 end iota '( 0.5 * ) map sum ;
+        \\: inverted ( num num -- num ) gcd not ;
+        \\: bits ( num num -- num ) n m => n m and n m or n not + + ;
+        \\: loose ( any any -- any ) and ;
+        \\: same ( num f64 -- bool ) = ;
+        \\: under ( num f64 -- bool ) < ;
+        \\: over? ( f64 num -- bool ) < ;
+        \\: at ( {num num} num -- num ) get ;
+    , "dropped both fused none inverted bits loose same under over? at",
+        \\dropped . both . [ 1 2 ] true fused . [ 1 2 ] false fused . 0 false none . 0 true none .
+        \\6 4 inverted . 6 3 bits . 6 3 loose . true false loose .
+        \\9007199254740993 9007199254740992.0 same . 3 3.0 same . 9007199254740995 9007199254740996.0 under .
+        \\3 3.5 under . 9007199254740996.0 9007199254740997 over? . 3.5 3 over? .
+        \\{ 1 2 } 1 at . { 1 2.5 } 1 at . { "a" 1 1 3 } 1 at .
+    );
+    // what looks at the whole stack would find another stack
+    try expectErr(error.Failed, ": d ( num -- num ) depth 1 = if 1 + end ; : f ( num num -- num ) + d ; to-zig!: f");
+}
+
+test "a translated word leaves its callers pure and compiled" {
+    try sameInZig(": sq ( num -- num ) dup * ; pure", "sq", ": f ( num -- num ) sq 1 + ; pure 3 f .");
+    // a word called by one already translated can be translated after it
+    try sameInZig(": g ( num -- num ) 3 + ; : f ( num -- num ) g 2 * ;", "f g", "3 f . 3 g . : g ( num -- num ) 5 + ; 3 f .");
+    // two builds of the same code at once
+    try sameInZig("in: a : f ( num -- num ) 41 + ; in: b : f ( num -- num ) 41 + ; in: user", "", "zig-later: a/f zig-later: b/f zig-wait 1 a/f . 1 b/f .");
+}
+
+test "to-zig: builds nothing while a source is only read" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    vm.io = testing.io;
+    try root.loadPrelude(&vm);
+    vm.dry = true;
+    try evalWhole(&vm, ": f ( num -- num ) 77 + ; to-zig!: f");
+    try testing.expect(vm.lookup("f").?.gear == null);
+    try testing.expectError(error.UnknownWord, evalWhole(&vm, "to-zig: nothing"));
+}

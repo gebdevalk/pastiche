@@ -9,6 +9,7 @@ const root = @import("root.zig");
 const prims = @import("prims.zig");
 const records = @import("record.zig");
 const arrays = @import("arrays.zig");
+const gear = @import("gear.zig");
 const Heap = @import("heap.zig").Heap;
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -30,6 +31,8 @@ const Copier = struct {
     /// the VM words are copied from; null for a message, which carries none
     from: ?*Vm = null,
     seen: std.AutoHashMapUnmanaged(usize, *anyopaque) = .empty,
+    /// the words copied whose translation is still to be
+    geared: std.ArrayList([2]*Word) = .empty,
 
     fn known(c: *Copier, comptime T: type, p: *const anyopaque) ?*T {
         const q = c.seen.get(@intFromPtr(p)) orelse return null;
@@ -40,7 +43,7 @@ const Copier = struct {
         try c.seen.put(gpa, @intFromPtr(p), q);
     }
 
-    fn name(c: *Copier, s: []const u8) Error![]const u8 {
+    pub fn name(c: *Copier, s: []const u8) Error![]const u8 {
         return if (c.to) |v| v.intern(s) else c.a.dupe(u8, s);
     }
 
@@ -50,7 +53,7 @@ const Copier = struct {
         return out;
     }
 
-    fn value(c: *Copier, v: Value) Error!Value {
+    pub fn value(c: *Copier, v: Value) Error!Value {
         if (!vm_mod.descend()) return error.TooDeep;
         defer vm_mod.ascend();
         return switch (v) {
@@ -115,7 +118,7 @@ const Copier = struct {
         };
     }
 
-    fn recordType(c: *Copier, t: *const records.Type) Error!*const records.Type {
+    pub fn recordType(c: *Copier, t: *const records.Type) Error!*const records.Type {
         if (c.known(records.Type, t)) |p| return p;
         // one the receiver already declares the same way is that one
         if (c.to) |v| if (v.structs.get(t.name)) |have| {
@@ -157,7 +160,7 @@ const Copier = struct {
         return out;
     }
 
-    fn match(c: *Copier, m: *const vm_mod.Match) Error!*vm_mod.Match {
+    pub fn match(c: *Copier, m: *const vm_mod.Match) Error!*vm_mod.Match {
         const arms = try c.a.dupe(vm_mod.Match.Arm, m.arms);
         // variants are compared as interned in the thread that runs them
         for (arms) |*arm| arm.name = (try c.value(.{ .kw = arm.name })).kw;
@@ -167,7 +170,7 @@ const Copier = struct {
     }
 
     /// The new thread's word for `w`: its own where it has the same one, else a copy.
-    fn word(c: *Copier, w: *const Word) Error!*Word {
+    pub fn word(c: *Copier, w: *const Word) Error!*Word {
         if (c.known(Word, w)) |p| return p;
         const from = c.from.?;
         const to = c.to.?;
@@ -202,6 +205,7 @@ const Copier = struct {
             .code => |x| .{ .code = try c.code(x) },
             .closure => |q| .{ .closure = try c.closure(q) },
         };
+        if (w.gear != null) try c.geared.append(to.a, .{ @constCast(w), out });
         return out;
     }
 };
@@ -315,7 +319,6 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
     vm.search = from.search;
     for (from.foreign.items) |f| try vm.foreign.append(vm.a, f);
     for (from.natives.items) |f| try vm.natives.append(vm.a, f);
-    for (from.gears.items) |g| try vm.gears.append(vm.a, g);
     vm.bundle = from.bundle;
 
     var c: Copier = .{ .a = vm.a, .to = vm, .from = from };
@@ -326,6 +329,8 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
         try vm.structs.put(vm.a, copy.name, copy);
     }
     t.body = try c.closure(q);
+    // once every word is there, as they name one another; this may bring in more
+    while (c.geared.pop()) |pair| pair[1].gear = try gear.copy(&c, pair[0], pair[1]);
 }
 
 fn run(t: *Thread) void {

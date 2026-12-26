@@ -115,7 +115,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `freeze` | `( buf -- array )` | a copy that cannot |
 | `gc` | `( -- )` | free what nothing can reach any more |
 | `gcd` | `( a b -- g )` | greatest common divisor |
-| `gear-call` | `( ... n -- x )` | run the Zig a word was translated into |
 | `get` | `( coll key -- x )` | at a position, under a key or in a field; an error if nothing |
 | `has?` | `( coll x -- ? )` | a member of a vector, set or array, a key of a map, a part of a string |
 | `help` | `( -- )` | `help name` shows what a word does |

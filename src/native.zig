@@ -54,7 +54,7 @@ pub fn load(vm: *Vm, name: []const u8, file: basics.Source) Error!void {
 }
 
 /// the carried library as a file that exists only in memory
-fn inMemory(vm: *Vm, name: []const u8, bytes: []const u8) Error![:0]const u8 {
+pub fn inMemory(vm: *Vm, name: []const u8, bytes: []const u8) Error![:0]const u8 {
     const fd = std.c.memfd_create("pastiche", 0);
     if (fd < 0) return refuse(vm, "use: {s}: cannot hold its library", .{name});
     var rest = bytes;
