@@ -605,6 +605,10 @@ pub const Vm = struct {
     tail: @import("strings.zig").Tail = .{},
     /// strings as native code holds them, still to be given out (jit.zig)
     heads: []jit.Head = &.{},
+    /// the same for unions, and the struct and union types it has met
+    carried: []jit.Carried = &.{},
+    known: [jit.max_known]jit.Known = undefined,
+    nknown: usize = 0,
     /// those a block now running has written in it
     jit_kept: []const *const jit.Head = &.{},
     /// how deep translated code and what it calls are on the machine stack

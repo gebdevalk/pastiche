@@ -62,9 +62,10 @@ const first_object = 128;
 /// What a slot holds: a whole number, a flag, a decimal, a ratio or the address of a
 /// string's `Head`. A ratio is its
 /// numerator in the low 32 bits and its denominator in the high ones; one with a larger
-/// part is left to the interpreter. The last three are maps, by what all their values
-/// are: whole numbers, decimals or strings.
-const Ty = enum(u3) {
+/// part is left to the interpreter. The next three are maps, by what all their values
+/// are: whole numbers, decimals or strings. From `first_record` up it is the address of a
+/// struct or a union, of the type with that number in `Vm.known`.
+pub const Ty = enum(u5) {
     num,
     flag,
     float,
@@ -73,7 +74,16 @@ const Ty = enum(u3) {
     nums,
     decimals,
     texts,
+    _,
 
+    fn record(ty: Ty) ?usize {
+        const n: usize = @intFromEnum(ty);
+        return if (n >= first_record) n - first_record else null;
+    }
+    /// may what it stands for hold on to something on the heap?
+    fn onHeap(ty: Ty) bool {
+        return ty == .str or @intFromEnum(ty) > @intFromEnum(Ty.str);
+    }
     /// what a map of this kind holds
     fn holds(ty: Ty) ?Ty {
         return switch (ty) {
@@ -97,8 +107,145 @@ const Ty = enum(u3) {
     }
 };
 /// The kinds of some slots, so many bits to each.
-const Kinds = u192;
-const kind_bits = 3;
+const Kinds = u320;
+const kind_bits = 5;
+
+const first_record = 8;
+
+/// A type compiled code has met. `seen` is what a field or a variant whose kind says too
+/// little (`num`, `any`, `Map`) held the first time: code is made for that, and looks
+/// whether it is so.
+pub const Known = struct { type: *const records.Type, seen: [max_fields]?Ty = @splat(null) };
+const max_fields = 16;
+pub const max_known = 24;
+
+/// Where in a `Value` its parts are, which Zig does not promise. Null when they are not
+/// where compiled code could get at them.
+const Layout = struct {
+    /// the value itself, and the byte that says of what kind it is
+    at: u7,
+    tag: u7,
+
+    fn of() ?Layout {
+        const Found = struct {
+            threadlocal var known: ??Layout = null;
+        };
+        if (Found.known) |x| return x;
+        Found.known = find();
+        return Found.known.?;
+    }
+    fn blank(v: Value) [@sizeOf(Value)]u8 {
+        var x: Value = undefined;
+        @memset(std.mem.asBytes(&x), 0);
+        x = v;
+        return std.mem.toBytes(x);
+    }
+    fn find() ?Layout {
+        const some = "text";
+        const samples = [_]Value{ .{ .int = 0 }, .{ .float = 0 }, .{ .boolean = false }, .{ .str = some }, .{ .map = @ptrCast(&some) }, .{ .record = @ptrCast(&some) } };
+        var at: ?usize = null;
+        for (&samples) |*x| {
+            const here = switch (x.*) {
+                inline .int, .float, .boolean, .str, .map, .record => |*y| @intFromPtr(y) - @intFromPtr(x),
+                else => unreachable,
+            };
+            if (at != null and at.? != here) return null;
+            at = here;
+        }
+        // a string's address comes before its length, as in `Head`
+        const text = blank(.{ .str = some });
+        const head: Head = .{ .ptr = some.ptr, .len = some.len };
+        if (!std.mem.eql(u8, text[at.?..][0..@sizeOf(Head)], std.mem.asBytes(&head))) return null;
+        const tag = for (0..@sizeOf(Value)) |i| {
+            if (i >= at.? and i < at.? + 16) continue;
+            for (&samples) |x| {
+                if (blank(x)[i] != @intFromEnum(std.meta.activeTag(x))) break;
+            } else break i;
+        } else return null;
+        return .{ .at = std.math.cast(u7, at.?) orelse return null, .tag = std.math.cast(u7, tag) orelse return null };
+    }
+};
+
+/// The kind for values of type `t`, if there is one or room for one more.
+fn recordTy(vm: *Vm, t: *const records.Type) ?Ty {
+    for (vm.known[0..vm.nknown], first_record..) |k, i| if (k.type == t) return @enumFromInt(i);
+    if (vm.nknown == max_known or t.fields.len > max_fields or Layout.of() == null) return null;
+    vm.known[vm.nknown] = .{ .type = t };
+    vm.nknown += 1;
+    return @enumFromInt(first_record + vm.nknown - 1);
+}
+
+/// What compiled code takes field or variant `i` to hold; null for what it does not hold.
+fn fieldTy(vm: *Vm, ty: Ty, i: usize) ?Ty {
+    const known = &vm.known[ty.record().?];
+    const t = known.type;
+    return switch (t.kinds[i]) {
+        .num, .any => known.seen[i] orelse .num,
+        .map => known.seen[i] orelse .nums,
+        .bool => .flag,
+        .str => .str,
+        .f32, .f64 => .float,
+        .r64, .r128 => .ratio,
+        .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64 => .num,
+        .record => recordTy(vm, t.of[i] orelse t),
+        else => null,
+    };
+}
+
+/// Note what the fields hold whose kinds say too little, and those of what is in them.
+fn learn(vm: *Vm, ty: Ty, r: *const records.Record, deep: u32) void {
+    const known = &vm.known[ty.record().?];
+    const t = known.type;
+    if (deep == 6) return;
+    for (r.values, if (t.is_union) r.tag else 0..) |v, i| {
+        switch (t.kinds[i]) {
+            .num, .any, .map => {
+                if (known.seen[i] != null) continue;
+                known.seen[i] = tyAlone(vm, v);
+            },
+            .record => {},
+            else => continue,
+        }
+        if (v == .record) learn(vm, recordTy(vm, v.record.type) orelse continue, v.record, deep + 1);
+    }
+}
+
+/// Is a value of this type one that compiled code can take apart? Of a union that is what
+/// this one carries.
+fn admits(vm: *Vm, ty: Ty, r: *const records.Record) bool {
+    const known = &vm.known[ty.record().?];
+    const t = known.type;
+    if (r.type != t) return false;
+    for (r.values, if (t.is_union) r.tag else 0..) |v, i| switch (t.kinds[i]) {
+        .num, .any, .map => {
+            const has = tyAlone(vm, v) orelse return false;
+            if (known.seen[i] == null) learn(vm, ty, r, 0);
+            if (known.seen[i] != has) return false;
+        },
+        .record => {
+            if (v.record.type != (t.of[i] orelse t)) return false;
+            learn(vm, recordTy(vm, v.record.type) orelse continue, v.record, 1);
+        },
+        .r128 => if (tyOf(v) == null) return false,
+        // a struct may have one as long as nothing reads it, which is known beforehand
+        else => if (t.is_union and fieldTy(vm, ty, i) == null) return false,
+    };
+    return true;
+}
+
+/// A union with what it carries, in one piece: given out from blocks of many.
+pub const Carried = struct { record: records.Record, value: Value };
+
+fn newCarried(vm: *Vm) vm_mod.Error!*Carried {
+    if (vm.carried.len == 0) {
+        try vm.maybeCollect();
+        vm.carried = try vm.a.alloc(Carried, 16);
+        @memset(std.mem.sliceAsBytes(vm.carried), 0);
+    }
+    const x = &vm.carried[0];
+    vm.carried = vm.carried[1..];
+    return x;
+}
 
 /// Where a string is and how long, in a block the collector knows: a slot has room for
 /// one address only. Given out from blocks of many.
@@ -120,11 +267,11 @@ fn textOf(x: i64) []const u8 {
 }
 
 fn tyAt(k: Kinds, i: usize) Ty {
-    return @enumFromInt(@as(u3, @truncate(k >> @intCast(kind_bits * i))));
+    return @enumFromInt(@as(u5, @truncate(k >> @intCast(kind_bits * i))));
 }
 fn with(k: Kinds, i: usize, t: Ty) Kinds {
     const at: std.math.Log2Int(Kinds) = @intCast(kind_bits * i);
-    return (k & ~(@as(Kinds, 7) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
+    return (k & ~(@as(Kinds, 31) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
 }
 /// The bits of the first `n` slots.
 fn lowest(n: usize) Kinds {
@@ -140,7 +287,7 @@ fn tyOf(v: Value) ?Ty {
     };
 }
 /// The same, for a value on its own: a vector is not walked for its strings.
-fn tyAlone(v: Value) ?Ty {
+fn tyAlone(vm: *Vm, v: Value) ?Ty {
     return switch (v) {
         .str => .str,
         .map => |m| switch (m.marks >> 8) {
@@ -149,8 +296,18 @@ fn tyAlone(v: Value) ?Ty {
             8 => .texts,
             else => null,
         },
+        .record => |r| recordTy(vm, r.type),
         else => tyOf(v),
     };
+}
+/// The same, for what a word is given: not a struct or union it could not take apart.
+fn tyGiven(vm: *Vm, v: Value) ?Ty {
+    const ty = tyAlone(vm, v) orelse return null;
+    return if (v == .record and !admits(vm, ty, v.record)) null else ty;
+}
+/// The same, for an item of a vector.
+fn tyItem(vm: *Vm, v: Value) ?Ty {
+    return if (v == .record) tyGiven(vm, v) else tyOf(v);
 }
 /// A ratio in one word, if both its parts are small enough.
 fn pack(r: rational.Rat) ?i64 {
@@ -245,15 +402,15 @@ const Given = struct {
     task: bool,
 
     /// Null when one of them is something native code does not hold.
-    fn of(vm: *const Vm, nin: u32) ?Given {
+    fn of(vm: *Vm, nin: u32) ?Given {
         var g: Given = .{ .task = vm.running != null };
         const items = vm.stack.items;
         if (items.len < nin) return null;
         for (items[items.len - nin ..], 0..) |v, i| switch (v) {
-            .int, .boolean, .float, .rat, .str, .map => g.in = with(g.in, i, tyAlone(v) orelse return null),
+            .int, .boolean, .float, .rat, .str, .map, .record => g.in = with(g.in, i, tyGiven(vm, v) orelse return null),
             .vec => |x| {
                 g.vecs |= @as(u64, 1) << @intCast(i);
-                if (x.len != 0) g.vec_flags = with(g.vec_flags, i, tyOf(x.get(0)) orelse return null);
+                if (x.len != 0) g.vec_flags = with(g.vec_flags, i, tyItem(vm, x.get(0)) orelse return null);
                 g.nvec += 1;
             },
             .array, .buffer => |x| {
@@ -263,7 +420,7 @@ const Given = struct {
             },
             .box => |box| {
                 g.boxes |= @as(u64, 1) << @intCast(i);
-                g.cells = with(g.cells, g.ncells, tyAlone(box.*) orelse return null);
+                g.cells = with(g.cells, g.ncells, tyGiven(vm, box.*) orelse return null);
                 g.ncells += 1;
             },
             else => return null,
@@ -274,7 +431,7 @@ const Given = struct {
 
 /// The kinds of up to seven arguments in one word, a byte to each, and the task: equal
 /// when `Given` is. 0 when there are more, or one that native code does not hold.
-inline fn brief(vm: *const Vm, nin: u32) u64 {
+inline fn brief(vm: *Vm, nin: u32) u64 {
     if (nin > 7) return 0;
     var x: u64 = if (vm.running != null) 3 else 2;
     const items = vm.stack.items;
@@ -285,7 +442,7 @@ inline fn brief(vm: *const Vm, nin: u32) u64 {
             .float => 3,
             .str => 4,
             .rat => 5,
-            .map => if (tyAlone(v)) |ty| @as(u8, 7) + @intFromEnum(ty) else 6,
+            .map, .record => if (tyGiven(vm, v)) |ty| @as(u8, 7) + @intFromEnum(ty) else 6,
             .array, .buffer => |a| 0x80 | memCode(a.elem, v == .buffer),
             // what these hold is looked at with more care
             .vec, .box => return 0,
@@ -525,7 +682,7 @@ fn enter(vm: *Vm, w: *Word, unit: *Unit) ?Ran {
             if (v != .vec) return null;
             const holds = tyAt(g.vec_flags, i);
             var found = holds;
-            const items = (unpack(arena.allocator(), v.vec, &found) catch return .no) orelse return null;
+            const items = (unpack(vm, arena.allocator(), v.vec, &found) catch return .no) orelse return null;
             if (found != holds) return null;
             slots[i] = 0;
             slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(items.ptr));
@@ -616,7 +773,8 @@ fn rawAlone(vm: *Vm, v: Value, ty: Ty) ?i64 {
     switch (v) {
         .str => |s| return if (ty == .str) headOf(vm, s) catch null else null,
         // an empty one is of every kind
-        .map => |m| return if (tyAlone(v) == ty or m.marks >> 8 == 0 and ty.holds() != null) @bitCast(@intFromPtr(m)) else null,
+        .map => |m| return if (tyAlone(vm, v) == ty or m.marks >> 8 == 0 and ty.holds() != null) @bitCast(@intFromPtr(m)) else null,
+        .record => |x| return if (ty.record() != null and admits(vm, ty, x)) @bitCast(@intFromPtr(x)) else null,
         else => return raw(v, ty),
     }
 }
@@ -625,6 +783,7 @@ fn value(x: i64, ty: Ty) Value {
     return switch (ty) {
         .str => .{ .str = textOf(x) },
         .nums, .decimals, .texts => .{ .map = mapAt(x) },
+        _ => .{ .record = recordAt(x) },
         .num => .{ .int = x },
         .flag => .{ .boolean = x != 0 },
         .float => .{ .float = @bitCast(x) },
@@ -700,7 +859,7 @@ fn mapAt(x: i64) *const Map {
 /// from `s` on, and what it leaves goes to the first. `how` says of what kind the keys and
 /// the values are.
 const Maps = struct {
-    const How = packed struct(u32) { key: Ty, value: Ty, len: u26 = 0 };
+    const How = packed struct(u32) { key: Ty, value: Ty, len: u22 = 0 };
 
     /// from keys and values in turn, `len` of them
     fn make(s: [*]i64, how: How, vm: *Vm) callconv(.c) u64 {
@@ -794,6 +953,46 @@ const Maps = struct {
         var m: Map = .empty;
         for (t.entries[0..t.count]) |e| m = m.put(vm.a, value(e.key, how.key), value(e.value, how.value)) catch return 1;
         return leaveMap(s, m, vm);
+    }
+};
+
+fn recordAt(x: i64) *const records.Record {
+    return @ptrFromInt(@as(usize, @bitCast(x)));
+}
+
+/// Work on structs and unions, as with `Maps`.
+const Records = struct {
+    /// What `s` holds becomes the variant `of` stands for. That it may is known.
+    fn wrap(s: [*]i64, of: *const records.Record, ty: u64, vm: *Vm) callconv(.c) u64 {
+        const x = newCarried(vm) catch return 1;
+        x.value = value(s[0], @enumFromInt(ty));
+        x.record = .{ .type = of.type, .values = @as(*const [1]Value, &x.value), .tag = of.tag };
+        s[0] = @bitCast(@intFromPtr(&x.record));
+        return 0;
+    }
+    /// A struct of the fields in `s`, their kinds one after the other in `kinds`.
+    fn build(s: [*]i64, t: *const records.Type, kinds: u64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const values = vm.a.alloc(Value, t.fields.len) catch return 1;
+        for (values, 0..) |*v, i| v.* = value(s[i], tyAt(kinds, i));
+        const x = vm.a.create(records.Record) catch return 1;
+        x.* = .{ .type = t, .values = values };
+        s[0] = @bitCast(@intFromPtr(x));
+        return 0;
+    }
+    /// The value at the address in `s`, if it is of this kind.
+    fn unwrap(s: [*]i64, _: ?*const anyopaque, ty: u64, vm: *Vm) callconv(.c) u64 {
+        const v: *const Value = @ptrFromInt(@as(usize, @bitCast(s[0])));
+        s[0] = rawAlone(vm, v.*, @enumFromInt(ty)) orelse return 1;
+        return 0;
+    }
+    fn same(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
+        out.* = @intFromBool(vm_mod.valuesEqual(.{ .record = recordAt(x) }, .{ .record = recordAt(y) }));
+        return 0;
+    }
+    fn sameMap(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
+        out.* = @intFromBool(vm_mod.valuesEqual(.{ .map = mapAt(x) }, .{ .map = mapAt(y) }));
+        return 0;
     }
 };
 
@@ -921,13 +1120,13 @@ const Each = struct {
 };
 
 /// The items of a vector as native code holds them, all of one kind.
-fn unpack(a: std.mem.Allocator, v: *const vm_mod.Vec, ty: *Ty) Failed!?[]i64 {
+fn unpack(vm: *Vm, a: std.mem.Allocator, v: *const vm_mod.Vec, ty: *Ty) Failed!?[]i64 {
     if (v.len > max_items) return null;
     const out = try a.alloc(i64, v.len);
     for (out, 0..) |*x, i| {
         const item = v.get(i);
-        if (i == 0) ty.* = tyOf(item) orelse return null;
-        x.* = raw(item, ty.*) orelse return null;
+        if (i == 0) ty.* = tyItem(vm, item) orelse return null;
+        x.* = (if (item == .record) rawAlone(vm, item, ty.*) else raw(item, ty.*)) orelse return null;
     }
     return out;
 }
@@ -966,11 +1165,11 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
         .map, .filter => {
             if (top[0] != .vec) return false;
             var ty: Ty = .num;
-            const in = try unpack(a, top[0].vec, &ty) orelse return false;
+            const in = try unpack(vm, a, top[0].vec, &ty) orelse return false;
             const each = try Each.init(vm, top[1], 1, with(0, 0, ty), in.len) orelse return false;
             if (kind == .filter and each.ty() != .flag) return false;
             // strings made on the way are held by this alone
-            const out = try (if (each.ty() == .str or each.ty().holds() != null) vm.a else a).alloc(Value, in.len);
+            const out = try (if (each.ty().onHeap()) vm.a else a).alloc(Value, in.len);
             var n: usize = 0;
             for (in, 0..) |x, i| {
                 if (late(vm, i)) return false;
@@ -989,7 +1188,7 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
         .fold => {
             if (top[0] != .vec) return false;
             var ty: Ty = .num;
-            const in = try unpack(a, top[0].vec, &ty) orelse return false;
+            const in = try unpack(vm, a, top[0].vec, &ty) orelse return false;
             var start = tyOf(top[1]) orelse return false;
             var acc = raw(top[1], start).?;
             const whole = acc;
@@ -1062,7 +1261,7 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     var args: [max_taken]i64 = undefined;
     var in: Kinds = 0;
     for (stack.items[base..], 0..) |v, i| {
-        const ty = tyAlone(v) orelse return false;
+        const ty = tyGiven(vm, v) orelse return false;
         args[i] = rawAlone(vm, v, ty) orelse return false;
         in = with(in, i, ty);
     }
@@ -1096,7 +1295,7 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
             root.local_box[i] = @intCast(k + 1);
             held[k] = v.box;
             v = v.box.*;
-            const ty = tyAlone(v) orelse return false;
+            const ty = tyGiven(vm, v) orelse return false;
             root.cell_flags = with(root.cell_flags, k, ty);
             cells[k] = rawAlone(vm, v, ty) orelse return false;
             root.ncells += 1;
@@ -1105,7 +1304,7 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
             // not given a value yet, or left over from a loop that is done
             .nil => {},
             else => {
-                const ty = tyAlone(v) orelse return false;
+                const ty = tyGiven(vm, v) orelse return false;
                 values[i] = rawAlone(vm, v, ty) orelse return false;
                 root.local_set |= bit;
                 root.local_flags = with(root.local_flags, i, ty);
@@ -1507,7 +1706,8 @@ const Compiler = struct {
             const flag = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .bool else false;
             const text = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .str else i + 1 == effect.out and c.leavesText(w.impl.code, 0);
             const mapped = if (w.sig) |s| s.out[i] == .map or s.out[i] == .kind and s.out[i].kind == .map else false;
-            likely = with(likely, i, if (mapped) c.maps.value.mapOf().? else if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
+            const of: ?Ty = if (w.sig) |s| (if (s.out[i] == .record) recordTy(c.vm, s.out[i].record) else null) else if (i + 1 == effect.out) c.leavesVariant(w.impl.code) else null;
+            likely = with(likely, i, if (of) |ty| ty else if (mapped) c.maps.value.mapOf().? else if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
         }
         try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out, .out = likely });
         return c.jobs.items.len - 1;
@@ -1812,7 +2012,9 @@ const Compiler = struct {
                 }
                 // a whole number and a decimal are compared exactly, which is left to the
                 // interpreter; a number and a flag are never equal, and have no order
-                if (x.ty != y.ty or (p == .lt and x.ty == .flag) or x.ty.holds() != null) return error.No;
+                if (x.ty != y.ty or (p == .lt and !x.ty.number() and x.ty != .str)) return error.No;
+                if (x.ty.holds() != null) return c.callText(&Records.sameMap, x, .{ .slot = y.d }, try push(b, .flag));
+                if (x.ty.record() != null) return c.callText(&Records.same, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .str) return c.callText(if (p == .eq) &Text.same else &Text.less, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .float) {
                     try c.float(x, 0);
@@ -2258,10 +2460,183 @@ const Compiler = struct {
         try c.callMaps(if (t != null) in_table else in_map, d, .{ .key = key.ty, .value = holds });
     }
 
-    /// What is left of tables when a body ends, as the maps they stand for.
+    // ---- structs and unions as values ----
+
+    /// The variant the word makes, if that is all it does.
+    fn variantOf(c: *Compiler, w: *const Word) ?*const records.Record {
+        if (w.impl != .code) return null;
+        const ops = w.impl.code.ops;
+        if (ops.len != 2 or ops[0] != .push or ops[0].push != .record or ops[1] != .call) return null;
+        const of = ops[0].push.record;
+        return if (of.type.is_union and ops[1].call == c.vm.kernel.words.get("variant")) of else null;
+    }
+    fn leavesVariant(c: *Compiler, code: *const Code) ?Ty {
+        if (code.ops.len == 0) return null;
+        const last_op = code.ops[code.ops.len - 1];
+        if (last_op != .call) return null;
+        return recordTy(c.vm, (c.variantOf(last_op.call) orelse return null).type);
+    }
+
+    /// Call one of `Records` on the slots from `d` on.
+    fn callRecords(c: *Compiler, f: anytype, d: u32, about: usize, kinds: u64) Failed!void {
+        try c.site(.store);
+        try c.bytes(&.{ 0x48, 0x8d, 0xbb }); // lea rdi, [rbx+d]
+        try c.imm32(@as(i64, d) * 8);
+        try c.bytes(&.{ 0x48, 0xbe }); // mov rsi, about
+        try c.word(about);
+        try c.bytes(&.{ 0x48, 0xba }); // mov rdx, kinds
+        try c.word(kinds);
+        try c.bytes(&.{ 0x48, 0xb9 }); // mov rcx, vm
+        try c.word(@intFromPtr(c.vm));
+        try c.callZig(@intFromPtr(f));
+    }
+
+    fn makeVariant(c: *Compiler, b: *Body, of: *const records.Record) Failed!void {
+        const t = of.type;
+        const ty = recordTy(c.vm, t) orelse return error.No;
+        if (t.kinds[of.tag] == .none) {
+            try c.constant(@bitCast(@intFromPtr(of)));
+            return c.store(try push(b, ty));
+        }
+        const depth = b.now.?.depth;
+        if (depth == 0) return error.No;
+        try c.made(b, depth - 1);
+        const x = try popValue(b);
+        try c.load(x.d);
+        try c.checkField(t, of.tag, x.ty);
+        const seen = &c.vm.known[ty.record().?].seen[of.tag];
+        if (seen.* == null) seen.* = x.ty;
+        try c.callRecords(&Records.wrap, x.d, @intFromPtr(of), @intFromEnum(x.ty));
+        _ = try push(b, ty);
+    }
+
+    /// May field or variant `i` hold what is in rax, of kind `ty`?
+    fn checkField(c: *Compiler, t: *const records.Type, i: usize, ty: Ty) Failed!void {
+        switch (t.kinds[i]) {
+            .map => if (ty.holds() == null) return error.No,
+            .record => {
+                const n = ty.record() orelse return error.No;
+                if (c.vm.known[n].type != (t.of[i] orelse t)) return error.No;
+            },
+            else => |k| try c.check(k, ty),
+        }
+    }
+
+    /// A struct in slot `i` that was not built yet is.
+    fn made(c: *Compiler, b: *Body, i: u32) Failed!void {
+        const s = &b.now.?;
+        const x = c.built(s.boxes[i]) orelse return;
+        const ty = recordTy(c.vm, x.type) orelse return error.No;
+        const from = s.depth;
+        const n: u32 = @intCast(x.fields.len);
+        if (from + n > max_slots or n > 12) return error.No;
+        b.max = @max(b.max, from + n);
+        var kinds: u64 = 0;
+        for (x.fields, 0..) |f, k| {
+            const seen = &c.vm.known[ty.record().?].seen[k];
+            if (seen.* == null) seen.* = f.ty;
+            kinds |= @as(u64, @intFromEnum(f.ty)) << @intCast(kind_bits * k);
+            try c.loadLocal(f.local);
+            try c.store(from + @as(u32, @intCast(k)));
+        }
+        if (n == 0) b.max = @max(b.max, from + 1);
+        try c.callRecords(&Records.build, from, @intFromPtr(x.type), kinds);
+        try c.load(from);
+        try c.store(i);
+        s.boxes[i] = 0;
+        s.kinds = with(s.kinds, i, ty);
+    }
+
+    /// Field or variant `i` of the value whose address is in rax goes to slot `d`, taken to
+    /// be of kind `ty`; if it is not, that is for the interpreter.
+    fn takeOut(c: *Compiler, t: *const records.Type, i: usize, ty: Ty, d: u32) Failed!void {
+        const l = Layout.of().?;
+        try c.bytes(&.{ 0x48, 0x8b, 0x48, @offsetOf(records.Record, "values") }); // mov rcx, [rax+values]
+        const at = if (t.is_union) 0 else i;
+        try c.bytes(&.{ 0x48, 0x8d, 0x89 }); // lea rcx, [rcx+at]
+        try c.imm32(@intCast(at * @sizeOf(Value)));
+        const tag: ?std.meta.Tag(Value) = switch (ty) {
+            .num => .int,
+            .float => .float,
+            .flag => .boolean,
+            .str => .str,
+            .ratio, .nums, .decimals, .texts => {
+                try c.bytes(&.{ 0x48, 0x89, 0xc8 }); // mov rax, rcx
+                try c.store(d);
+                return c.callRecords(&Records.unwrap, d, 0, @intFromEnum(ty));
+            },
+            _ => .record,
+        };
+        // most kinds say all there is to know
+        if (t.kinds[i] == .num or t.kinds[i] == .any) {
+            try c.bytes(&.{ 0x80, 0x79, l.tag, @intFromEnum(tag.?) }); // cmp byte [rcx+tag], tag
+            try c.bail(&.{ 0x0f, 0x85 }); // jne
+        }
+        try c.bytes(switch (ty) {
+            .flag => &.{ 0x0f, 0xb6, 0x41, l.at }, // movzx eax, byte [rcx+at]
+            .str => &.{ 0x48, 0x8d, 0x41, l.at }, // lea rax, [rcx+at]: laid out as a `Head`
+            else => &.{ 0x48, 0x8b, 0x41, l.at }, // mov rax, [rcx+at]
+        });
+        if (ty.record()) |n| {
+            try c.bytes(&.{ 0x48, 0xba }); // mov rdx, type
+            try c.word(@intFromPtr(c.vm.known[n].type));
+            try c.bytes(&.{ 0x48, 0x39, 0x50, @offsetOf(records.Record, "type") }); // cmp [rax+type], rdx
+            try c.bail(&.{ 0x0f, 0x85 });
+        }
+        try c.store(d);
+    }
+
+    /// `match`: the ops of its arms start at `from`.
+    fn match(c: *Compiler, b: *Body, m: *const vm_mod.Match, from: usize) Failed!void {
+        const x = try popValue(b);
+        const t = c.vm.known[x.ty.record() orelse return error.No].type;
+        if (!t.is_union) return error.No;
+        // one that leaves out a variant, or has one too many, is an error every time
+        var named: usize = 0;
+        for (t.fields) |f| {
+            for (m.arms) |a| {
+                if (a.name.ptr == f.ptr) break;
+            } else {
+                if (m.other == null) return error.No;
+                continue;
+            }
+            named += 1;
+        }
+        if (named != m.arms.len) return error.No;
+        try c.load(x.d);
+        try c.bytes(&.{ 0x8b, 0x50, @offsetOf(records.Record, "tag") }); // mov edx, [rax+tag]
+        for (m.arms) |a| {
+            const i = t.find(a.name).?;
+            try c.bytes(&.{ 0x83, 0xfa, @intCast(i) }); // cmp edx, i
+            const before = b.now;
+            if (t.kinds[i] == .none) {
+                if (a.bound) try c.bail(&.{ 0x0f, 0x84 }) else try c.goTo(b, &.{ 0x0f, 0x84 }, from + a.at); // je
+                continue;
+            }
+            // what compiled code cannot hold is not here either
+            const ty = fieldTy(c.vm, x.ty, i) orelse {
+                try c.bail(&.{ 0x0f, 0x84 });
+                continue;
+            };
+            const next = try c.jump(&.{ 0x0f, 0x85 }); // jne
+            const d = try push(b, ty);
+            try c.takeOut(t, i, ty, d);
+            try c.goTo(b, &.{0xe9}, from + a.at);
+            b.now = before;
+            c.patch(next, c.out.items.len);
+        }
+        if (m.other) |at| {
+            _ = try again(b, x);
+            try c.goTo(b, &.{0xe9}, from + at);
+        } else try c.bail(&.{0xe9});
+        b.now = null;
+    }
+
+    /// What is left of tables and of structs when a body ends, as the values they stand for.
     fn freeze(c: *Compiler, b: *Body) Failed!void {
         const s = &b.now.?;
         for (0..s.depth) |i| {
+            try c.made(b, @intCast(i));
             const t = c.table(s.boxes[i]) orelse continue;
             const d: u32 = @intCast(i);
             try c.loadLocal(t.local);
@@ -2839,7 +3214,7 @@ const Compiler = struct {
         for (code.ops) |op| switch (op) {
             // a word that makes a box is compiled as a word, not put in place
             .call => |w| if (c.primOf(w) == .box or c.primOf(w) == null and (w.impl != .code or !c.small(w.impl.code, deep + 1))) return false,
-            .push => |v| if (tyAlone(v) == null) return false,
+            .push => |v| if (v != .str and tyOf(v) == null) return false,
             else => return false,
         };
         return true;
@@ -2864,6 +3239,18 @@ const Compiler = struct {
     fn constantOf(w: *const Word) ?[]const Value {
         if (w.impl != .closure or w.impl.closure.code.ops.len != 0) return null;
         return w.impl.closure.curried;
+    }
+
+    /// The value of a constant, which the word it is in keeps.
+    fn held(c: *Compiler, b: *Body, v: Value) Failed!void {
+        const x: usize = switch (v) {
+            .map => |m| @intFromPtr(m),
+            .record => |m| @intFromPtr(m),
+            else => return c.literal(b, v),
+        };
+        const ty = tyGiven(c.vm, v) orelse return error.No;
+        try c.constant(@bitCast(x));
+        try c.store(try push(b, ty));
     }
 
     fn literal(c: *Compiler, b: *Body, v: Value) Failed!void {
@@ -2930,7 +3317,7 @@ const Compiler = struct {
         }
         if (constantOf(w)) |values| {
             try c.depend(w);
-            for (values) |v| try c.literal(b, v);
+            for (values) |v| try c.held(b, v);
             return;
         }
         if (w.impl != .code) {
@@ -2943,10 +3330,22 @@ const Compiler = struct {
         if (c.reads(w)) |name| {
             try c.depend(w);
             const x = try pop(b);
+            if (x.box == 0) {
+                const t = c.vm.known[x.ty.record() orelse return error.No].type;
+                if (t.is_union) return error.No;
+                const i = t.find(name) orelse return error.No;
+                const ty = fieldTy(c.vm, x.ty, i) orelse return error.No;
+                try c.take(x.d);
+                return c.takeOut(t, i, ty, try push(b, ty));
+            }
             const r = c.built(x.box) orelse return error.No;
             const field = r.fields[r.type.find(name) orelse return error.No];
             try c.loadLocal(field.local);
             return c.store(try push(b, field.ty));
+        }
+        if (c.variantOf(w)) |of| {
+            try c.depend(w);
+            return c.makeVariant(b, of);
         }
         if (walker(w)) |kind| {
             try c.depend(w);
@@ -2972,8 +3371,10 @@ const Compiler = struct {
             return c.inPlace(b, w.impl.code);
         }
         const nin = (try c.arity(w)).in;
+        const depth = b.now.?.depth;
+        if (depth < nin) return error.No;
+        for (depth - nin..depth) |i| try c.made(b, @intCast(i));
         const s = b.now.?;
-        if (s.depth < nin) return error.No;
         // a box is a cell of this frame, which a word called cannot reach
         for (s.boxes[s.depth - nin .. s.depth]) |box| if (box != 0) return error.No;
         const first = s.depth - nin;
@@ -3230,7 +3631,8 @@ const Compiler = struct {
                     try c.goTo(&b, &.{0xe9}, i + 1 - x.back);
                     b.now = null;
                 },
-                .@"try", .match => {
+                .match => |m| try c.match(&b, m, i + 1),
+                .@"try" => {
                     c.hopeless = true;
                     return error.No;
                 },

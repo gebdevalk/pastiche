@@ -1,7 +1,8 @@
 Pastiche performance
 
 Date     2026-12-26
-Branch   no-to-zig: pastiche's own compiler made faster for whole numbers and maps
+Branch   no-to-zig: pastiche's own compiler made faster for whole numbers, maps
+         and unions
 Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
 The pastiche and to-zig columns of section 1 were measured again for this branch. The
@@ -48,6 +49,10 @@ startup included.
 
   Before this branch pastiche took 1100 ms for Collatz, 268 for Maps and 60 for the
   sieve.
+
+  Unions are not among the 12. A word that makes 2,000,000 small unions and takes
+  each apart with match took 464 ms before this branch and takes 113 now; to-zig
+  takes 315 and Java 53.
 
   to-zig: differs from the pastiche column in two programs: the integer loop is
   written as a word there (pastiche's is a top-level loop on a box), and fib has

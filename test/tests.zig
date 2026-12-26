@@ -2107,6 +2107,85 @@ test "maps are compiled, and not left to the interpreter" {
     try testing.expectEqualStrings("9 13 9 ", aw.written());
 }
 
+test "unions and structs run as machine code, to the same results" {
+    try sameCompiled(
+        \\union Shape  circle num square num none ;
+        \\struct Note pitch u7 dur num ;
+        \\union Event  note Note chord Vec rest num word str flag bool stop ;
+        \\: area ( Shape -- num ) match :circle r => r r * 3 * :square s => s s * :none => 0 end ;
+        \\: work ( num -- num ) n => 0 to t 0 n for i => i 3 mod 0 = if i 7 mod Shape.circle else i 5 mod Shape.square end area t + to t end t ;
+        \\200 work . 5 Shape.circle area . 1.5 Shape.square area . Shape.none area . 1/2 Shape.circle area . 5 Shape.circle area .
+        \\: len ( Event -- num ) match :note n => n .dur :chord v => v length :rest d => d :word s => s length :flag f => f if 1 else 0 end :stop => 9 end ;
+        \\#Note{ 60 4 } Event.note len . [ 1 2 3 ] Event.chord len . 7 Event.rest len . "abcd" Event.word len . Event.stop len . #Note{ 61 1/4 } Event.note len . 8 Event.rest len .
+        \\: ev ( num -- Event ) i => i 4 mod 0 = if #Note{ pitch: i dur: 2 } Event.note else i 4 mod 1 = if i Event.rest else i 4 mod 2 = if i >str Event.word else Event.stop end end end ;
+        \\: song ( num -- num ) n => 0 to t 0 n for i => t i ev match :note x => x .pitch x .dur + :rest d => d :word s => s length else => drop 100 end + to t end t ;
+        \\100 song . 0 ev . 1 ev . 2 ev . 3 ev .
+        \\: up ( Event -- Event ) match :note n => #Note{ pitch: n .pitch 1 + dur: n .dur } Event.note else => end ;
+        \\5 ev up . 4 ev up . 4 ev up 4 ev up = . 4 ev up 4 ev = .
+        \\[ 0 ev 1 ev 2 ev 3 ev ] to all  all '(up) map .
+        \\: mk ( num num -- Note ) p d => #Note{ p d } ; : sum2 ( Note -- num ) n => n .pitch n .dur + ; 60 2 mk sum2 . 60 0.5 mk sum2 . 60 2 mk .
+    );
+    try sameCompiled(
+        \\struct Pair l any r any ;
+        \\union Tree  leaf num node Pair ;
+        \\: make ( num -- Tree ) d => d 0 = if 1 Tree.leaf else #Pair{ l: d 1 - make r: d 1 - make } Tree.node end ;
+        \\: total ( Tree -- num ) match :leaf n => n :node p => p .l total p .r total + end ;
+        \\9 make total . 3 make dup = . 3 make 4 make = . 2 make .
+        \\#Pair{ 5 Tree.leaf 0.5 Tree.leaf } Tree.node total . #Pair{ 5 Tree.leaf 7 Tree.leaf } Tree.node total .
+        \\union Any  one any two any none ;
+        \\: hold ( Any -- any ) match :one x => x :two x => x :none => nil end ;
+        \\3 Any.one hold . "a" Any.one hold . 4 Any.one hold . "b" Any.two hold . nil Any.two hold . 1/3 Any.one hold . { 1 2 } Any.one hold . Any.none hold .
+        \\union Odd  small u7 big r64 deep r128 map Map flag bool f f32 self Odd list Vec ;
+        \\: o ( Odd -- any ) match :small x => x 1 + :big x => x 1/2 + :deep x => x 1/2 + :map m => m 1 get :flag f => f not :f x => x 2 * :self y => y o :list l => l length end ;
+        \\126 Odd.small o . 1/3 Odd.big o . 10000000000/3 Odd.deep o . 1/3 Odd.deep o . { 1 5 } Odd.map o . { 1 0.5 } Odd.map o . { 1 "x" } Odd.map o . { 1 7 } Odd.map o . true Odd.flag o . 0.5 Odd.f o .
+        \\126 Odd.small Odd.self Odd.self o . [ 1 2 ] Odd.list o . [ 1 2 ] Odd.list Odd.self o . 3 Odd.small o .
+        \\: wide ( num -- num ) n => 0 to t 0 n for i => t i 100 mod Odd.small Odd.self o + to t end t ; 300 wide .
+        \\: rest? ( Odd -- bool ) match :small => drop true else => drop false end ; 1 Odd.small rest? . true Odd.flag rest? .
+        \\5 Odd.small constant five : usefive ( num -- num ) n => 0 to t 0 n for i => t five o + to t end t ; 9 usefive .
+        \\{ 1 2 } constant mm : usemap ( num -- num ) n => 0 to t 0 n for i => t mm 1 get + to t end t ; 9 usemap .
+        \\5 Odd.small <box> constant b : inbox ( Box num -- ) c n => 0 n for i => i Odd.small c ! end ; b 9 inbox b @ .
+        \\: last ( num -- Odd ) n => 0 Odd.small to x 0 n for i => i 100 mod Odd.small to x end x ; 1000 last . 20000 last o .
+        \\[ 1 Odd.small 2 Odd.small 1/2 Odd.big ] '(o) map . 200 iota '(100 mod Odd.small) map '(o) map sum .
+        \\struct S a num b str c Vec ; : s ( num -- S ) n => #S{ n "q" [ n ] } ; 4 s . : sa ( S -- num ) x => x .a x .b length + ; 4 s sa . 4.5 s sa . 5 s sa .
+        \\struct T t num u num ; : t ( num -- T ) n => #T{ n 2 } ; : tt ( num -- num ) n => 0 to s 0 n for i => s i t .t + to s end s ; 50 tt . 3 t 3 t = . 3 t 4 t = . 3 t .
+        \\: same ( T T -- bool ) = ; 3 t 3 t same . 3 t 5 t same .
+        \\: bothways ( num -- str ) n => n 2 mod 0 = if n t >str else n Odd.small >str end ; 2 bothways . 3 bothways .
+        \\'( 60000 last o . 30000 wide . ) spawn '( 200 wide . 12 make total . ) spawn run-tasks
+    );
+    // these are found before anything runs
+    const u = "union U  a num b num c ; : loop ( num -- num ) n => 0 to t 0 n for i => i 5 = if U.c else i U.a end ";
+    try expectErr(error.TypeMismatch, u ++ "match :a x => x :b x => x end t + to t end t ; 9 loop");
+    try expectErr(error.TypeMismatch, u ++ "match :a x => x :c x => 1 else => drop 0 end t + to t end t ; 9 loop");
+    try expectErr(error.TypeMismatch, u ++ "match :a x => x :d => 1 else => drop 0 end t + to t end t ; 9 loop");
+    try expectErr(error.OutOfRange, "union U  a u7 ; : f ( num -- U ) n => 0 U.a to x 0 n for i => i U.a to x end x ; 200 f");
+    try expectErr(error.TypeMismatch, "union U  a str ; : f ( any -- U ) n => \"\" U.a to x 0 5 for i => n U.a to x end x ; 200 f");
+}
+
+test "a union is compiled for a word it is given to, and taken apart there" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    if (@import("builtin").cpu.arch != .x86_64 or @import("builtin").os.tag != .linux) return;
+    try evalWhole(&vm,
+        \\union Shape  circle num square num list Vec none ;
+        \\struct Pt x num y num ;
+        \\: area ( Shape -- num ) match :circle r => r r * 3 * :square s => s s * :list v => v length :none => 0 end ;
+        \\: made ( num -- Shape ) n => n 2 mod 0 = if n Shape.circle else Shape.none end ;
+        \\: pt ( num -- Pt ) n => #Pt{ n 1 } ; : sum ( Pt -- num ) p => p .x p .y + ;
+        \\2 Shape.circle area . [ 1 2 3 ] Shape.list area . 4 made area . 3 Shape.square area . 5 pt sum .
+    );
+    // one with a vector in it was left to the interpreter, without giving up on the rest
+    for ([_][]const u8{ "area", "made", "pt", "sum" }) |name| {
+        const w = vm.lookup(name).?;
+        try testing.expect(w.jit == .units and w.jit.units.nmade == 1);
+    }
+    try testing.expectEqualStrings("12 3 48 9 6 ", aw.written());
+}
+
 test "a small word is interpreted until what it calls has grown" {
     var heap: root.Heap = .{};
     defer heap.deinit();

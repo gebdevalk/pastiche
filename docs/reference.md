@@ -265,7 +265,7 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 ## Machine code
 
-On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings and maps is compiled to
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings, maps, structs and unions is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
 locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, and calls of
 words that are the same. A `for` or `while` outside any definition is compiled too. It gives
@@ -320,8 +320,13 @@ locals are, and checked as the struct checks them.
     : work ( num -- num )  n => 0 to a 0 n for i => #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;
 
 This holds inside a definition, for fields that are numbers, flags or strings. A struct that is
-returned, stored, printed or compared is built as ever, and the word that does it is
-interpreted. So is one that hands a struct to a word with names of its own.
+returned, handed to a word with names of its own or put in a union is built then, still in
+machine code, and `.field` reads it there. A word that stores or prints one is interpreted.
+
+Unions are compiled too: making one, `match`, which is a jump on the variant like a `switch` in
+Zig, and `=`. What a field or a variant of kind `num`, `any` or `Map` holds the first time says
+what the code is made for; a word given one that holds something else is interpreted for that
+call. So it is for a variant with something machine code does not hold, such as a vector.
 
 Buffers are compiled too: `get`, `set!`, `length` and `n buffer u8`, on a buffer made in the
 word or given to it, and `get` and `length` on an array. When such a word gives up, what it
