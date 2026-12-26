@@ -6,8 +6,10 @@
 //! words waiting for them. That is as fair as sampling is: a short word is seldom caught,
 //! but then for much more than it took.
 //!
-//! A word is translated once it has been charged enough and is called again and again: one
-//! that is called once would never get to run what is made. The outermost such word goes
+//! A word is translated once it has been charged enough, at the next call of it: one that
+//! is called once would never get to run what is made. What it is given there says what
+//! kinds of values the translation is for, so it needs no signature. Should it go on taking
+//! time, being given others, there is one made for those too. The outermost such word goes
 //! first, as the words it calls are part of its translation; if it cannot be done, or Zig
 //! would be slower, those get their turn.
 const std = @import("std");
@@ -27,11 +29,16 @@ const quiet = 2 * std.time.ns_per_ms;
 /// or without that when there is no such moment for so long
 const patience = 100 * std.time.ns_per_ms;
 
+/// and no more than so often, for a word that cannot be, or is given all kinds
+const max_tries = 6;
+const max_given = @import("abi").max_params;
+
 pub const Heat = struct {
     micros: u32 = 0,
-    calls: u32 = 0,
-    /// what came to nothing, or was done: not to be tried again
-    tried: ?*const Code = null,
+    calls: u16 = 0,
+    /// how often `code` was tried
+    tries: u8 = 0,
+    code: ?*const Code = null,
 };
 
 pub const Auto = struct {
@@ -40,6 +47,9 @@ pub const Auto = struct {
     /// to be translated when there is time, and since when
     want: ?*Word = null,
     since: i64 = 0,
+    /// the top of the stack where it was called
+    given: [max_given]vm_mod.Value = undefined,
+    ngiven: usize = 0,
     /// the word each body belongs to; null for one that is no word's
     owners: std.AutoHashMapUnmanaged(*const Code, ?*Word) = .empty,
 };
@@ -60,6 +70,7 @@ pub fn start(vm: *Vm) void {
 pub fn before(vm: *Vm, w: *Word) void {
     w.heat.calls +|= 1;
     if (vm.frames.items.len == 0 and vm.running == null) start(vm) else look(vm, null);
+    if (w.heat.micros >= enough) want(vm, w);
 }
 
 /// Charge whoever is running for the time that has gone by, and `w`, which has run to its
@@ -75,20 +86,12 @@ noinline fn charge(vm: *Vm, w: ?*Word, at: i64) void {
     const a = vm.auto.?;
     const micros: u32 = @intCast(std.math.clamp(@divTrunc(at - a.last, std.time.ns_per_us), 0, std.math.maxInt(u32)));
     a.last = at;
-    var found: ?*Word = null;
-    // the outermost comes first
     for (vm.frames.items) |f| {
         if (f.kind != .code and f.kind != .native) continue;
         const word = owner(vm, f.a.code) orelse continue;
-        if (word == w) continue;
-        heat(word, micros);
-        if (found == null and hot(word)) found = word;
+        if (word != w) heat(word, micros);
     }
-    if (w) |word| {
-        heat(word, micros);
-        if (found == null and hot(word)) found = word;
-    }
-    if (found) |word| want(vm, word);
+    if (w) |word| heat(word, micros);
 }
 
 fn heat(w: *Word, micros: u32) void {
@@ -96,7 +99,8 @@ fn heat(w: *Word, micros: u32) void {
 }
 
 fn hot(w: *const Word) bool {
-    return w.heat.micros >= enough and w.heat.calls > 1 and w.impl == .code and w.heat.tried != w.impl.code and !gear.current(w);
+    if (w.heat.micros < enough or w.heat.calls < 2 or w.impl != .code) return false;
+    return w.heat.code != w.impl.code or w.heat.tries < max_tries;
 }
 
 /// A loop outside any word ran as machine code, which says nothing of the words in it.
@@ -109,8 +113,15 @@ pub fn ranBlock(vm: *Vm, code: *const Code) void {
     for (code.ops) |op| if (op == .call and op.call.impl == .code) {
         op.call.heat.calls +|= 2;
         heat(op.call, micros);
-        if (hot(op.call)) want(vm, op.call);
     };
+}
+
+/// Is a word this loop calls to be translated? Then the interpreter runs the loop, to see
+/// what the word is given.
+pub fn wanted(vm: *Vm, code: *const Code) bool {
+    if (gear.busy.load(.acquire) or gear.no_zig.load(.monotonic)) return false;
+    for (code.ops) |op| if (op == .call and hot(op.call) and vm.kernel.words.get(op.call.name) != op.call) return true;
+    return false;
 }
 
 /// the word whose body `code` is
@@ -129,11 +140,25 @@ fn owner(vm: *Vm, code: *const Code) ?*Word {
     return w;
 }
 
-fn want(vm: *Vm, w: *Word) void {
+/// `w`, which is about to be called, has taken long enough.
+noinline fn want(vm: *Vm, w: *Word) void {
     const a = vm.auto.?;
-    if (gear.busy.load(.acquire) or gear.no_zig.load(.monotonic)) return;
-    if (a.want == null) a.since = a.last;
+    if (a.want != null or !hot(w) or gear.busy.load(.acquire) or gear.no_zig.load(.monotonic)) return;
+    // the library's are not translated
+    if (vm.kernel.words.get(w.name) == w) {
+        w.heat.micros = 0;
+        return;
+    }
+    // one that this is part of goes first
+    for (vm.frames.items) |f| {
+        if (f.kind != .code and f.kind != .native) continue;
+        if (owner(vm, f.a.code)) |outer| if (outer != w and hot(outer)) return;
+    }
+    a.since = a.last;
     a.want = w;
+    const stack = vm.stack.items;
+    a.ngiven = @min(stack.len, max_given);
+    @memcpy(a.given[0..a.ngiven], stack[stack.len - a.ngiven ..]);
     // a task's turn is not to be made longer
     if (vm.running == null) make(vm);
 }
@@ -151,9 +176,13 @@ noinline fn make(vm: *Vm) void {
     a.want = null;
     // defined again since, or being built
     if (!hot(w) or gear.busy.load(.acquire)) return;
-    w.heat.tried = w.impl.code;
+    if (w.heat.code != w.impl.code) w.heat.tries = 0;
+    w.heat.code = w.impl.code;
+    w.heat.tries += 1;
+    // from here on it is charged only when that does not run
+    w.heat.micros = 0;
     const token = vm.err_token;
-    gear.translateWord(vm, w.name, w, .auto) catch {
+    gear.translateWord(vm, w.name, w, .auto, a.given[0..a.ngiven]) catch {
         vm.err_token = token;
     };
     // the time that took is nobody's

@@ -1314,7 +1314,7 @@ pub const Vm = struct {
             // only read, so nothing of it runs
             if (self.dry) return;
             if (self.auto != null) auto.start(self);
-            if (!jit.block(self, code)) try self.runCode(code) else if (self.auto != null) auto.ranBlock(self, code);
+            if ((self.auto != null and auto.wanted(self, code)) or !jit.block(self, code)) try self.runCode(code) else if (self.auto != null) auto.ranBlock(self, code);
         }
     }
 

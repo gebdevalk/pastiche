@@ -151,6 +151,8 @@ pub const Gear = struct {
     source: []const u8,
     /// has it anything to stop for: a loop, or a word of the interpreter's?
     stops: bool,
+    /// the translation for other kinds of values, where there is one
+    next: ?*const Gear = null,
 };
 const Entry_ = *const fn (*rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
 const Dep = struct { word: *const Word, impl: @FieldType(Word, "impl") };
@@ -165,6 +167,10 @@ const Job = struct {
     recursed: bool = false,
     /// and that was too narrow: take `num` for any value
     loose: bool = false,
+    /// with no signature: what it is taken to leave where it calls itself, and how often
+    /// that was wrong
+    guess: ?[]const Ty = null,
+    guesses: u32 = 0,
     /// a word of the interpreter's that the code calls, if it calls one
     calls_out: ?[]const u8 = null,
     /// the one that makes the code slower than the compiler's, if any does
@@ -282,8 +288,8 @@ const Writer = struct {
             for (j.in, in) |x, y| if (!x.eql(y)) continue :next;
             // a word that calls itself is only known by what it says it leaves
             if (j.text.len == 0) {
+                if (j.out == null) j.out = if (word.sig != null) try w.declared(word, false, j.loose) else try w.guessed(j);
                 j.recursed = true;
-                if (j.out == null) j.out = try w.declared(word, false, j.loose);
             }
             return i;
         }
@@ -302,7 +308,7 @@ const Writer = struct {
             w.body(j, at) catch |e| switch (e) {
                 error.Loosen => {
                     w.jobs.shrinkRetainingCapacity(at + 1);
-                    if (j.loose) return w.refuse("{s} does not leave what it says", .{word.name});
+                    if (word.sig == null) j.guesses += 1 else if (j.loose) return w.refuse("{s} does not leave what it says", .{word.name});
                     j.loose = true;
                     j.recursed = false;
                     j.out = null;
@@ -314,6 +320,49 @@ const Writer = struct {
             };
             return at;
         }
+    }
+
+    /// What a word with no signature leaves, as it says nothing of itself: whole numbers,
+    /// then what its body left when it was taken for that, then anything.
+    fn guessed(w: *Writer, j: *Job) Error![]const Ty {
+        if (j.guess) |g| return g;
+        const n = w.arity(j.word) catch |e| return if (e == error.OutOfMemory) error.OutOfMemory else error.Failed;
+        const g = try w.a.alloc(Ty, n.out);
+        @memset(g, .int);
+        return g;
+    }
+
+    /// What the word to be translated takes: as it was `given`, or else as it says.
+    fn taken(w: *Writer, word: *Word, given: ?[]const Value) Error![]const Ty {
+        const said = if (word.sig != null) try w.declared(word, true, false) else null;
+        const values = given orelse return said orelse w.declared(word, true, false);
+        const n = if (said) |s| s.len else (w.arity(word) catch return error.Failed).in;
+        const out = try w.a.alloc(Ty, n);
+        for (out, values[values.len - n ..], 0..) |*t, v, i| {
+            t.* = try w.typeOf(v);
+            if (t.kind == .any) if (said) |s| if (v == .map and s[i].kind == .map) {
+                // an empty one, perhaps
+                t.* = s[i];
+            };
+        }
+        return out;
+    }
+
+    /// The type of a value the word was given.
+    fn typeOf(w: *Writer, v: Value) Error!Ty {
+        if (v == .record) {
+            if (v.record.type.is_union) return .any;
+            const fields = try w.a.alloc(Ty, v.record.values.len);
+            for (fields, v.record.values) |*f, x| {
+                f.* = .of(kindOf(x) orelse return .any);
+            }
+            return w.shape(v.record.type, fields, null);
+        }
+        if (v != .map) return .of(kindOf(v) orelse return .any);
+        // one kind of key, and one of value
+        const key = kindOfMark(v.map.marks & 0xff) orelse return .any;
+        const value = kindOfMark(v.map.marks >> 8) orelse return .any;
+        return .{ .kind = .map, .k = key, .v = value };
     }
 
     /// The types a signature gives for what a word takes, or leaves. `loose`: a `num`
@@ -455,6 +504,16 @@ const Writer = struct {
             const said = j.out.?;
             if (end) |e| {
                 if (said.len != e.stack.len) return w.refuse("{s} does not leave what it says", .{j.word.name});
+                if (j.word.sig == null) for (said, e.stack) |x, y| if (!x.eql(y) and x.kind != .any) {
+                    const g = try w.a.dupe(Ty, e.stack);
+                    for (g, said) |*t, had| {
+                        if (j.guesses > 0 and !t.eql(had)) t.* = .any;
+                        t.known = null;
+                        t.curried = 0;
+                    }
+                    j.guess = g;
+                    return error.Loosen;
+                };
                 for (said, e.stack) |x, y| if (!x.eql(y) and x.kind != .any) return error.Loosen;
             }
         } else j.out = if (end) |e| e.stack else j.out orelse &.{};
@@ -1054,7 +1113,7 @@ const Step = struct {
         if (try s.fieldOf(code)) return;
         try w.depend(word);
         // how much it takes: what its signature says, or as little as it can do with
-        var nin: usize = if (word.sig) |sig| sig.in.len else 0;
+        var nin: usize = if (word.sig) |sig| sig.in.len else if (word == s.j.word) s.j.in.len else 0;
         const number = while (true) : (nin += 1) {
             if (nin > s.stack.items.len) return s.outside(word);
             const in = try w.a.dupe(Ty, s.stack.items[s.stack.items.len - nin ..]);
@@ -1913,13 +1972,23 @@ fn markOf(k: Kind) u16 {
     };
 }
 
+/// the kind there is one mark for, if it may be in a map as itself
+fn kindOfMark(m: u16) ?Kind {
+    return for ([_]Kind{ .int, .float, .boolean, .str, .rat }) |k| {
+        if (m == markOf(k)) break k;
+    } else null;
+}
+
 pub fn entryOf(g: *const Gear) ?Entry_ {
     return g.entry.load(.acquire) orelse (if (g.later) |l| l.load(.acquire) else null);
 }
 
-/// is `g` the translation of what `w` is now, and built?
+/// is `g` the translation of what `w` is now, and built, for some kinds at least?
 pub fn ready(w: *const Word, g: *const Gear) bool {
-    return w.impl == .code and w.impl.code == g.code and entryOf(g) != null;
+    if (w.impl != .code or w.impl.code != g.code) return false;
+    var at: ?*const Gear = g;
+    while (at) |x| : (at = x.next) if (entryOf(x) != null) return true;
+    return false;
 }
 
 /// is `w` translated as it is now, whether or not that is built?
@@ -1932,7 +2001,16 @@ pub fn current(w: *const Word) bool {
 
 /// Run `w` as the Zig it was translated into: `no`, with nothing done, if that cannot be.
 /// In a task it gets a stack of its own, and `stopped` is for `proceed` to go on with.
-pub fn run(vm: *Vm, w: *Word, g: *const Gear) Error!jit.Ran {
+pub noinline fn run(vm: *Vm, w: *Word, first: *const Gear) Error!jit.Ran {
+    var g = first;
+    while (true) {
+        const ran = try runOne(vm, w, g);
+        if (ran != .no) return ran;
+        g = g.next orelse return .no;
+    }
+}
+
+inline fn runOne(vm: *Vm, w: *Word, g: *const Gear) Error!jit.Ran {
     if (w.impl.code != g.code) return .no;
     // not built yet, or watched, or deep already: run the word as it was
     const entry = entryOf(g) orelse return .no;
@@ -2034,7 +2112,10 @@ inline fn enter(vm: *Vm, g: *const Gear, entry: Entry_, args: *[abi.max_params]r
 /// The translation of `from` for `to`, its copy in a new thread: the same code, with
 /// words, types and values of the thread's own. `c` is threads.zig's copier.
 pub fn copy(c: anytype, from: *const Word, to: *Word) Error!?*const Gear {
-    const g = from.gear.?;
+    return copyOne(c, from.gear.?, from, to);
+}
+
+fn copyOne(c: anytype, g: *const Gear, from: *const Word, to: *Word) Error!?*const Gear {
     if (from.impl != .code or from.impl.code != g.code or to.impl != .code) return null;
     for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return null;
     const a = c.a;
@@ -2073,6 +2154,7 @@ pub fn copy(c: anytype, from: *const Word, to: *Word) Error!?*const Gear {
         .shapes = shapes,
         .source = try a.dupe(u8, g.source),
         .stops = g.stops,
+        .next = if (g.next) |x| try copyOne(c, x, from, to) else null,
     };
     return out;
 }
@@ -2282,10 +2364,15 @@ fn translate(vm: *Vm, how: How) Error!void {
     }
     // only being read, for an editor: there is nothing to run faster
     if (vm.dry) return;
-    try translateWord(vm, name, word, how);
+    try translateWord(vm, name, word, how, null);
 }
 
-pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How) Error!void {
+/// how many translations a word may have, each for other kinds of values
+const max_kinds = 4;
+
+/// `given`: the top of the stack where the word was called, which says what it takes;
+/// null to go by its signature.
+pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How, given: ?[]const Value) Error!void {
     const later = how == .later or how == .auto;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -2295,12 +2382,27 @@ pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How) Error!voi
         else => return w.refuse("{s} is not a word defined with `:`", .{name}),
     };
     if (vm.kernel.words.get(word.name) == word) return w.refuse("{s} is the library's", .{name});
-    if (if (how == .auto) current(word) else word.gear != null and word.gear.?.code == code) return;
-    const in = try w.declared(word, true, false);
+    if (how != .auto and word.gear != null and word.gear.?.code == code) return;
+    const takes = (w.arity(word) catch return w.refuse("{s}: what it takes is not known", .{name})).in;
+    if (given) |x| if (x.len < takes) return;
+    // is there one for these already?
+    var others: usize = 0;
+    if (how == .auto and current(word)) {
+        var at = word.gear;
+        next: while (at) |g| : (at = g.next) {
+            others += 1;
+            for (g.in, given.?[given.?.len - takes ..]) |t, v| if (!fits(g, v, t)) continue :next;
+            return;
+        }
+        if (others >= max_kinds) return;
+    }
+    var in = try w.taken(word, given);
     if (in.len > abi.max_params) return w.refuse("{s} takes too much", .{name});
     const root = w.job(word, code, in) catch |first| again: {
         if (first != error.Failed) break :again @as(Failed!usize, first);
         w = .{ .vm = vm, .a = arena.allocator(), .root = word, .no_dicts = true };
+        // the shapes of structs are numbered anew
+        in = try w.taken(word, given);
         break :again w.job(word, code, in);
     } catch |e| switch (e) {
         error.Underflow => return w.refuse("{s} takes more than it says", .{name}),
@@ -2345,6 +2447,7 @@ pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How) Error!voi
         .stops = std.mem.indexOf(u8, source, poll_text) != null or for (w.jobs.items) |j| {
             if (j.calls_out != null or j.recursed) break true;
         } else false,
+        .next = if (others > 0) word.gear else null,
     };
     // what only the types of a value said is not kept
     for (@constCast(g.in)) |*t| t.known = null;

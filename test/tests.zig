@@ -2288,6 +2288,13 @@ fn sameAuto(src: []const u8, names: []const u8) !void {
     try testing.expectEqualStrings(texts[0], texts[1]);
 }
 
+test "to-zig: a word that calls one that calls itself and has no signature" {
+    try sameInZig(
+        \\: w n => n 1 < if "" else n 1 - w n >str concat end ;
+        \\: r ( num -- str ) n => "" 0 n for i => drop 6 w end ;
+    , "r", "3 r .");
+}
+
 test "auto-zig translates the words a program spends its time in" {
     // called by a loop outside any word, by a word, and by tasks
     const count = ": count ( num -- num ) n => <map> to m 0 n for i => m i 100 mod i assoc to m end m 5 get ; ";
@@ -2299,6 +2306,18 @@ test "auto-zig translates the words a program spends its time in" {
     // defined again, the new one runs, and is found again
     const again = "0 40 for i => 20000 count drop end zig-wait 20000 count . ";
     try sameAuto(count ++ again ++ ": count ( num -- num ) n => <map> to m 0 n for i => m i 50 mod i assoc to m end m 6 get ; " ++ again, "count");
+    // with no signature, what it is given says what it takes, and other kinds get their own
+    try sameAuto(": w x n => <map> to m 0 n for i => m i 50 mod x assoc to m end m 7 get x + ; " ++
+        "'( 0 40 for i => 1 20000 w drop end zig-wait 0 40 for i => 1.5 20000 w drop end zig-wait 0 40 for i => 1/3 20000 w drop end zig-wait ) spawn run-tasks " ++
+        "1 60 w . 1.5 60 w . 1/3 60 w . 2 60 w .", "w");
+    try sameAuto(": w m n => 0 to s 0 n for i => s m i 3 mod get + to s end s ; " ++
+        "0 40 for i => { 0 5 1 6 2 7 } 90000 w drop end zig-wait { 0 5 1 6 2 7 } 100 w . { 0 0.5 1 6 2 7 } 100 w . { } 0 w .", "w");
+    try sameAuto("struct Pt  x num y num ; : w p n => 0 to s 0 n for i => s p .x + p .y i * + 1000003 mod to s end s ; " ++
+        "0 60 for i => #Pt{ 3 4 } 200000 w drop end zig-wait #Pt{ 3 4 } 100 w . 0 60 for i => #Pt{ 3 4 } 200000 w drop end #Pt{ 3 9 } 10 w .", "w");
+    // calling itself: it says nowhere that it leaves numbers
+    try sameAuto(": w n => n 2 < if n else n 1 - w n 2 - w + end ; 0 900 for i => 23 w drop end zig-wait 20 w . 2.5 w .", "w");
+    // given what its signature does not say
+    try sameAuto(": w ( num num -- num ) x n => x to s 0 n for i => s 0.5 + 3 / to s end s ; 0 60 for i => 2.5 300000 w drop end zig-wait 2.5 90 w . 0 60 for i => 2.5 300000 w drop end 4 10 w .", "w");
     // and nothing is said of one that cannot be translated
     try sameAuto(": bad ( num -- any ) n => 0 to s 0 n for i => [ i 1 ] length s + to s depth drop end s ; 0 60 for i => 20000 bad drop end 9 bad .", "");
 }
