@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-25 19:04</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-26 18:52</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -191,8 +191,9 @@ holds the text. A definition is documented by its own comments: the
 <code>\</code> lines right above it, a comment on its first line and the
 <code>( a -- b )</code> there. Primitives are described in
 <code>src/help.zig</code>.</p>
-<p>Memory is collected as it grows; <code>gc</code> collects at once and
-<code>mem</code> gives the bytes in use.</p>
+<p>Memory is collected as it grows, in short turns between the program's
+own work; <code>gc</code> collects at once and <code>mem</code> gives
+the bytes in use.</p>
 <h2 id="projects">Projects</h2>
 <p><code>pastiche new tune</code> makes a project that
 <code>pastiche run</code> runs and <code>pastiche build</code> turns
@@ -239,6 +240,7 @@ src/tasks.zig                         tasks taking turns
 src/types.zig                         type inference
 src/pvec.zig, pmap.zig                vectors and maps
 src/heap.zig, help.zig                the collector; the primitives&#39; descriptions
+src/system.zig                        what the collector needs from the system and processor
 src/math.zig                          the `math` vocabulary
 src/line.zig, no_line.zig             readline, and the build without it
 docs/                                 the reference and the word list

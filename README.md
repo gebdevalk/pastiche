@@ -106,7 +106,8 @@ exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a deci
 holds the text. A definition is documented by its own comments: the `\` lines right above it, a
 comment on its first line and the `( a -- b )` there. Primitives are described in `src/help.zig`.
 
-Memory is collected as it grows; `gc` collects at once and `mem` gives the bytes in use.
+Memory is collected as it grows, in short turns between the program's own work; `gc` collects at once
+and `mem` gives the bytes in use.
 
 ## Projects
 
@@ -151,6 +152,7 @@ cannot follow, unless its signature says `any`.
     src/types.zig                         type inference
     src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions
+    src/system.zig                        what the collector needs from the system and processor
     src/math.zig                          the `math` vocabulary
     src/line.zig, no_line.zig             readline, and the build without it
     docs/                                 the reference and the word list

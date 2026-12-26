@@ -567,3 +567,15 @@ the source of a word.
 
 Memory is collected by itself as it grows. `gc` collects at once and `mem` gives the bytes in
 use.
+
+The collector takes turns with the program, as a task does: it works for a fraction of a
+millisecond and goes on later. While tasks sleep it uses their gaps, and it starts early when there
+is one. Among tasks that are always busy, and in a program without any, it has a turn now and then
+as more memory is asked for. At the end comes one pause for what changed meanwhile, mostly under a
+millisecond, however much data is alive. `gc` does all of it at once, which takes longer the more
+there is.
+
+This needs Linux 6.7 or later, which tells what was written to. Elsewhere, or where a container does
+not allow it, everything is done in one pause, in a gap between the tasks when one is long enough.
+`PASTICHE_GC=stop` asks for that, and `PASTICHE_GC=check` collects nearly all the time and stops the
+program if a collection in turns missed anything.

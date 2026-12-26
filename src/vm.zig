@@ -53,7 +53,10 @@ const max_depth = 50_000;
 const stack_size = 16384; // data stack, values
 const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
-const gc_floor = 128 << 20;
+/// how long the collector goes on at a time, and what it is given for the rest of its work
+/// when it has a gap to do it in
+const gc_turn = 200 * std.time.ns_per_us;
+const gc_gap = std.time.ns_per_ms;
 const locals_size = 131072; // locals frames, values (all live frames together)
 /// files loading files; deeper is a file that loads itself
 const max_loading = 64;
@@ -621,8 +624,8 @@ pub const Vm = struct {
     /// where the last error happened, for the report
     trace_note: []const u8 = "",
 
-    /// bytes in use at which to collect
-    gc_limit: usize = gc_floor,
+    /// how long the last collection in one go took
+    gc_whole: i128 = 0,
 
     /// when the running task is to be interrupted
     slice_end: i128 = 0,
@@ -712,39 +715,91 @@ pub const Vm = struct {
 
     // ---- memory ----
 
-    /// Free what nothing can reach any more. The unused ends of the stacks are cleared
-    /// first, so what was popped is not kept by them.
+    /// Free what nothing can reach any more, in one go.
     pub fn collect(self: *Vm) Error!void {
         const heap = self.heap orelse return error.Failed;
-        inline for (.{ &self.stack, &self.marks, &self.ls, &self.frames }) |s| {
-            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
+        const began = prims.nowNs();
+        try self.collectPart(heap, .collect);
+        self.gc_whole = prims.nowNs() - began;
+    }
+
+    /// Let the collector have a turn, if there is something for it to do. Called only
+    /// between two operations, where every live value is on a stack or in a frame.
+    pub inline fn maybeCollect(self: *Vm) Error!void {
+        if (self.heap) |heap| if (heap.used >= heap.due) try self.collectNow(heap);
+    }
+
+    /// Apart from `maybeCollect`, which is part of the inner loop.
+    noinline fn collectNow(self: *Vm, heap: *Heap) Error!void {
+        const what = heap.next(false);
+        if (what == .nothing) return;
+        const began = prims.nowNs();
+        try self.collectPart(heap, what);
+        const took = prims.nowNs() - began;
+        // a pause is not the running task's doing, so its turn is that much longer. The short
+        // turns are part of it: there can be many, and the others would wait for them all
+        if (what != .turn and self.running != null) self.slice_end += took;
+        auto.collected(self, took);
+    }
+
+    /// There is nothing to run until `until`: let the collector use that time, as far as
+    /// it will be done by then.
+    pub fn idle(self: *Vm, until: i128) Error!void {
+        const heap = self.heap orelse return;
+        while (true) {
+            const need: i128 = switch (heap.next(true)) {
+                .nothing => return,
+                .turn => 2 * gc_turn,
+                .begin, .finish => gc_gap,
+                .collect => @max(gc_gap, 2 * self.gc_whole),
+            };
+            if (until - prims.nowNs() < need) return;
+            const what = heap.next(true);
+            if (what == .collect) try self.collect() else try self.collectPart(heap, what);
         }
-        for (self.tasks.items) |t| inline for (.{ &t.stack, &t.marks, &t.ls, &t.frames }) |s| {
-            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
-        };
+    }
+
+    /// The unused ends of the stacks are cleared first, so what was popped is not kept by
+    /// them.
+    noinline fn collectPart(self: *Vm, heap: *Heap, what: Heap.Next) Error!void {
+        switch (what) {
+            .nothing => return,
+            .turn => return heap.turn(prims.nowNs() + gc_turn, prims.nowNs),
+            .begin, .collect => {
+                clearEnds(self);
+                for (self.tasks.items) |t| clearEnds(t);
+            },
+            // that would have all of them looked at again; what is popped now is kept
+            // until the next time
+            .finish => {},
+        }
         var roots: std.ArrayList([]const u8) = .empty;
         defer roots.deinit(std.heap.page_allocator);
         try roots.append(std.heap.page_allocator, std.mem.asBytes(self));
         try fibers.roots(self, &roots);
         const at = fibers.here(self);
-        try heap.collect(roots.items, if (at) |x| .{ x[0], x[1] } else null);
+        const other: ?@import("heap.zig").Other = if (at) |x| .{ x[0], x[1] } else null;
+        switch (what) {
+            .begin => heap.begin(roots.items, other),
+            .finish => heap.finish(roots.items, other),
+            else => heap.collect(roots.items, other),
+        }
     }
 
-    /// Collect once the heap has doubled since the last time. Called only between two
-    /// operations, where every live value is on a stack or in a frame.
-    pub inline fn maybeCollect(self: *Vm) Error!void {
-        if (self.heap) |heap| if (heap.used >= self.gc_limit) try self.collectNow(heap);
-    }
-
-    /// Apart from `maybeCollect`, which is part of the inner loop.
-    noinline fn collectNow(self: *Vm, heap: *Heap) Error!void {
-        const began = prims.nowNs();
-        try self.collect();
-        // the pause is not the running task's doing, so its turn is that much longer
-        const took = prims.nowNs() - began;
-        if (self.running != null) self.slice_end += took;
-        auto.collected(self, took);
-        self.gc_limit = @max(gc_floor, heap.used *| 2);
+    /// Clear what was popped from the stacks of a VM or a task.
+    fn clearEnds(of: anytype) void {
+        inline for (.{ &of.stack, &of.marks, &of.ls, &of.frames }) |s| {
+            const ends = std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]);
+            // they are large and hardly used: past this much that is clear all of it is
+            const enough = 64 << 10;
+            var at: usize = 0;
+            while (at < ends.len) {
+                const part = ends[at..@min(ends.len, at + enough)];
+                at += part.len;
+                if (std.mem.allEqual(u8, part, 0)) break;
+                @memset(part, 0);
+            }
+        }
     }
 
     // ---- stack helpers ----

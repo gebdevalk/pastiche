@@ -8,6 +8,7 @@ const build_options = @import("build_options");
 pub const line = if (build_options.readline) @import("line.zig") else @import("no_line.zig");
 pub const version = build_options.version;
 pub const Heap = vm.Heap;
+pub const How = @import("heap.zig").How;
 pub const coverage = vm.coverage;
 pub const Found = vm.Found;
 pub const fmt = @import("fmt.zig");
@@ -87,6 +88,7 @@ test {
     _ = @import("pvec.zig");
     _ = @import("pmap.zig");
     _ = @import("heap.zig");
+    _ = @import("system.zig");
     _ = @import("fmt.zig");
 }
 pub const help = @import("help.zig");

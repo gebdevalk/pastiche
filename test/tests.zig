@@ -526,6 +526,39 @@ test "gc frees what nothing reaches, and mem says what is in use" {
     try expectOut("3 ", ": f (  -- ) [ 1 2 3 ] to x gc x length . ; f");
 }
 
+test "collecting in turns, beside tasks that change what boxes hold" {
+    const src =
+        \\{ } <box> constant shared
+        \\0 <box> constant done
+        \\: change ( num -- ) k =>
+        \\  0 400 for i =>
+        \\    shared @ i 40 mod [ k i ] assoc shared !
+        \\    i 50 mod 0 = if 1 sleep end
+        \\  end
+        \\  done @ 1 + done ! ;
+        \\'( 1 change ) spawn '( 2 change ) spawn '( 3 change ) spawn run-tasks
+        \\done @ . shared @ length .
+        \\0 40 for i => shared @ i get 1 get i 360 + = not if "lost" . end end
+    ;
+    // with a check of every collection; all in one go; and where the system cannot say
+    // what was written to
+    for ([_]root.How{ .check, .stop, .turns }) |how| {
+        var heap: root.Heap = .{ .how = how, .floor = 1 << 10 };
+        defer heap.deinit();
+        if (how == .turns) heap.watch.tried = true;
+        var aw: Io.Writer.Allocating = .init(testing.allocator);
+        defer aw.deinit();
+        var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+        vm.heap = &heap;
+        try root.loadPrelude(&vm);
+        heap.limit = 1;
+        heap.due = 1;
+        try evalWhole(&vm, src);
+        try testing.expectEqualStrings("3 40 ", aw.written());
+        try testing.expect(heap.epoch > 0);
+    }
+}
+
 test "a decimal is a decimal" {
     try expectOut("0.5 -0.7 1.0 0.25 1.5 ", "0.5 . -0.7 . 1.0 . .25 . 0.5 3 * .");
     // arithmetic with one gives one; a ratio alone stays exact

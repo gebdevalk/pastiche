@@ -1449,11 +1449,9 @@ fn sleep(vm: *Vm) Error!void {
     // in a task, only the task waits
     if (try tasks.sleep(vm, @as(i128, ms) * std.time.ns_per_ms)) return;
     try vm.out.flush();
-    var ts: std.c.timespec = .{
-        .sec = @intCast(@divTrunc(ms, 1000)),
-        .nsec = @intCast(@rem(ms, 1000) * std.time.ns_per_ms),
-    };
-    _ = std.c.nanosleep(&ts, null);
+    const until = nowNs() + @as(i128, ms) * std.time.ns_per_ms;
+    try vm.idle(until);
+    waitNs(until);
     if (vm.auto != null) @import("auto.zig").start(vm);
 }
 
@@ -1494,6 +1492,7 @@ fn sleepUntil(vm: *Vm) Error!void {
     const at_ns = clock_origin + @as(i128, ms) * std.time.ns_per_ms;
     if (try tasks.sleepUntil(vm, at_ns)) return;
     try vm.out.flush();
+    try vm.idle(at_ns);
     waitNs(at_ns);
     if (vm.auto != null) @import("auto.zig").start(vm);
 }

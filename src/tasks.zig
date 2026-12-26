@@ -174,6 +174,7 @@ pub fn runAll(vm: *Vm) Error!void {
         if (vm.auto != null) auto.between(vm, t.wake);
         if (t.wake > prims.nowNs()) {
             try vm.out.flush();
+            try vm.idle(t.wake);
             prims.waitNs(t.wake);
         }
         const done = done: {
