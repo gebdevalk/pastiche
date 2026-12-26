@@ -17,6 +17,7 @@ const std = @import("std");
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
 const fibers = @import("fibers.zig");
+const auto = @import("auto.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Error = vm_mod.Error;
@@ -156,6 +157,8 @@ pub fn runAll(vm: *Vm) Error!void {
     // what was spawned before now starts from the same moment
     const start = prims.nowNs();
     for (vm.tasks.items) |t| t.time = start;
+    vm.rounds = true;
+    defer vm.rounds = vm.auto != null;
     errdefer {
         vm.tasks.clearRetainingCapacity();
         for (vm.fibers.items) |f| f.busy = false;
@@ -167,6 +170,7 @@ pub fn runAll(vm: *Vm) Error!void {
             if (t.wake < best.wake or (t.wake == best.wake and t.seq < best.seq)) next = i;
         }
         const t = vm.tasks.items[next];
+        if (vm.auto != null) auto.between(vm, t.wake);
         if (t.wake > prims.nowNs()) {
             try vm.out.flush();
             prims.waitNs(t.wake);
@@ -191,6 +195,7 @@ pub fn runAll(vm: *Vm) Error!void {
                     break :done true;
                 },
             };
+            if (vm.auto != null) auto.look(vm, null);
             // it came to its end if it did not stop
             break :done t.seq == before;
         };

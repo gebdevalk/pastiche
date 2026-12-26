@@ -4,6 +4,7 @@
 //! value is carried as it is, and what there is no Zig for is done by the interpreter's
 //! own word, so the code does what the word did.
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const vm_mod = @import("vm.zig");
 const Vm = vm_mod.Vm;
@@ -1912,13 +1913,21 @@ fn markOf(k: Kind) u16 {
     };
 }
 
-fn entryOf(g: *const Gear) ?Entry_ {
+pub fn entryOf(g: *const Gear) ?Entry_ {
     return g.entry.load(.acquire) orelse (if (g.later) |l| l.load(.acquire) else null);
 }
 
 /// is `g` the translation of what `w` is now, and built?
 pub fn ready(w: *const Word, g: *const Gear) bool {
     return w.impl == .code and w.impl.code == g.code and entryOf(g) != null;
+}
+
+/// is `w` translated as it is now, whether or not that is built?
+pub fn current(w: *const Word) bool {
+    const g = w.gear orelse return false;
+    if (w.impl != .code or w.impl.code != g.code) return false;
+    for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return false;
+    return true;
 }
 
 /// Run `w` as the Zig it was translated into: `no`, with nothing done, if that cannot be.
@@ -2087,6 +2096,7 @@ const Build = struct {
     /// Run zig. Uses no more of the VM than `io`, so it may be on a thread of its own.
     fn run(b: *const Build, a: std.mem.Allocator, io: Io) !void {
         const dir = Io.Dir.cwd();
+        b.clear(a, io) catch {};
         try dir.createDirPath(io, b.own);
         for ([_][2][]const u8{ .{ "gear.zig", b.source }, .{ "rt.zig", rt_src }, .{ "abi.zig", abi_src }, .{ "rational.zig", rational_src } }) |f| {
             try dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ b.own, f[0] }), .data = f[1] });
@@ -2098,6 +2108,23 @@ const Build = struct {
         }
         if (std.c.rename(b.part.ptr, b.lib.ptr) != 0) return error.CannotWrite;
         dir.deleteTree(io, b.own) catch {};
+    }
+
+    /// Take away what programs that ended during this same build left of it.
+    fn clear(b: *const Build, a: std.mem.Allocator, io: Io) !void {
+        const folder = std.fs.path.dirname(b.own).?;
+        var dir = try Io.Dir.cwd().openDir(io, folder, .{ .iterate = true });
+        defer dir.close(io);
+        var gone: std.ArrayList([]const u8) = .empty;
+        var it = dir.iterate();
+        while (try it.next(io)) |e| {
+            if (e.kind != .directory) continue;
+            const dash = std.mem.indexOfScalar(u8, e.name, '-') orelse continue;
+            const pid = std.fmt.parseInt(std.c.pid_t, e.name[0..dash], 10) catch continue;
+            if (pid <= 0 or std.c.kill(pid, @enumFromInt(0)) == 0 or std.c.errno(-1) != .SRCH) continue;
+            try gone.append(a, try a.dupe(u8, e.name));
+        }
+        for (gone.items) |name| dir.deleteTree(io, name) catch {};
     }
 
     fn load(path: [:0]const u8) ?Entry_ {
@@ -2148,6 +2175,10 @@ const Build = struct {
 var builds: std.atomic.Value(u32) = .init(0);
 /// builds still going on, for `zig-wait`
 var pending: std.atomic.Value(u32) = .init(0);
+/// a build that `auto-zig` began is going on: it does one at a time
+pub var busy: std.atomic.Value(bool) = .init(false);
+/// there is no Zig here, so there is nothing to look for
+pub var no_zig: std.atomic.Value(bool) = .init(false);
 
 /// What a build in the background holds: nothing of the VM's, which may be gone first.
 const Later = struct {
@@ -2158,14 +2189,20 @@ const Later = struct {
     io: Io,
     /// where the code goes when it is there
     entry: *std.atomic.Value(?Entry_),
+    auto: bool,
 
     fn run(l: *Later) void {
+        // what nobody asked for gives way to all else. `l` is in the arena, which goes
+        const unasked = l.auto;
+        if (unasked and builtin.os.tag == .linux) _ = std.os.linux.syscall3(.setpriority, 0, 0, 19);
         defer {
             var arena = l.arena;
             arena.deinit();
             _ = pending.fetchSub(1, .release);
+            if (unasked) busy.store(false, .release);
         }
         l.build.run(l.arena.allocator(), l.io) catch |e| {
+            if (l.auto) return no_zig.store(e == error.FileNotFound or no_zig.load(.monotonic), .monotonic);
             std.debug.print("zig-later: {s}: {s}; the word stays as it is\n", .{ l.name, @errorName(e) });
             return;
         };
@@ -2230,7 +2267,10 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
     return src.items;
 }
 
-fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
+/// `auto`: behind, one at a time, and with nothing said when it comes to nothing
+const How = enum { now, anyway, later, auto };
+
+fn translate(vm: *Vm, how: How) Error!void {
     const name = try vm.nextWordToken();
     const word = vm.lookup(name) orelse {
         vm.err_token = name;
@@ -2242,6 +2282,11 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     }
     // only being read, for an editor: there is nothing to run faster
     if (vm.dry) return;
+    try translateWord(vm, name, word, how);
+}
+
+pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How) Error!void {
+    const later = how == .later or how == .auto;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var w: Writer = .{ .vm = vm, .a = arena.allocator(), .root = word };
@@ -2250,7 +2295,7 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         else => return w.refuse("{s} is not a word defined with `:`", .{name}),
     };
     if (vm.kernel.words.get(word.name) == word) return w.refuse("{s} is the library's", .{name});
-    if (word.gear) |g| if (g.code == code) return;
+    if (if (how == .auto) current(word) else word.gear != null and word.gear.?.code == code) return;
     const in = try w.declared(word, true, false);
     if (in.len > abi.max_params) return w.refuse("{s} takes too much", .{name});
     const root = w.job(word, code, in) catch |first| again: {
@@ -2262,7 +2307,8 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         error.Loosen => return w.refuse("{s} does not leave what it says", .{name}),
         else => |x| return x,
     };
-    if (w.jobs.items[root].slow) |calls| if (!anyway) {
+    if (w.jobs.items[root].slow) |calls| if (how != .anyway) {
+        if (how == .auto) return;
         const why = try std.fmt.allocPrint(vm.a, "to-zig: `{s}` stays with the compiler, as Zig would be slower: it would call the interpreter's `{s}` (`to-zig!:` translates it anyway)", .{ name, calls });
         try vm.warn(if (vm.lex) |lx| lx.tok_start else 0, why);
         return;
@@ -2313,10 +2359,16 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
             const cell = try gpa.create(std.atomic.Value(?Entry_));
             cell.* = .init(null);
             const l = try held.allocator().create(Later);
+            const its_name = try held.allocator().dupe(u8, name);
+            // and it keeps to one core
+            var build = b;
+            if (how == .auto) build.argv = try std.mem.concat(held.allocator(), []const u8, &.{ b.argv, &.{"-j1"} });
+            l.* = .{ .arena = held, .build = build, .name = its_name, .io = io, .entry = cell, .auto = how == .auto };
             _ = pending.fetchAdd(1, .acquire);
-            l.* = .{ .arena = held, .build = b, .name = try held.allocator().dupe(u8, name), .io = io, .entry = cell };
+            if (how == .auto) busy.store(true, .release);
             const t = std.Thread.spawn(.{}, Later.run, .{l}) catch {
                 _ = pending.fetchSub(1, .release);
+                if (how == .auto) busy.store(false, .release);
                 return w.refuse("cannot start a thread", .{});
             };
             t.detach();
@@ -2338,17 +2390,17 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
 
 /// `to-zig: name`
 fn toZig(vm: *Vm) Error!void {
-    try translate(vm, false, false);
+    try translate(vm, .now);
 }
 
 /// `to-zig!: name` translates even what will be slower
 fn toZigAnyway(vm: *Vm) Error!void {
-    try translate(vm, false, true);
+    try translate(vm, .anyway);
 }
 
 /// `zig-later: name`
 fn zigLater(vm: *Vm) Error!void {
-    try translate(vm, true, false);
+    try translate(vm, .later);
 }
 
 /// ( -- )  wait for what `zig-later:` is building

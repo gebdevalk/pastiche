@@ -517,6 +517,7 @@ pub fn register(vm: *Vm) !void {
     for (collections.words) |e| try vm.defPrim(e[0], e[1]);
     const ffi = @import("ffi.zig");
     for (ffi.words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("auto.zig").words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("native.zig").words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("gear.zig").words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("gear.zig").immediates) |e| try vm.defImmediate(e[0], e[1]);
@@ -1453,6 +1454,7 @@ fn sleep(vm: *Vm) Error!void {
         .nsec = @intCast(@rem(ms, 1000) * std.time.ns_per_ms),
     };
     _ = std.c.nanosleep(&ts, null);
+    if (vm.auto != null) @import("auto.zig").start(vm);
 }
 
 threadlocal var clock_origin: i128 = 0;
@@ -1493,6 +1495,7 @@ fn sleepUntil(vm: *Vm) Error!void {
     if (try tasks.sleepUntil(vm, at_ns)) return;
     try vm.out.flush();
     waitNs(at_ns);
+    if (vm.auto != null) @import("auto.zig").start(vm);
 }
 /// ( quot -- )  a new task
 fn spawnP(vm: *Vm) Error!void {

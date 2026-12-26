@@ -2254,6 +2254,55 @@ test "translated words run in tasks, which stop and go on" {
     try expectFileOut("9 ", ": q ( num num -- num ) d n => 0 to s 0 n for i => s i + to s end s 10 d / + ; to-zig!: q '( 3 3000000 q drop 9 . ) spawn run-tasks");
 }
 
+/// Run `src` with busy words looked for and without: the same is printed, and `names` have
+/// come to run as Zig.
+fn sameAuto(src: []const u8, names: []const u8) !void {
+    var texts: [2][]u8 = undefined;
+    for (&texts, [_][]const u8{ "false auto-zig ", "true auto-zig " }, 0..) |*text, first, n| {
+        var heap: root.Heap = .{};
+        defer heap.deinit();
+        var aw: Io.Writer.Allocating = .init(testing.allocator);
+        defer aw.deinit();
+        var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+        vm.heap = &heap;
+        vm.io = testing.io;
+        try root.loadPrelude(&vm);
+        try evalWhole(&vm, first);
+        try evalWhole(&vm, src);
+        text.* = try testing.allocator.dupe(u8, aw.written());
+        if (n == 0) continue;
+        aw.clearRetainingCapacity();
+        try evalWhole(&vm, "zig-wait zig-words");
+        var it = std.mem.tokenizeScalar(u8, names, ' ');
+        while (it.next()) |name| {
+            var had = std.mem.tokenizeAny(u8, aw.written(), " \n");
+            while (had.next()) |x| {
+                if (std.mem.eql(u8, x, name)) break;
+            } else {
+                std.debug.print("{s} is not among: {s}\n", .{ name, aw.written() });
+                return error.TestUnexpectedResult;
+            }
+        }
+    }
+    defer for (texts) |t| testing.allocator.free(t);
+    try testing.expectEqualStrings(texts[0], texts[1]);
+}
+
+test "auto-zig translates the words a program spends its time in" {
+    // called by a loop outside any word, by a word, and by tasks
+    const count = ": count ( num -- num ) n => <map> to m 0 n for i => m i 100 mod i assoc to m end m 5 get ; ";
+    try sameAuto(count ++ "0 40 for i => 20000 count drop end zig-wait 20000 count . 0 40 for i => 20000 count drop end 9000 count .", "count");
+    try sameAuto(count ++ ": rounds ( -- ) 0 200 for i => 5000 count i + >str drop end ; rounds rounds zig-wait rounds 5000 count .", "count");
+    try sameAuto(count ++ "'( 0 60 for i => 9000 count drop 3 sleep end 9000 count . ) spawn '( 0 40 for i => 3 sleep end 7 . ) spawn run-tasks", "count");
+    // one task that never sleeps
+    try sameAuto(count ++ "'( 0 90 for i => 9000 count drop end 9000 count . ) spawn run-tasks", "count");
+    // defined again, the new one runs, and is found again
+    const again = "0 40 for i => 20000 count drop end zig-wait 20000 count . ";
+    try sameAuto(count ++ again ++ ": count ( num -- num ) n => <map> to m 0 n for i => m i 50 mod i assoc to m end m 6 get ; " ++ again, "count");
+    // and nothing is said of one that cannot be translated
+    try sameAuto(": bad ( num -- any ) n => 0 to s 0 n for i => [ i 1 ] length s + to s depth drop end s ; 0 60 for i => 20000 bad drop end 9 bad .", "");
+}
+
 test "to-zig: builds nothing while a source is only read" {
     var heap: root.Heap = .{};
     defer heap.deinit();

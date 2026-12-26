@@ -21,6 +21,7 @@ const basics = @import("basics.zig");
 const types = @import("types.zig");
 const signature = @import("signature.zig");
 const gear = @import("gear.zig");
+const auto = @import("auto.zig");
 const jit = @import("jit.zig");
 const fibers = @import("fibers.zig");
 pub const records = @import("record.zig");
@@ -405,6 +406,8 @@ pub const Word = struct {
     jit: jit.State = .untried,
     /// its translation to Zig, good for as long as `impl` is what was translated (gear.zig)
     gear: ?*const gear.Gear = null,
+    /// how busy it is, while busy words are looked for (auto.zig)
+    heat: auto.Heat = .{},
     impl: union(enum) {
         undefined,
         prim: Prim,
@@ -603,6 +606,10 @@ pub const Vm = struct {
     jit_kept: []const *const jit.Head = &.{},
     /// how deep translated code and what it calls are on the machine stack
     gear_depth: u32 = 0,
+    /// busy words are looked for, to translate (auto.zig)
+    auto: ?*auto.Auto = null,
+    /// going round a loop has more to see to: a task running, or `auto`
+    rounds: bool = false,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -1305,7 +1312,9 @@ pub const Vm = struct {
             code.* = .{ .ops = ops.items, .nslots = if (b.scope == self.top) 0 else @intCast(b.scope.names.items.len) };
             _ = self.builders.pop();
             // only read, so nothing of it runs
-            if (!self.dry and !jit.block(self, code)) try self.runCode(code);
+            if (self.dry) return;
+            if (self.auto != null) auto.start(self);
+            if (!jit.block(self, code)) try self.runCode(code) else if (self.auto != null) auto.ranBlock(self, code);
         }
     }
 
@@ -1404,6 +1413,12 @@ pub const Vm = struct {
         }
     }
 
+    /// Once round a loop: true if the task is to stop here.
+    noinline fn goneRound(self: *Vm) Error!bool {
+        if (self.auto != null) auto.look(self, null);
+        return self.running != null and try tasks_mod.interrupt(self);
+    }
+
     /// The inner loop. What is seldom needed is kept out of it, in functions of its own:
     /// it is sensitive to how much there is to keep in registers. All call state lives in `self.frames`, so nothing here
     /// recurses: calling a word pushes a frame, finishing one pops it.
@@ -1490,7 +1505,7 @@ pub const Vm = struct {
                                 }
                                 f.ip = ip;
                                 try self.maybeCollect();
-                                if (self.running != null and try tasks_mod.interrupt(self)) continue :outer;
+                                if (self.rounds and try self.goneRound()) continue :outer;
                             },
                             .match => |m| ip += self.pickArm(m) catch |e| {
                                 f.ip = ip;
@@ -1554,7 +1569,8 @@ pub const Vm = struct {
         self.frames.items.len -= 1;
     }
 
-    pub fn callWord(self: *Vm, w: *Word) Error!void {
+    /// Never taken into `loop`, which it would slow down.
+    pub noinline fn callWord(self: *Vm, w: *Word) Error!void {
         if (coverage.enabled) w.hits.* += 1;
         switch (w.impl) {
             .undefined => {
@@ -1570,6 +1586,7 @@ pub const Vm = struct {
                 return error.Syntax;
             },
             .code => |c| {
+                if (self.auto != null) return self.callCharged(w, c);
                 if (w.gear) |g| switch (try gear.run(self, w, g)) {
                     .done => return,
                     .stopped => return tasks_mod.stopNative(self, c),
@@ -1585,6 +1602,22 @@ pub const Vm = struct {
             },
             .closure => |c| try self.callClosure(c),
         }
+    }
+
+    /// `callWord` while busy words are looked for: the same, with the time it takes noted.
+    noinline fn callCharged(self: *Vm, w: *Word, c: *const Code) Error!void {
+        auto.before(self, w);
+        if (w.gear) |g| switch (try gear.run(self, w, g)) {
+            .done => return auto.look(self, null),
+            .stopped => return tasks_mod.stopNative(self, c),
+            .no => {},
+        };
+        if (self.native and !coverage.enabled and self.watch == null) switch (jit.call(self, w)) {
+            .done => return auto.look(self, w),
+            .stopped => return tasks_mod.stopNative(self, c),
+            .no => {},
+        };
+        try self.enter(c);
     }
 
     /// Schedule a closure: its frame runs next, before the caller resumes.

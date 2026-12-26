@@ -1341,6 +1341,7 @@ pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "subset?", "e e -- b" },    .{ "has?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
     .{ "at-or", "m . . -- ." },  .{ "keys", "m -- v" },
  .{ "words", "--" },         .{ "vocabs", "--" },
+    .{ "auto-zig", "b --" },     .{ "zig-words", "--" },        .{ "zig-wait", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
     .{ "write-file", "s s -- o" },   .{ "append-file", "s s -- o" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
     .{ "sleep-until", "n --" },    .{ "yield", "--" },

@@ -62,6 +62,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `assert=` | `( got expected -- )` | fail, showing both, unless they are equal |
 | `assoc` | `( coll key x -- new )` | an item of a vector or array, a key of a map or a field of a struct, replaced |
 | `at-or` | `( map key default -- v )` | the value under key, or default |
+| `auto-zig` | `( flag -- )` | look for busy words and translate them to Zig behind, or stop doing so |
 | `break` | `( -- )` | `break name` stops before every call of that word |
 | `browse` | `( dir -- path )` | pick a file in a window, or nil (needs zig build -Dgui) |
 | `buffer` | `( n -- buf )` | `64 buffer f32`: n zeros that can be changed |
@@ -246,7 +247,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `yield` | `( -- )` | in a task: let the others that are due run first |
 | `zig-call` | `( ... n -- x )` | call the Zig function a word was made from |
 | `zig-later:` | `( -- )` | `zig-later: name` is `to-zig:` without the wait: built behind, then used |
-| `zig-wait` | `( -- )` | wait for what `zig-later:` is building |
+| `zig-wait` | `( -- )` | wait for what `zig-later:` or `auto-zig` is building |
+| `zig-words` | `( -- )` | list the words that run as Zig |
 | `zip` | `( [a] [b] -- [Vec] )` | pairs of the items of a and b, as long as the shorter |
 | `{` | `( -- )` | start a map, keys and values in turn: { :a 1 } |
 | `}` | `( -- )` | end a map, or a struct |

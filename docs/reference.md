@@ -286,6 +286,16 @@ A word translated with `to-zig:` runs as Zig in a task too. It stops at the end 
 loop, whatever it works on, as interpreted code does: another task may then see a box or a
 buffer it has not finished with. `yield` and `sleep` in it work as ever.
 
+`true auto-zig` has Pastiche choose the words itself. It notes where the time goes, and a word
+that has taken 50 ms and is called again and again is translated in the background, at low
+priority, one word at a time; among tasks that starts while they sleep. The next call after
+that runs the Zig. A loop already running goes on as it was, so a word called only once gains
+nothing. A word that cannot be translated, or that Zig would make slower as far as can be
+told, stays as it is, as does every word where there is no `zig`. The first build on a
+computer takes seconds, later ones about a tenth of one, and what was built is kept for the
+next run. `zig-words` lists the words that run as Zig, `false auto-zig` stops the search, and
+a program made with `pastiche build` does not search.
+
 A ratio is compiled while its numerator and denominator each fit in 32 bits. A larger one,
 or a result that grows larger, is left to the interpreter, which has 64 bits for each: the
 results are the same, only slower. So is a ratio mixed with a decimal.
