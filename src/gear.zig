@@ -122,6 +122,10 @@ const Job = struct {
     recursed: bool = false,
     /// and that was too narrow: take `num` for any value
     loose: bool = false,
+    /// a word of the interpreter's that the code calls, if it calls one
+    calls_out: ?[]const u8 = null,
+    /// the one that makes the code slower than the compiler's, if any does
+    slow: ?[]const u8 = null,
     text: []const u8 = "",
 };
 
@@ -185,6 +189,8 @@ const Writer = struct {
                     j.loose = true;
                     j.recursed = false;
                     j.out = null;
+                    j.calls_out = null;
+                    j.slow = null;
                     continue;
                 },
                 else => return e,
@@ -273,6 +279,24 @@ const Writer = struct {
             }
         } else j.out = if (end) |e| e.stack else j.out orelse &.{};
 
+        // what goes round gains nothing if every round is the interpreter's
+        const around = try w.a.alloc(bool, ops.len);
+        @memset(around, false);
+        var again = j.recursed;
+        for (ops, 0..) |op, pc| {
+            const back: u32 = switch (op) {
+                .back => |n| n,
+                .for_back => |x| x.back,
+                .call => |called| {
+                    if (called == j.word) again = true;
+                    continue;
+                },
+                else => continue,
+            };
+            @memset(around[pc + 1 - back .. pc + 1], true);
+        }
+        if (again) @memset(around, true);
+
         // the text
         var code: std.ArrayList(u8) = .empty;
         var switched = false;
@@ -283,7 +307,7 @@ const Writer = struct {
         var open = true;
         for (0..ops.len + 1) |pc| {
             const state = states[pc] orelse continue;
-            var step: Step = .{ .w = w, .j = j, .vars = &vars, .states = states, .final = true };
+            var step: Step = .{ .w = w, .j = j, .vars = &vars, .states = states, .final = true, .around = around };
             if (pc != 0 and leaders[pc]) {
                 if (open) try code.print(w.a, "            continue :sw {d};\n", .{pc});
                 try code.print(w.a, "        }},\n        {d} => {{\n", .{pc});
@@ -412,6 +436,9 @@ const Step = struct {
     states: []const ?State,
     /// the states will not change any more, so conversions between them can be written
     final: bool = false,
+    /// which ops are gone round, known once the states are
+    around: []const bool = &.{},
+    pc: usize = 0,
     text: std.ArrayList(u8) = .empty,
     next: std.ArrayList(struct { pc: usize, state: State }) = .empty,
     stack: std.ArrayList(Ty) = .empty,
@@ -522,6 +549,7 @@ const Step = struct {
 
     fn run(s: *Step, pc: usize, before: State) Failed!void {
         const a = s.w.a;
+        s.pc = pc;
         try s.stack.appendSlice(a, before.stack);
         try s.marks.appendSlice(a, before.marks);
         s.locals = try a.dupe(?Ty, before.locals);
@@ -732,6 +760,10 @@ const Step = struct {
             };
         };
         const callee = w.jobs.items[number];
+        if (callee != s.j) {
+            if (callee.calls_out) |out| s.callsOut(out, false);
+            if (callee.slow) |out| s.j.slow = out;
+        }
         const base = s.stack.items.len - nin;
         // the last thing a word does to itself is a loop, however long it goes on
         const last = pc + 1 == ops.len or (ops[pc + 1] == .jump and pc + 2 + ops[pc + 1].jump == ops.len);
@@ -779,6 +811,14 @@ const Step = struct {
     fn invoke(s: *Step, word: *Word, nin: usize, out: []const Ty, marked: bool) Failed!void {
         if (nin > s.stack.items.len) return error.Underflow;
         const base = s.stack.items.len - nin;
+        // a quotation handed over is run op by op, which the compiler does not do
+        var quoted = false;
+        for (s.stack.items[base..]) |t| {
+            if (t.known) |v| if (v == .quot) {
+                quoted = true;
+            };
+        }
+        s.callsOut(word.name, quoted);
         var args: std.ArrayList(u8) = .empty;
         for (s.stack.items[base..], base..) |t, d| try args.print(s.w.a, "{s}, ", .{try s.convert(try s.name('s', d, t), t, .any)});
         try s.line("{{", .{});
@@ -792,6 +832,13 @@ const Step = struct {
             try s.push(t, "{s}", .{try s.convert(r, .any, t)});
         }
         try s.line("}}", .{});
+    }
+
+    /// the code calls `name` of the interpreter's; `costly` wherever it is called
+    fn callsOut(s: *Step, called: []const u8, costly: bool) void {
+        s.j.calls_out = called;
+        const gone_round = s.pc < s.around.len and s.around[s.pc];
+        if (costly or gone_round) s.j.slow = called;
     }
 
     /// how much the quotation `below` the top takes and leaves
@@ -1347,7 +1394,7 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
     return src.items;
 }
 
-fn translate(vm: *Vm, later: bool) Error!void {
+fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     const name = try vm.nextWordToken();
     const word = vm.lookup(name) orelse {
         vm.err_token = name;
@@ -1368,6 +1415,11 @@ fn translate(vm: *Vm, later: bool) Error!void {
         error.Underflow => return w.refuse("{s} takes more than it says", .{name}),
         error.Loosen => return w.refuse("{s} does not leave what it says", .{name}),
         else => |x| return x,
+    };
+    if (w.jobs.items[root].slow) |calls| if (!anyway) {
+        const why = try std.fmt.allocPrint(vm.a, "to-zig: `{s}` stays with the compiler, as Zig would be slower: it would call the interpreter's `{s}` (`to-zig!:` translates it anyway)", .{ name, calls });
+        try vm.warn(if (vm.lex) |lx| lx.tok_start else 0, why);
+        return;
     };
     const out = w.jobs.items[root].out.?;
     if (out.len > abi.max_results) return w.refuse("{s} leaves too much", .{name});
@@ -1431,12 +1483,17 @@ fn translate(vm: *Vm, later: bool) Error!void {
 
 /// `to-zig: name`
 fn toZig(vm: *Vm) Error!void {
-    try translate(vm, false);
+    try translate(vm, false, false);
+}
+
+/// `to-zig!: name` translates even what will be slower
+fn toZigAnyway(vm: *Vm) Error!void {
+    try translate(vm, false, true);
 }
 
 /// `zig-later: name`
 fn zigLater(vm: *Vm) Error!void {
-    try translate(vm, true);
+    try translate(vm, true, false);
 }
 
 /// ( -- )  wait for what `zig-later:` is building
@@ -1458,4 +1515,4 @@ fn seeZig(vm: *Vm) Error!void {
 
 pub const Entry = struct { []const u8, *const fn (*Vm) Error!void };
 pub const words = [_]Entry{ .{ "gear-call", gearCall }, .{ "zig-wait", zigWait } };
-pub const immediates = [_]Entry{ .{ "to-zig:", toZig }, .{ "zig-later:", zigLater }, .{ "see-zig:", seeZig } };
+pub const immediates = [_]Entry{ .{ "to-zig:", toZig }, .{ "to-zig!:", toZigAnyway }, .{ "zig-later:", zigLater }, .{ "see-zig:", seeZig } };

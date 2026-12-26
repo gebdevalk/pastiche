@@ -1903,7 +1903,7 @@ fn sameInZig(words: []const u8, names: []const u8, use: []const u8) !void {
     try plain.print(testing.allocator, "{s} {s}", .{ words, use });
     try zig.print(testing.allocator, "{s}", .{words});
     var it = std.mem.tokenizeScalar(u8, names, ' ');
-    while (it.next()) |n| try zig.print(testing.allocator, " to-zig: {s}", .{n});
+    while (it.next()) |n| try zig.print(testing.allocator, " to-zig!: {s}", .{n});
     try zig.print(testing.allocator, " {s}", .{use});
     var texts: [2][]u8 = undefined;
     for (&texts, [_][]const u8{ plain.items, zig.items }) |*text, src| {
@@ -1971,4 +1971,8 @@ test "translated words use every kind of value and construct" {
 
 test "a word translated in the background runs before and after" {
     try sameInZig(": f ( num -- num ) 1 + ;", "", "zig-later: f 1 f . zig-wait 1 f .");
+}
+
+test "to-zig: leaves a word the compiler does better with" {
+    try sameInZig(": f ( num -- num ) n => n buffer u8 to b 0 n for i => b i 1 set! end b length ;", "", "to-zig: f 100 f .");
 }

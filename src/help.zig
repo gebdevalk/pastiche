@@ -120,6 +120,7 @@ const kernel = [_]Entry{
     .{ "c-call", "( ... n -- x )  call the C function a word was declared for" },
     .{ "gear-call", "( ... n -- x )  run the Zig a word was translated into" },
     .{ "to-zig:", "( -- )  `to-zig: name` translates a word to Zig and runs it as that (a trial)" },
+    .{ "to-zig!:", "( -- )  `to-zig!: name` is `to-zig:` for a word it would leave be as too slow" },
     .{ "zig-later:", "( -- )  `zig-later: name` is `to-zig:` without the wait: built behind, then used" },
     .{ "zig-wait", "( -- )  wait for what `zig-later:` is building" },
     .{ "see-zig:", "( -- )  `see-zig: name` prints the Zig a word was translated into" },

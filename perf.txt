@@ -1,0 +1,68 @@
+Pastiche performance
+
+Date     2026-12-26
+Commit   23a8793 (branch zig-gear), with uncommitted changes to to-zig:
+Machine  AMD Ryzen 7 5700U, 16 threads, Linux
+
+Times are milliseconds for one whole run of the program, startup included.
+
+
+1. Compared with other languages (12 benchmarks)
+
+  benchmark                pastiche   to-zig      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
+  Recursive fib                  26       30        7       38      605       23      237       49      281
+  Integer loop                   43       45       40       66      628       66      162       65      566
+  Decimal loop                   21       11        5       34      614        5       23       33       79
+  Ratios                         57      57*       40       77     1040        -        -      114      888
+  Collatz                      1098      209      100      250      828      519     3604     1079     9016
+  Mandelbrot                     51       14        7       37      625        8      145       37      246
+  Array: map, filter, sum        14      15*        1       43      662       34      152      121      132
+  Decimal vector chain           67      68*        8       39      805        8      111       39      541
+  Sieve with a buffer            60      60*       21       57      659       23      343       58      477
+  Structs                        15      15*        1       38      688        4      255       35      332
+  Maps                          254     255*        6       51      761        6       19       38       73
+  Text                          110       60       39       55      723       40      235       50       73
+
+  * to-zig: leaves this word with the compiler, because as Zig it would be slower
+
+  pastiche  zig build -Doptimize=ReleaseFast, compiled by its own x86 compiler
+  to-zig    the same program with its word translated by to-zig:, the library
+            already built. The library itself is built with ReleaseSafe.
+  Zig       0.16.0, ReleaseFast, which skips the overflow checks pastiche makes.
+            It may also shorten some loops, as in the 1 ms ones.
+  Java      OpenJDK 25.0.5      Clojure  1.12.0, of which about 442 ms is startup
+  LuaJIT    2.1                 Lua      5.1.5
+  Node      26.13.1             Python   3.13.5
+
+  Best of 7 runs (Clojure 5; a run over 3 s is not repeated). All languages that
+  ran a benchmark gave the same answer. "-" means there is no program for it.
+
+  to-zig: differs from the pastiche column in two programs: the integer loop is
+  written as a word there (pastiche's is a top-level loop on a box), and fib has
+  a signature and uses if/else.
+
+
+2. Interpreter, compiler and to-zig: (6 benchmarks, ReleaseSafe build)
+
+  benchmark        interpreted  compiler  as Zig  first build
+  integer loop             211        26      18         2339
+  recursion (fib)           92        11      12           96
+  decimal loop             139        23      13           95
+  map lookups              129       129      68          107
+  map updates               78        92      61          112
+  string building           87        86      52          111
+
+  interpreted   PASTICHE_JIT=0
+  compiler      the x86 compiler (src/jit.zig), the default
+  as Zig        the word translated with to-zig:, library already built
+  first build   extra time the first run takes to build the library. The
+                benchmark starts with an empty cache, so the first row also
+                pays for Zig's own one-time setup.
+
+What each one does
+  integer loop     3,000,000 times: add i*i and take the remainder of 1000003
+  recursion        fib 28
+  decimal loop     3,000,000 times: add 0.5, multiply by 1.0000001
+  map lookups      1,000,000 times: get and at-or on a two-key map
+  map updates      300,000 times: assoc a counter into a map
+  string building  300,000 times: concat, >str, upper, length

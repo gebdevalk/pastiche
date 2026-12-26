@@ -223,6 +223,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `time` | `( quot -- )` | run it, then print how long it took |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `to-array` | `( vec kind -- array )` | what `>array kind` runs |
+| `to-zig!:` | `( -- )` | `to-zig!: name` is `to-zig:` for a word it would leave be as too slow |
 | `to-zig:` | `( -- )` | `to-zig: name` translates a word to Zig and runs it as that (a trial) |
 | `trim` | `( str -- str )` | without blanks at either end |
 | `true` | `( -- ? )` | truth |
