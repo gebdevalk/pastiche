@@ -1319,7 +1319,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "spawn", .spawn },        .{ "pop", .pop_last },  .{ "variant", .variant },
 });
 
-const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "depth", "-- n" },          .{ "+", "n n -- n" },       .{ "-", "n n -- n" },
     .{ "*", "n n -- n" },          .{ "/", "n n -- n" },       .{ "mod", "n n -- n" },
     .{ "gcd", "n n -- n" },        .{ "lcm", "n n -- n" },     .{ "ratio", "n n -- n" },
@@ -1361,7 +1361,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
 });
 
 /// those of `math` that are not `n -- n`
-const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+pub const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "pow", "n n -- n" },      .{ "atan2", "n n -- n" }, .{ "hypot", "n n -- n" },
     .{ "log-base", "n n -- n" }, .{ "pi", "-- n" },        .{ "tau", "-- n" },
     .{ "e", "-- n" },

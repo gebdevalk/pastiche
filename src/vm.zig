@@ -566,6 +566,8 @@ pub const Vm = struct {
     natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
     /// the words translated to Zig (gear.zig)
     gears: std.ArrayList(*const anyopaque) = .empty,
+    /// how deep translated code and what it calls are on the machine stack
+    gear_depth: u32 = 0,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -979,7 +981,7 @@ pub const Vm = struct {
 
     /// Take the union `match` is given, push what its arm starts with, and say how far on
     /// that arm is. Every variant needs an arm unless `else` takes the rest.
-    fn pickArm(self: *Vm, m: *const Match) Error!u32 {
+    pub fn pickArm(self: *Vm, m: *const Match) Error!u32 {
         const x = try self.pop();
         const r = switch (x) {
             .record => |r| if (r.type.is_union) r else return error.TypeMismatch,

@@ -315,6 +315,7 @@ fn prepare(t: *Thread, from: *Vm, q: *const Closure) !void {
     vm.search = from.search;
     for (from.foreign.items) |f| try vm.foreign.append(vm.a, f);
     for (from.natives.items) |f| try vm.natives.append(vm.a, f);
+    for (from.gears.items) |g| try vm.gears.append(vm.a, g);
     vm.bundle = from.bundle;
 
     var c: Copier = .{ .a = vm.a, .to = vm, .from = from };

@@ -1942,3 +1942,33 @@ test "words translated to Zig say what they said interpreted" {
     // a word written into the code and redefined: the code is out of date
     try sameInZig(": one ( num -- num ) 1 + ; : f ( num -- num ) one ;", "f", "1 f . : one ( num -- num ) 10 + ; 1 f .");
 }
+
+test "translated words use every kind of value and construct" {
+    try sameInZig(
+        \\struct P  x num  y num ;
+        \\union S  circle num  square num  none ;
+        \\: vecs ( num -- Vec ) n => [ ] to v 0 n for i => v i i * add to v end v '( 3 * ) map '( 2 mod 0 = ) filter ;
+        \\: curried ( num -- Vec ) k => [ 1 2 3 ] '( k + ) map ;
+        \\: called ( num -- num ) '( 1 + ) call ;
+        \\: field ( num -- num ) n => #P{ n n 1 + } to p p .x p .y * ;
+        \\: area ( S -- num ) match :circle r => r r * 3 * :square => dup * else => drop 0 end ;
+        \\: areas ( num -- num ) n => n S.circle area n S.square area + S.none area + ;
+        \\: buffers ( num -- num ) n => n :i64 new-buffer to b 0 n for i => b i i i * set! end 0 to s 0 n for i => s b i get + to s end s ;
+        \\: say ( num -- ) n => 0 n for i => i . end "done" print cr ;
+        \\: boxed ( num -- num ) n => 0 <box> to b 0 n for i => b @ i + b ! end b @ ;
+        \\: either ( num num -- num ) + ;
+        \\: down ( num -- num ) n => n 0 = if 0 else n 1 - down 1 + end ;
+        \\: across ( num num -- num ) n acc => n 0 = if acc else n 1 - acc 1 + across end ;
+        \\: pos ( num -- str ) n => cond when n 0 < => "neg" else => "pos" end ;
+    ,
+        "vecs curried called field areas buffers say boxed either down across pos",
+        \\10 vecs . 10 curried . 4 called . 6 field . 3 areas . 100 buffers . 3 say 100 boxed . 1.5 2 either . 1 2 either .
+        \\20000 down . 1000000 0 across . -1 pos . 1 pos .
+    );
+    // an error stops the word where it happens, after what it did before
+    try testing.expectError(error.DivideByZero, sameInZig(": f ( num -- num ) dup . 10 swap / ;", "f", "0 f ."));
+}
+
+test "a word translated in the background runs before and after" {
+    try sameInZig(": f ( num -- num ) 1 + ;", "", "zig-later: f 1 f . zig-wait 1 f .");
+}

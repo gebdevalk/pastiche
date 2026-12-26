@@ -115,6 +115,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `freeze` | `( buf -- array )` | a copy that cannot |
 | `gc` | `( -- )` | free what nothing can reach any more |
 | `gcd` | `( a b -- g )` | greatest common divisor |
+| `gear-call` | `( ... n -- x )` | run the Zig a word was translated into |
 | `get` | `( coll key -- x )` | at a position, under a key or in a field; an error if nothing |
 | `has?` | `( coll x -- ? )` | a member of a vector, set or array, a key of a map, a part of a string |
 | `help` | `( -- )` | `help name` shows what a word does |
@@ -194,6 +195,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `run-tasks` | `( -- )` | run the spawned tasks until each has come to its end |
 | `save` | `( -- )` | `save "file"` writes what has been defined to a file |
 | `see` | `( -- )` | `see name` shows the source of a word, `see Name` of a type |
+| `see-zig:` | `( -- )` | `see-zig: name` prints the Zig a word was translated into |
 | `seed` | `( n -- )` | the same n gives the same random numbers |
 | `self` | `( -- id )` | this thread; the first is 0 |
 | `send` | `( id x -- )` | put a copy of x in that thread's mailbox |
@@ -221,6 +223,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `time` | `( quot -- )` | run it, then print how long it took |
 | `to` | `( x -- )` | `x to name` sets a local, making it the first time |
 | `to-array` | `( vec kind -- array )` | what `>array kind` runs |
+| `to-zig:` | `( -- )` | `to-zig: name` translates a word to Zig and runs it as that (a trial) |
 | `trim` | `( str -- str )` | without blanks at either end |
 | `true` | `( -- ? )` | truth |
 | `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |
@@ -242,6 +245,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `write-file` | `( text path -- ok\|error )` | write a file |
 | `yield` | `( -- )` | in a task: let the others that are due run first |
 | `zig-call` | `( ... n -- x )` | call the Zig function a word was made from |
+| `zig-later:` | `( -- )` | `zig-later: name` is `to-zig:` without the wait: built behind, then used |
+| `zig-wait` | `( -- )` | wait for what `zig-later:` is building |
 | `zip` | `( [a] [b] -- [Vec] )` | pairs of the items of a and b, as long as the shorter |
 | `{` | `( -- )` | start a map, keys and values in turn: { :a 1 } |
 | `}` | `( -- )` | end a map, or a struct |
