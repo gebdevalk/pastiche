@@ -15,6 +15,7 @@ const records = vm_mod.records;
 const types = @import("types.zig");
 const Error = vm_mod.Error;
 const native = @import("native.zig");
+const strings = @import("strings.zig");
 const abi = @import("abi");
 const rt = @import("gear_rt.zig");
 const Slot = abi.Slot;
@@ -1828,7 +1829,7 @@ fn hField(ctx: *anyopaque, x: *const rt.Val, n: u32, of: u32, out: *rt.Val) call
     return 0;
 }
 fn hConcat(ctx: *anyopaque, x: *const Slot, y: *const Slot, out: *Slot) callconv(.c) u32 {
-    const r = std.mem.concat(making(ctx).a, u8, &.{ rt.text(x.*), rt.text(y.*) }) catch return Ctx.of(ctx).stop(error.OutOfMemory);
+    const r = strings.concat(making(ctx), rt.text(x.*), rt.text(y.*)) catch return Ctx.of(ctx).stop(error.OutOfMemory);
     out.* = rt.str(r);
     return 0;
 }
@@ -1838,7 +1839,7 @@ fn hUpper(ctx: *anyopaque, x: *const Slot, out: *Slot) callconv(.c) u32 {
     return 0;
 }
 fn hToStr(ctx: *anyopaque, x: i64, out: *Slot) callconv(.c) u32 {
-    const r = std.fmt.allocPrint(making(ctx).a, "{d}", .{x}) catch return Ctx.of(ctx).stop(error.OutOfMemory);
+    const r = strings.of(making(ctx), .{ .int = x }) catch return Ctx.of(ctx).stop(error.OutOfMemory);
     out.* = rt.str(r);
     return 0;
 }

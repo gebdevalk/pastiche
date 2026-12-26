@@ -5,7 +5,8 @@
 //!
 //! A task that goes on too long without stopping is interrupted, but only between two
 //! passes of a loop or where a word calls itself or another as the last thing it does:
-//! what one pass does is never cut in two.
+//! what one pass does is never cut in two. That goes for machine code too, which then has
+//! a stack of its own (fibers.zig).
 //!
 //! A task's `time` is the moment it last meant to wake. `sleep` counts from there, not
 //! from when the task got to run, so a voice does not drift.
@@ -41,6 +42,8 @@ pub const Task = struct {
     seq: u64 = 0,
     /// what `sleep` counts from
     time: i128 = 0,
+    /// the native code it was in when it stopped
+    fiber: ?*@import("fibers.zig").Fiber = null,
 };
 
 fn swap(vm: *Vm, t: *Task) void {
@@ -105,9 +108,19 @@ pub fn sleepUntil(vm: *Vm, moment: i128) Error!bool {
 /// Called where a task may be interrupted: stop it if it has had its share.
 pub fn interrupt(vm: *Vm) Error!bool {
     const t = vm.running orelse return false;
-    if (prims.nowNs() < vm.slice_end) return false;
+    // not under a primitive that waits for a result, nor twice
+    if (vm.floor != 0 or prims.nowNs() < vm.slice_end) return false;
+    const frames = vm.frames.items;
+    if (frames.len != 0 and frames[frames.len - 1].kind == .pause) return false;
     try stop(vm, t, 0);
     return true;
+}
+
+/// Native code of the running task has stopped part of the way: go on with it after the
+/// others have had their turn. Should it give up then, `code` is run instead.
+pub fn stopNative(vm: *Vm, code: *const vm_mod.Code) Error!void {
+    try vm.pushFrame(.{ .kind = .native, .a = .{ .code = code } });
+    try stop(vm, vm.running.?, 0);
 }
 
 /// Run the tasks until every one has come to its end.
@@ -119,7 +132,10 @@ pub fn runAll(vm: *Vm) Error!void {
     // what was spawned before now starts from the same moment
     const start = prims.nowNs();
     for (vm.tasks.items) |t| t.time = start;
-    errdefer vm.tasks.clearRetainingCapacity();
+    errdefer {
+        vm.tasks.clearRetainingCapacity();
+        for (vm.fibers.items) |f| f.busy = false;
+    }
     while (vm.tasks.items.len > 0) {
         var next: usize = 0;
         for (vm.tasks.items, 0..) |t, i| {

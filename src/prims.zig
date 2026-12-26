@@ -840,9 +840,7 @@ fn substr(vm: *Vm) Error!void {
     try vm.push(.{ .str = s[lo .. lo + cnt] });
 }
 fn toStr(vm: *Vm) Error!void {
-    var aw: std.Io.Writer.Allocating = .init(vm.a);
-    try vm_mod.writeValue(&aw.writer, try vm.pop(), false);
-    try vm.push(.{ .str = aw.written() });
+    try vm.push(.{ .str = try @import("strings.zig").of(vm, try vm.pop()) });
 }
 fn strToInt(vm: *Vm) Error!void {
     const s = try vm.popStr();

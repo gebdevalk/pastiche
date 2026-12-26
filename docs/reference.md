@@ -265,18 +265,29 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 ## Machine code
 
-On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios and flags is compiled to
+On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags and strings is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
-locals, `@` and `!` on boxes of numbers or flags, `if`, `cond`, `while`, `for`, and calls of
+locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, and calls of
 words that are the same. A `for` or `while` outside any definition is compiled too. It gives
 the same results and errors: when something is out of the ordinary, such as a number too
 large, the interpreter runs the code again from the start, and no box has been written to.
 
-A word is compiled for the kinds of the first values it is given. Given others later, such as
-decimals where it first had whole numbers, it is interpreted.
+A word is compiled for the kinds of values it is given, and again when it is given others,
+such as decimals where it first had whole numbers: up to six ways, after which any new kind is
+interpreted. So is a call with something machine code does not hold, such as `nil` or a map.
+Constants that are numbers, flags or strings are compiled into the words that use them.
+
+In a task, compiled code stops when the task has had its share, as interpreted code does, and
+goes on from there later. Code that works on a box, a buffer or a vector it was given, or that
+makes a buffer, cannot stop part of the way: when it takes longer than a task's share of one
+millisecond, the interpreter does it instead, there and from then on.
+
 A ratio is compiled while its numerator and denominator each fit in 32 bits. A larger one,
 or a result that grows larger, is left to the interpreter, which has 64 bits for each: the
 results are the same, only slower. So is a ratio mixed with a decimal.
+
+Of strings, `concat`, `>str`, `length`, `upper`, `lower`, `=` and `<` are compiled. Adding to the
+end of the string made last copies only what is added, so text can be built up in a loop.
 
 A struct that is built, read with `.field` and dropped is never made: its fields are held as
 locals are, and checked as the struct checks them.
@@ -284,7 +295,7 @@ locals are, and checked as the struct checks them.
     struct P  x num  y num ;
     : work ( num -- num )  n => 0 to a 0 n for i => #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;
 
-This holds inside a definition, for fields that are numbers or flags. A struct that is
+This holds inside a definition, for fields that are numbers, flags or strings. A struct that is
 returned, stored, printed or compared is built as ever, and the word that does it is
 interpreted. So is one that hands a struct to a word with names of its own.
 
@@ -307,7 +318,7 @@ numbers, decimals or flags, all of one kind, and the quotations ones that could 
 (`v =>`) or with blocks are not put into a chain. A vector that is kept, named, printed or
 returned is built step by step, each step a native loop, as is one outside a definition.
 
-Everything else is interpreted, as are tasks, the debugger and the profiler. So is a loop that
+Everything else is interpreted, as is all code under the debugger and the profiler. So is a loop that
 hands a box to a word too large to be put in its place, and code where two names it uses hold
 one box. `PASTICHE_JIT=0` turns it off.
 

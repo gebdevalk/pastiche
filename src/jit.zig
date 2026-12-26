@@ -1,5 +1,5 @@
-//! Machine code for words that compute with whole numbers, decimals, ratios and flags, on
-//! x86-64 Linux. A struct that is built, read and dropped is kept in locals and never made.
+//! Machine code for words that compute with whole numbers, decimals, ratios, flags and
+//! strings, on x86-64 Linux. A struct that is built, read and dropped is kept in locals and never made.
 //!
 //! A word is compiled when everything it does is arithmetic, comparison, shuffling,
 //! locals, `if`, `cond`, `while`, `for`, and calls of words that are the same. Such a
@@ -28,6 +28,9 @@ const records = vm_mod.records;
 const arrays = @import("arrays.zig");
 const gear = @import("gear.zig");
 const regs = @import("regs.zig");
+const prims = @import("prims.zig");
+const strings = @import("strings.zig");
+const fibers = @import("fibers.zig");
 const rational = @import("rational.zig");
 const Vm = vm_mod.Vm;
 const Word = vm_mod.Word;
@@ -54,23 +57,44 @@ const max_hidden = 48;
 /// refs from here up are things known while compiling, below it cells of boxes
 const first_object = 128;
 
-/// What a slot holds: a whole number, a flag, a decimal or a ratio. A ratio is its
+/// What a slot holds: a whole number, a flag, a decimal, a ratio or the address of a
+/// string's `Head`. A ratio is its
 /// numerator in the low 32 bits and its denominator in the high ones; one with a larger
 /// part is left to the interpreter.
-const Ty = enum(u2) { num, flag, float, ratio };
-/// The kinds of some slots, two bits to each.
-const Kinds = u128;
+const Ty = enum(u3) { num, flag, float, ratio, str };
+/// The kinds of some slots, so many bits to each.
+const Kinds = u192;
+const kind_bits = 3;
+
+/// Where a string is and how long, in a block the collector knows: a slot has room for
+/// one address only. Given out from blocks of many.
+pub const Head = extern struct { ptr: [*]const u8, len: usize };
+
+fn headOf(vm: *Vm, s: []const u8) std.mem.Allocator.Error!i64 {
+    if (vm.heads.len == 0) {
+        vm.heads = try vm.a.alloc(Head, 32);
+        @memset(std.mem.sliceAsBytes(vm.heads), 0);
+    }
+    const h = &vm.heads[0];
+    vm.heads = vm.heads[1..];
+    h.* = .{ .ptr = s.ptr, .len = s.len };
+    return @bitCast(@intFromPtr(h));
+}
+fn textOf(x: i64) []const u8 {
+    const h: *const Head = @ptrFromInt(@as(usize, @bitCast(x)));
+    return h.ptr[0..h.len];
+}
 
 fn tyAt(k: Kinds, i: usize) Ty {
-    return @enumFromInt(@as(u2, @truncate(k >> @intCast(2 * i))));
+    return @enumFromInt(@as(u3, @truncate(k >> @intCast(kind_bits * i))));
 }
 fn with(k: Kinds, i: usize, t: Ty) Kinds {
-    const at: u7 = @intCast(2 * i);
-    return (k & ~(@as(Kinds, 3) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
+    const at: std.math.Log2Int(Kinds) = @intCast(kind_bits * i);
+    return (k & ~(@as(Kinds, 7) << at)) | (@as(Kinds, @intFromEnum(t)) << at);
 }
 /// The bits of the first `n` slots.
 fn lowest(n: usize) Kinds {
-    return if (n >= 64) ~@as(Kinds, 0) else (@as(Kinds, 1) << @intCast(2 * n)) - 1;
+    return if (n >= 64) ~@as(Kinds, 0) else (@as(Kinds, 1) << @intCast(kind_bits * n)) - 1;
 }
 fn tyOf(v: Value) ?Ty {
     return switch (v) {
@@ -80,6 +104,10 @@ fn tyOf(v: Value) ?Ty {
         .rat => |r| if (pack(r) != null) .ratio else null,
         else => null,
     };
+}
+/// The same, for a value on its own: a vector is not walked for its strings.
+fn tyAlone(v: Value) ?Ty {
+    return if (v == .str) .str else tyOf(v);
 }
 /// A ratio in one word, if both its parts are small enough.
 fn pack(r: rational.Rat) ?i64 {
@@ -99,15 +127,97 @@ pub const State = union(enum) {
     untried,
     /// this body cannot be compiled
     never: *const Code,
-    unit: *const Unit,
+    units: *Units,
     /// a word of the library that can walk a vector in one go, when its quotation can
     /// be compiled; and the body it has, which does the same
     bulk: struct { kind: Bulk, code: *const Code },
 };
 
+/// How many kinds of arguments one word is compiled for.
+const max_ways = 6;
+
+/// A word compiled for each kind of arguments it has been given, and the kinds it could
+/// not be compiled for.
+const Units = struct {
+    code: *const Code,
+    nin: u32,
+    made: [max_ways]*Unit = undefined,
+    nmade: u32 = 0,
+    failed: [max_ways]Given = undefined,
+    nfailed: u32 = 0,
+    /// the last kinds that came to nothing, as `brief` gives them: looked at first
+    known: u64 = 0,
+};
+
+/// What a word is given: the kinds of its arguments, and whether in a task.
+const Given = struct {
+    in: Kinds = 0,
+    /// which arguments are boxes, and what those, in order, hold
+    boxes: u64 = 0,
+    cells: Kinds = 0,
+    ncells: u32 = 0,
+    /// which arguments are vectors, unpacked for the code, and what those hold
+    vecs: u64 = 0,
+    vec_flags: Kinds = 0,
+    nvec: u32 = 0,
+    /// those of them that are buffers or arrays, and of what
+    mems: [max_slots]u8 = @splat(0),
+    task: bool,
+
+    /// Null when one of them is something native code does not hold.
+    fn of(vm: *const Vm, nin: u32) ?Given {
+        var g: Given = .{ .task = vm.running != null };
+        const items = vm.stack.items;
+        if (items.len < nin) return null;
+        for (items[items.len - nin ..], 0..) |v, i| switch (v) {
+            .int, .boolean, .float, .rat, .str => g.in = with(g.in, i, tyAlone(v) orelse return null),
+            .vec => |x| {
+                g.vecs |= @as(u64, 1) << @intCast(i);
+                if (x.len != 0) g.vec_flags = with(g.vec_flags, i, tyOf(x.get(0)) orelse return null);
+                g.nvec += 1;
+            },
+            .array, .buffer => |x| {
+                g.vecs |= @as(u64, 1) << @intCast(i);
+                g.mems[i] = memCode(x.elem, v == .buffer);
+                g.nvec += 1;
+            },
+            .box => |box| {
+                g.boxes |= @as(u64, 1) << @intCast(i);
+                g.cells = with(g.cells, g.ncells, tyAlone(box.*) orelse return null);
+                g.ncells += 1;
+            },
+            else => return null,
+        };
+        return g;
+    }
+};
+
+/// The kinds of up to seven arguments in one word, a byte to each, and the task: equal
+/// when `Given` is. 0 when there are more, or one that native code does not hold.
+inline fn brief(vm: *const Vm, nin: u32) u64 {
+    if (nin > 7) return 0;
+    var x: u64 = if (vm.running != null) 3 else 2;
+    const items = vm.stack.items;
+    for (items[items.len - nin ..]) |v| {
+        const code: u8 = switch (v) {
+            .int => 1,
+            .boolean => 2,
+            .float => 3,
+            .str => 4,
+            .rat => 5,
+            .array, .buffer => |a| 0x80 | memCode(a.elem, v == .buffer),
+            // what these hold is looked at with more care
+            .vec, .box => return 0,
+            else => 6,
+        };
+        x = x << 8 | code;
+    }
+    return x;
+}
+
 const Bulk = enum { iota, map, filter, fold };
 /// quotations compiled for the words above, by their body and the kinds they are given
-pub const Quotes = std.AutoHashMapUnmanaged(struct { code: *const Code, nin: u32, in: Kinds }, ?*const Unit);
+pub const Quotes = std.AutoHashMapUnmanaged(struct { code: *const Code, nin: u32, in: Kinds, task: bool }, ?*const Unit);
 /// fewer items than this, and compiling is not worth it the first time
 const worth = 64;
 const max_items = 1 << 24;
@@ -127,20 +237,20 @@ pub const Unit = struct {
     enter: Trampoline,
     entry: [*]const u8,
     nin: u32,
-    in: Kinds,
-    /// which arguments are boxes, and what those, in order, hold
-    boxes: u64,
-    cells: Kinds,
+    given: Given,
     nout: u32,
     out: Kinds,
-    /// which arguments are vectors, unpacked for the code, and what those hold
-    vecs: u64,
-    vec_flags: Kinds,
-    /// those of them that are buffers or arrays, and of what
-    mems: [max_slots]u8,
+    /// may it stop part of the way? Not one that others would see half done
+    stops: bool,
+    /// it could not, and took longer than a task may: left to the interpreter there
+    slow: bool = false,
+    /// how many tasks have stopped in it
+    held: u32 = 0,
     /// how many calls deep it may go
     depth: u32,
     deps: []const Dep,
+    /// the strings written in the code, which only the code names
+    kept: []const *const Head,
     memory: Memory,
 };
 
@@ -149,104 +259,204 @@ fn implOf(w: *const Word) usize {
         // with a translation that has come, callers may have to be made anew
         .code => |c| @intFromPtr(c) +% if (w.gear) |g| (if (gear.ready(w, g)) @intFromPtr(g) else 0) else 0,
         .prim => |p| @intFromPtr(p),
+        .closure => |q| @intFromPtr(q),
         else => 0,
     };
 }
 
-/// Run `w` natively if it can be: true when it has been run.
-pub fn call(vm: *Vm, w: *Word) bool {
-    if (!supported) return false;
+/// What came of running a word natively: `no`, nothing was done; `stopped`, the task has
+/// had its share and the code is to be gone on with by `proceed`.
+pub const Ran = enum { no, done, stopped };
+
+/// Run `w` natively if it can be.
+pub noinline fn call(vm: *Vm, w: *Word) Ran {
+    if (!supported) return .no;
     const code = w.impl.code;
-    var unit: *const Unit = undefined;
-    switch (w.jit) {
+    const us: *Units = switch (w.jit) {
         .bulk => |b| {
             if (b.code != code) {
                 w.jit = .untried;
                 return call(vm, w);
             }
-            return bulk(vm, b.kind) catch false;
+            return if (bulk(vm, b.kind) catch false) .done else .no;
         },
         .never => |c| {
-            if (c == code) return false;
+            if (c == code) return .no;
             w.jit = .untried;
             return call(vm, w);
         },
-        .unit => |u| {
-            for (u.deps) |d| if (implOf(d.word) != d.impl) {
-                // only this word holds it
-                unmap(vm, u.memory);
+        .units => |us| us: {
+            if (us.code != code) {
+                discard(vm, us);
                 w.jit = .untried;
                 return call(vm, w);
-            };
-            unit = u;
+            }
+            break :us us;
         },
-        .untried => {
-            unit = compile(vm, w) catch null orelse {
-                // too few values yet to know their kinds: ask again next time
-                const items = vm.stack.items;
-                const large = for (items[items.len -| max_slots..]) |v| {
-                    if (wide(v)) break true;
-                } else false;
-                if (items.len != 0 and !large) w.jit = .{ .never = code };
-                return false;
+        .untried => us: {
+            const nin = arityOf(vm, w) catch |e| {
+                if (e == error.No) w.jit = .{ .never = code };
+                return .no;
             };
-            w.jit = .{ .unit = unit };
+            const us = vm.a.create(Units) catch return .no;
+            us.* = .{ .code = code, .nin = nin };
+            w.jit = .{ .units = us };
+            break :us us;
         },
+    };
+    if (vm.stack.items.len < us.nin) return .no;
+    const kinds = brief(vm, us.nin);
+    if (kinds != 0 and kinds == us.known) return .no;
+    for (us.made[0..us.nmade]) |u| {
+        if (u.given.task != (vm.running != null)) continue;
+        for (u.deps) |d| if (implOf(d.word) != d.impl) {
+            discard(vm, us);
+            w.jit = .untried;
+            return call(vm, w);
+        };
+        if (enter(vm, w, u)) |ran| return ran;
     }
+    // other kinds than any so far, or ones it cannot be compiled for
+    const given = Given.of(vm, us.nin) orelse {
+        // but a ratio may be a smaller one next time
+        if (kinds != 0 and !anyWide(vm, us.nin)) us.known = kinds;
+        return .no;
+    };
+    for (us.failed[0..us.nfailed]) |g| if (std.meta.eql(g, given)) {
+        us.known = kinds;
+        return .no;
+    };
+    for (us.made[0..us.nmade]) |u| if (std.meta.eql(u.given, given)) return .no;
+    if (us.nmade + us.nfailed == max_ways) {
+        if (us.nmade == 0) w.jit = .{ .never = code };
+        return .no;
+    }
+    var hopeless = false;
+    const made = compile(vm, w, given, &hopeless) catch |e| {
+        if (e == error.OutOfMemory) return .no;
+        if (hopeless) {
+            discard(vm, us);
+            w.jit = .{ .never = code };
+        } else {
+            us.known = kinds;
+            us.failed[us.nfailed] = given;
+            us.nfailed += 1;
+        }
+        return .no;
+    } orelse return .no;
+    us.made[us.nmade] = made;
+    us.nmade += 1;
+    return enter(vm, w, made) orelse .no;
+}
+
+/// Run `unit` on what is on the stack. Null when that is of other kinds than it is for.
+fn enter(vm: *Vm, w: *Word, unit: *Unit) ?Ran {
     const stack = &vm.stack;
-    if (stack.items.len < unit.nin) return false;
     const base = stack.items.len - unit.nin;
-    if (base + unit.nout > stack.capacity) return false;
-    const slots = vm.jit_stack;
+    if (base + unit.nout > stack.capacity) return .no;
+    const g = &unit.given;
+    // a stack of its own when it may stop, and there is room to note that it has
+    const fiber = if (unit.stops and vm.floor == 0 and vm.frames.capacity - vm.frames.items.len > 2) fibers.take(vm) else null;
+    var stopped = false;
+    defer if (fiber) |f| {
+        f.busy = stopped;
+    };
+    const slots = if (fiber) |f| f.slots() else vm.jit_stack;
     var held: [max_slots]*Value = undefined;
     var ncells: u32 = 0;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     var nvec: u32 = 0;
-    const vec_at = unit.nin + @popCount(unit.boxes);
+    const vec_at = unit.nin + g.ncells;
     for (stack.items[base..], 0..) |v, i| {
-        if (unit.boxes >> @intCast(i) & 1 != 0) {
-            if (v != .box) return false;
+        if (g.boxes >> @intCast(i) & 1 != 0) {
+            if (v != .box) return null;
             // two names for one box would each get a copy
-            for (held[0..ncells]) |other| if (other == v.box) return false;
+            for (held[0..ncells]) |other| if (other == v.box) return .no;
             slots[i] = 0;
-            slots[unit.nin + ncells] = raw(v.box.*, tyAt(unit.cells, ncells)) orelse return false;
+            slots[unit.nin + ncells] = rawAlone(vm, v.box.*, tyAt(g.cells, ncells)) orelse return null;
             held[ncells] = v.box;
             ncells += 1;
-        } else if (unit.mems[i] != 0) {
+        } else if (g.mems[i] != 0) {
             const x = switch (v) {
                 .array, .buffer => |x| x,
-                else => return false,
+                else => return null,
             };
-            if (memCode(x.elem, v == .buffer) != unit.mems[i]) return false;
+            if (memCode(x.elem, v == .buffer) != g.mems[i]) return null;
             slots[i] = 0;
             slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(x.items().ptr));
             slots[vec_at + 2 * nvec + 1] = @intCast(x.len);
             nvec += 1;
-        } else if (unit.vecs >> @intCast(i) & 1 != 0) {
-            if (v != .vec) return false;
-            const holds = tyAt(unit.vec_flags, i);
+        } else if (g.vecs >> @intCast(i) & 1 != 0) {
+            if (v != .vec) return null;
+            const holds = tyAt(g.vec_flags, i);
             var found = holds;
-            const items = (unpack(arena.allocator(), v.vec, &found) catch return false) orelse return false;
-            if (found != holds) return false;
+            const items = (unpack(arena.allocator(), v.vec, &found) catch return .no) orelse return null;
+            if (found != holds) return null;
             slots[i] = 0;
             slots[vec_at + 2 * nvec] = @bitCast(@intFromPtr(items.ptr));
             slots[vec_at + 2 * nvec + 1] = @intCast(items.len);
             nvec += 1;
-        } else slots[i] = raw(v, tyAt(unit.in, i)) orelse return false;
+        } else slots[i] = rawAlone(vm, v, tyAt(g.in, i)) orelse return null;
     }
+    if (g.task and unit.slow) return .no;
     const depth = @min(unit.depth, vm.frames.capacity - vm.frames.items.len);
+    if (fiber) |f| {
+        f.unit = unit;
+        f.depth = depth;
+        f.run = &onFiber;
+        f.prepare();
+        if (!f.go(vm)) {
+            stopped = true;
+            unit.held += 1;
+            vm.running.?.fiber = f;
+            return .stopped;
+        }
+        if (f.ran) return leave(vm, unit, slots);
+        w.jit = .{ .never = w.impl.code };
+        return .no;
+    }
     const gave_up = unit.enter(slots.ptr, slots.ptr + stack_len, depth, unit.entry) != 0;
     settle(!gave_up);
     if (gave_up) {
+        if (g.task and prims.nowNs() >= vm.slice_end) {
+            unit.slow = true;
+            return .no;
+        }
         // not tried again: a word that gives up deep down would do so over and over
-        w.jit = .{ .never = code };
-        return false;
+        w.jit = .{ .never = w.impl.code };
+        return .no;
     }
-    for (held[0..ncells], 0..) |box, k| box.* = value(slots[unit.nout + k], tyAt(unit.cells, k));
+    for (held[0..ncells], 0..) |box, k| box.* = value(slots[unit.nout + k], tyAt(g.cells, k));
+    return leave(vm, unit, slots);
+}
+
+/// Put what the code left in place of what it was given.
+fn leave(vm: *Vm, unit: *const Unit, slots: []const i64) Ran {
+    const stack = &vm.stack;
+    const base = stack.items.len - unit.nin;
     stack.items.len = base + unit.nout;
     for (stack.items[base..], 0..) |*v, i| v.* = value(slots[i], tyAt(unit.out, i));
-    return true;
+    return .done;
+}
+
+fn onFiber(f: *fibers.Fiber) bool {
+    const unit: *const Unit = @ptrCast(@alignCast(f.unit));
+    const slots = f.slots();
+    return unit.enter(slots.ptr, slots.ptr + slots.len, f.depth, unit.entry) == 0;
+}
+
+/// Go on with the native code the running task stopped in. What it was given is still on
+/// the task's stack, for when it gives up.
+pub fn proceed(vm: *Vm) Ran {
+    if (!supported) return .no;
+    const f = vm.running.?.fiber.?;
+    const unit: *Unit = @ptrCast(@alignCast(@constCast(f.unit)));
+    if (!f.go(vm)) return .stopped;
+    vm.running.?.fiber = null;
+    f.busy = false;
+    unit.held -= 1;
+    return if (f.ran) leave(vm, unit, f.slots()) else .no;
 }
 
 /// A value as native code holds it, if it is of the kind asked for.
@@ -261,8 +471,14 @@ fn raw(v: Value, ty: Ty) ?i64 {
     };
 }
 
+fn rawAlone(vm: *Vm, v: Value, ty: Ty) ?i64 {
+    if (ty != .str) return raw(v, ty);
+    return if (v == .str) headOf(vm, v.str) catch null else null;
+}
+
 fn value(x: i64, ty: Ty) Value {
     return switch (ty) {
+        .str => .{ .str = textOf(x) },
         .num => .{ .int = x },
         .flag => .{ .boolean = x != 0 },
         .float => .{ .float = @bitCast(x) },
@@ -297,6 +513,38 @@ fn exact(comptime op: Exact) *const fn (i64, i64, i64, i64, [*]i64) callconv(.c)
         }
     }.f;
 }
+
+/// Work on strings, done by what the interpreter does it with. What native code holds is
+/// on the machine stack and in `jit_stack`, where the collector looks, so it may run
+/// first. The arguments are the slots' contents, or `kind` a number that says what `x` is.
+const Text = struct {
+    fn join(x: i64, y: i64, out: *i64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const s = strings.concat(vm, textOf(x), textOf(y)) catch return 1;
+        out.* = headOf(vm, s) catch return 1;
+        return 0;
+    }
+    fn write(x: i64, kind: u64, out: *i64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const s = strings.of(vm, value(x, @enumFromInt(kind))) catch return 1;
+        out.* = headOf(vm, s) catch return 1;
+        return 0;
+    }
+    fn upper(x: i64, down: u64, out: *i64, vm: *Vm) callconv(.c) u64 {
+        vm.maybeCollect() catch return 1;
+        const s = (if (down != 0) std.ascii.allocLowerString(vm.a, textOf(x)) else std.ascii.allocUpperString(vm.a, textOf(x))) catch return 1;
+        out.* = headOf(vm, s) catch return 1;
+        return 0;
+    }
+    fn same(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
+        out.* = @intFromBool(std.mem.eql(u8, textOf(x), textOf(y)));
+        return 0;
+    }
+    fn less(x: i64, y: i64, out: *i64, _: *Vm) callconv(.c) u64 {
+        out.* = @intFromBool(std.mem.lessThan(u8, textOf(x), textOf(y)));
+        return 0;
+    }
+};
 
 /// Is the quotation nothing but `+` or `*`? Then a whole start may be taken as a decimal
 /// when the items are decimals: `0 '+ fold` gives the same as `0.0 '+ fold` would.
@@ -366,11 +614,11 @@ fn memCode(elem: records.FieldKind, mutable: bool) u8 {
 
 /// The compiled form of a quotation that takes `nin` values and leaves one.
 fn quote(vm: *Vm, code: *const Code, nin: u32, in: Kinds, items: usize) Failed!?*const Unit {
-    if (vm.jit_quotes.get(.{ .code = code, .nin = nin, .in = in })) |found| {
+    if (vm.jit_quotes.get(.{ .code = code, .nin = nin, .in = in, .task = vm.running != null })) |found| {
         const u = found orelse return null;
         for (u.deps) |d| if (implOf(d.word) != d.impl) {
             unmap(vm, u.memory);
-            _ = vm.jit_quotes.remove(.{ .code = code, .nin = nin, .in = in });
+            _ = vm.jit_quotes.remove(.{ .code = code, .nin = nin, .in = in, .task = vm.running != null });
             return quote(vm, code, nin, in, items);
         };
         return u;
@@ -378,13 +626,13 @@ fn quote(vm: *Vm, code: *const Code, nin: u32, in: Kinds, items: usize) Failed!?
     if (items < worth) return null;
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
-    var c: Compiler = .{ .vm = vm, .a = arena.allocator() };
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = vm.running != null };
     try c.jobs.append(c.a, .{ .word = null, .code = code, .nin = nin, .in = in, .nout = 1 });
-    const unit: ?*const Unit = if (c.all()) |_| try c.unit(0, 0) else |e| switch (e) {
+    const unit: ?*const Unit = if (c.all()) |_| try c.unit(.{ .task = vm.running != null }) else |e| switch (e) {
         error.No => null,
         error.OutOfMemory => return e,
     };
-    try vm.jit_quotes.put(vm.a, .{ .code = code, .nin = nin, .in = in }, unit);
+    try vm.jit_quotes.put(vm.a, .{ .code = code, .nin = nin, .in = in, .task = vm.running != null }, unit);
     return unit;
 }
 
@@ -433,6 +681,11 @@ fn unpack(a: std.mem.Allocator, v: *const vm_mod.Vec, ty: *Ty) Failed!?[]i64 {
     return out;
 }
 
+/// Has the task had its share? Looked at every so many items.
+fn late(vm: *const Vm, i: usize) bool {
+    return vm.running != null and i % 64 == 63 and prims.nowNs() >= vm.slice_end;
+}
+
 /// Do what the library word would, if every item and the quotation allow it. Nothing is
 /// changed before that is known: a false leaves the word to run as it is written.
 fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
@@ -462,9 +715,11 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
             const in = try unpack(a, top[0].vec, &ty) orelse return false;
             const each = try Each.init(vm, top[1], 1, with(0, 0, ty), in.len) orelse return false;
             if (kind == .filter and each.ty() != .flag) return false;
-            const out = try a.alloc(Value, in.len);
+            // strings made on the way are held by this alone
+            const out = try (if (each.ty() == .str) vm.a else a).alloc(Value, in.len);
             var n: usize = 0;
-            for (in) |x| {
+            for (in, 0..) |x, i| {
+                if (late(vm, i)) return false;
                 each.slots[0] = x;
                 const y = each.run() orelse return false;
                 if (kind == .map) {
@@ -491,7 +746,8 @@ fn bulk(vm: *Vm, kind: Bulk) (Failed || vm_mod.Error)!bool {
             const each = try Each.init(vm, top[2], 2, with(with(0, 0, start), 1, ty), in.len) orelse return false;
             // what it leaves is what it is given next
             if (each.ty() != start) return false;
-            for (in) |x| {
+            for (in, 0..) |x, i| {
+                if (late(vm, i)) return false;
                 each.slots[0] = acc;
                 each.slots[1] = x;
                 acc = each.run() orelse return false;
@@ -552,8 +808,8 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     var args: [max_taken]i64 = undefined;
     var in: Kinds = 0;
     for (stack.items[base..], 0..) |v, i| {
-        const ty = tyOf(v) orelse return false;
-        args[i] = raw(v, ty).?;
+        const ty = tyAlone(v) orelse return false;
+        args[i] = rawAlone(vm, v, ty) orelse return false;
         in = with(in, i, ty);
     }
 
@@ -586,17 +842,17 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
             root.local_box[i] = @intCast(k + 1);
             held[k] = v.box;
             v = v.box.*;
-            const ty = tyOf(v) orelse return false;
+            const ty = tyAlone(v) orelse return false;
             root.cell_flags = with(root.cell_flags, k, ty);
-            cells[k] = raw(v, ty).?;
+            cells[k] = rawAlone(vm, v, ty) orelse return false;
             root.ncells += 1;
             root.local_set |= bit;
         } else switch (v) {
             // not given a value yet, or left over from a loop that is done
             .nil => {},
             else => {
-                const ty = tyOf(v) orelse return false;
-                values[i] = raw(v, ty).?;
+                const ty = tyAlone(v) orelse return false;
+                values[i] = rawAlone(vm, v, ty) orelse return false;
                 root.local_set |= bit;
                 root.local_flags = with(root.local_flags, i, ty);
             },
@@ -610,6 +866,8 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
     defer _ = std.os.linux.munmap(memory.ptr, memory.len);
     if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
 
+    vm.jit_kept = try vm.a.dupe(*const Head, c.kept.items);
+    defer vm.jit_kept = &.{};
     const slots = vm.jit_stack;
     const m = root.ncells;
     @memcpy(slots[0..nin], args[0..nin]);
@@ -641,6 +899,13 @@ fn runBlock(vm: *Vm, code: *const Code, nin: u32) Failed!bool {
 
 const Memory = []align(std.heap.page_size_min) u8;
 
+/// Give up what a word was compiled to, but code a task has stopped in: that goes with
+/// the VM.
+fn discard(vm: *Vm, us: *Units) void {
+    for (us.made[0..us.nmade]) |u| if (u.held == 0) unmap(vm, u.memory);
+    us.nmade = 0;
+}
+
 fn unmap(vm: *Vm, memory: Memory) void {
     for (vm.jit_code.items, 0..) |m, i| if (m.ptr == memory.ptr) {
         _ = vm.jit_code.swapRemove(i);
@@ -654,11 +919,12 @@ pub fn release(vm: *Vm) void {
     if (!supported) return;
     for (vm.jit_code.items) |m| _ = std.os.linux.munmap(m.ptr, m.len);
     vm.jit_code.clearRetainingCapacity();
+    fibers.release(vm);
 }
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },  .{ "-", .sub },      .{ "*", .mul },    .{ "/", .div },
     .{ "mod", .mod }, .{ "=", .eq },      .{ "<", .lt },     .{ "and", .@"and" },
@@ -667,6 +933,8 @@ const prim_names = [_]struct { []const u8, Prim }{
     .{ "curry", .curry }, .{ "length", .length },
     .{ "mark", .mark }, .{ "mark>one", .one }, .{ "mark>struct", .build }, .{ "ratio", .ratio },
     .{ "get", .get }, .{ "set!", .set }, .{ "new-buffer", .new }, .{ "<box>", .box },
+    .{ "true", .true }, .{ "false", .false },
+    .{ "concat", .concat }, .{ ">str", .str }, .{ "upper", .upper }, .{ "lower", .lower },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -762,6 +1030,16 @@ const Compiler = struct {
     /// calls, and which job each goes to
     calls: std.ArrayList(struct { at: usize, job: usize }) = .empty,
     objects: std.ArrayList(Object) = .empty,
+    /// the strings written in the code
+    kept: std.ArrayList(*const Head) = .empty,
+    /// is it for a task, so that a loop has to look at the clock?
+    polls: bool = false,
+    /// and does any of it do so?
+    polled: bool = false,
+    /// does it make buffers, which are given up when any native code ends?
+    scratch: bool = false,
+    /// what stands in the way does so for arguments of any kind
+    hopeless: bool = false,
     /// the largest frame of any job, in words
     frame_words: u32 = 0,
     /// what the body being compiled may keep in registers
@@ -791,7 +1069,22 @@ const Compiler = struct {
     }
     /// room for the registers to be put away or got back
     fn site(c: *Compiler, kind: regs.Site) Failed!void {
-        try c.regs.site(c.a, &c.out, kind);
+        try c.regs.site(c.a, &c.out, kind, false);
+    }
+    /// Once round a loop, or where one word goes on as another: in a task, see now and
+    /// then whether it has had its share.
+    fn poll(c: *Compiler) Failed!void {
+        if (!c.polls) return;
+        c.polled = true;
+        try c.constant(@bitCast(@intFromPtr(&c.vm.ticks)));
+        try c.bytes(&.{ 0x48, 0x83, 0x28, 0x01 }); // sub qword [rax], 1
+        const on = try c.jump(&.{ 0x0f, 0x89 }); // jns
+        try c.regs.site(c.a, &c.out, .store, true);
+        try c.bytes(&.{ 0x48, 0xbf }); // mov rdi, vm
+        try c.word(@intFromPtr(c.vm));
+        try c.callOut(@intFromPtr(&fibers.poll));
+        try c.regs.site(c.a, &c.out, .load, true);
+        c.patch(on, c.out.items.len);
     }
     /// a jump whose target is not known yet: where its four bytes are
     fn jump(c: *Compiler, op: []const u8) Failed!usize {
@@ -843,7 +1136,8 @@ const Compiler = struct {
         var likely: Kinds = 0;
         for (0..effect.out) |i| {
             const flag = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .bool else false;
-            likely = with(likely, i, if (flag) .flag else if (decimals) .float else if (ratios) .ratio else .num);
+            const text = if (w.sig) |s| s.out[i] == .kind and s.out[i].kind == .str else i + 1 == effect.out and c.leavesText(w.impl.code, 0);
+            likely = with(likely, i, if (flag) .flag else if (text) .str else if (decimals) .float else if (ratios) .ratio else .num);
         }
         try c.jobs.append(c.a, .{ .word = w, .code = w.impl.code, .nin = nin, .in = in, .nout = effect.out, .out = likely });
         return c.jobs.items.len - 1;
@@ -852,7 +1146,10 @@ const Compiler = struct {
     fn writesRatio(c: *Compiler, code: *const Code) bool {
         for (code.ops) |op| switch (op) {
             .push => |v| if (v == .rat) return true,
-            .call => |w| if (c.primOf(w) == .ratio) return true,
+            .call => |w| {
+                if (c.primOf(w) == .ratio) return true;
+                if (constantOf(w)) |values| for (values) |v| if (v == .rat) return true;
+            },
             else => {},
         };
         return false;
@@ -977,15 +1274,33 @@ const Compiler = struct {
         });
     }
 
+    /// Call one of `Text` on what is in slot `x`, its result at slot `d`.
+    fn callText(c: *Compiler, f: anytype, x: Item, second: union(enum) { slot: u32, number: u8 }, d: u32) Failed!void {
+        try c.site(.store);
+        try c.slot(&.{ 0x48, 0x8b, 0xbb }, x.d); // mov rdi, [x]
+        switch (second) {
+            .slot => |y| try c.slot(&.{ 0x48, 0x8b, 0xb3 }, y), // mov rsi, [y]
+            .number => |n| try c.bytes(&.{ 0xbe, n, 0, 0, 0 }), // mov esi, n
+        }
+        try c.slot(&.{ 0x48, 0x8d, 0x93 }, d); // lea rdx, [rbx+d]
+        try c.bytes(&.{ 0x48, 0xb9 }); // mov rcx, vm
+        try c.word(@intFromPtr(c.vm));
+        try c.callZig(@intFromPtr(f));
+    }
+
     /// Call a function of ours whose arguments are in place, and give up if it says so.
     fn callZig(c: *Compiler, address: usize) Failed!void {
+        try c.callOut(address);
+        try c.site(.load);
+        c.regs.calls_ours = true;
+    }
+
+    fn callOut(c: *Compiler, address: usize) Failed!void {
         // the machine stack, set as Zig expects it, and as it was afterwards
         try c.bytes(&.{ 0x54, 0xff, 0x34, 0x24, 0x48, 0x83, 0xe4, 0xf0 }); // push rsp; push [rsp]; and rsp, -16
         try c.constant(@bitCast(@as(u64, address)));
         try c.bytes(&.{ 0xff, 0xd0, 0x48, 0x8b, 0x64, 0x24, 0x08, 0x48, 0x85, 0xc0 }); // call rax; mov rsp; test rax, rax
         try c.bail(&.{ 0x0f, 0x85 }); // jnz
-        try c.site(.load);
-        c.regs.calls_ours = true;
     }
 
     /// A whole number.
@@ -1045,7 +1360,7 @@ const Compiler = struct {
             .add, .sub, .mul, .div => {
                 const y = try popValue(b);
                 const x = try popValue(b);
-                if (x.ty == .flag or y.ty == .flag) return error.No;
+                for ([_]Ty{ x.ty, y.ty }) |t| if (t == .flag or t == .str) return error.No;
                 if (x.ty == .ratio or y.ty == .ratio) {
                     if (x.ty == .float or y.ty == .float) return error.No;
                     const d = try push(b, .ratio);
@@ -1102,6 +1417,7 @@ const Compiler = struct {
                 // a whole number and a decimal are compared exactly, which is left to the
                 // interpreter; a number and a flag are never equal, and have no order
                 if (x.ty != y.ty or (p == .lt and x.ty == .flag)) return error.No;
+                if (x.ty == .str) return c.callText(if (p == .eq) &Text.same else &Text.less, x, .{ .slot = y.d }, try push(b, .flag));
                 if (x.ty == .float) {
                     try c.float(x, 0);
                     try c.float(y, 1);
@@ -1121,14 +1437,14 @@ const Compiler = struct {
             .@"and", .@"or" => {
                 const y = try popValue(b);
                 const x = try popValue(b);
-                if (x.ty != y.ty or x.ty == .float or x.ty == .ratio) return error.No;
+                if (x.ty != y.ty or (x.ty != .num and x.ty != .flag)) return error.No;
                 try c.load(x.d);
                 try c.slot(if (p == .@"and") &.{ 0x48, 0x23, 0x83 } else &.{ 0x48, 0x0b, 0x83 }, y.d);
                 try c.store(try push(b, x.ty));
             },
             .not => {
                 const x = try popValue(b);
-                if (x.ty == .float or x.ty == .ratio) return error.No;
+                if (x.ty != .num and x.ty != .flag) return error.No;
                 try c.load(x.d);
                 if (x.ty == .flag) try c.bytes(&.{ 0x48, 0x83, 0xf0, 0x01 }) // xor rax, 1
                 else try c.bytes(&.{ 0x48, 0xf7, 0xd0 }); // not rax
@@ -1190,8 +1506,32 @@ const Compiler = struct {
                     try c.loadLocal(m.len);
                     return c.store(try push(b, .num));
                 }
+                if (x.box == 0 and x.ty == .str) {
+                    try c.load(x.d);
+                    try c.bytes(&.{ 0x48, 0x8b, 0x40, @offsetOf(Head, "len") }); // mov rax, [rax+len]
+                    return c.store(try push(b, .num));
+                }
                 const s = c.stream(x.box) orelse return error.No;
                 try c.loop(b, s, null);
+            },
+            .true, .false => {
+                try c.constant(@intFromBool(p == .true));
+                try c.store(try push(b, .flag));
+            },
+            .concat => {
+                const y = try popValue(b);
+                const x = try popValue(b);
+                if (x.ty != .str or y.ty != .str) return error.No;
+                try c.callText(&Text.join, x, .{ .slot = y.d }, try push(b, .str));
+            },
+            .str => {
+                const x = try popValue(b);
+                try c.callText(&Text.write, x, .{ .number = @intFromEnum(x.ty) }, try push(b, .str));
+            },
+            .upper, .lower => {
+                const x = try popValue(b);
+                if (x.ty != .str) return error.No;
+                try c.callText(&Text.upper, x, .{ .number = @intFromBool(p == .lower) }, try push(b, .str));
             },
             .get => try c.getItem(b),
             .set => try c.setItem(b),
@@ -1372,6 +1712,7 @@ const Compiler = struct {
             .elem => |e| e,
             else => return error.No,
         };
+        c.scratch = true;
         const n = try popNum(b);
         const at = try hidden(b);
         const len = try hidden(b);
@@ -1454,7 +1795,8 @@ const Compiler = struct {
         switch (k) {
             .any => {},
             .r64, .r128 => if (ty != .ratio) return error.No,
-            .num => if (ty == .flag) return error.No,
+            .num => if (ty == .flag or ty == .str) return error.No,
+            .str => if (ty != .str) return error.No,
             .bool => if (ty != .flag) return error.No,
             .f64 => if (ty != .float) return error.No,
             .i64 => if (ty != .num) return error.No,
@@ -1645,20 +1987,38 @@ const Compiler = struct {
             .call => |w| w,
             else => return false,
         };
-        if (c.primOf(w)) |p| return p == .eq or p == .lt or (p == .not and code.ops.len > 1 and c.leavesFlag(&.{ .ops = code.ops[0 .. code.ops.len - 1], .nslots = 0 }, deep + 1));
+        if (c.primOf(w)) |p| return p == .eq or p == .lt or p == .true or p == .false or (p == .not and code.ops.len > 1 and c.leavesFlag(&.{ .ops = code.ops[0 .. code.ops.len - 1], .nslots = 0 }, deep + 1));
         if (w.sig) |s| return s.out.len == 1 and s.out[0] == .kind and s.out[0].kind == .bool;
         return w.impl == .code and c.leavesFlag(w.impl.code, deep + 1);
+    }
+
+    /// Does the body end by making a string? A guess of the same sort.
+    fn leavesText(c: *Compiler, code: *const Code, deep: u32) bool {
+        if (deep == 4 or code.ops.len == 0) return false;
+        const w = switch (code.ops[code.ops.len - 1]) {
+            .call => |w| w,
+            .push => |v| return v == .str,
+            else => return false,
+        };
+        if (constantOf(w)) |values| return values.len != 0 and values[values.len - 1] == .str;
+        if (c.primOf(w)) |p| return p == .concat or p == .str or p == .upper or p == .lower;
+        if (w.sig) |s| return s.out.len == 1 and s.out[0] == .kind and s.out[0].kind == .str;
+        return w.impl == .code and c.leavesText(w.impl.code, deep + 1);
     }
 
     /// What a quotation given an `x` probably leaves. Verified like any other guess.
     fn guess(c: *Compiler, code: *const Code, x: Ty) Ty {
         if (c.leavesFlag(code, 0)) return .flag;
+        if (c.leavesText(code, 0)) return .str;
+        // of a string it makes something else
+        if (x == .str and code.ops.len != 0) return if (writesDecimal(code)) .float else .num;
         return if (writesDecimal(code)) .float else if (c.writesRatio(code)) .ratio else x;
     }
 
     fn writesDecimal(code: *const Code) bool {
         for (code.ops) |op| {
             if (op == .push and op.push == .float) return true;
+            if (op == .call) if (constantOf(op.call)) |values| for (values) |v| if (v == .float) return true;
         }
         return false;
     }
@@ -1810,6 +2170,7 @@ const Compiler = struct {
         } else try c.increment(acc);
         for (skips.items) |at| c.patch(at, c.out.items.len);
         try c.increment(index);
+        try c.poll();
         const round = try c.jump(&.{0xe9});
         c.patch(round, top);
         try c.loopBack(round, top);
@@ -1831,7 +2192,7 @@ const Compiler = struct {
         for (code.ops) |op| switch (op) {
             // a word that makes a box is compiled as a word, not put in place
             .call => |w| if (c.primOf(w) == .box or c.primOf(w) == null and (w.impl != .code or !c.small(w.impl.code, deep + 1))) return false,
-            .push => |v| if (tyOf(v) == null) return false,
+            .push => |v| if (tyAlone(v) == null) return false,
             else => return false,
         };
         return true;
@@ -1848,12 +2209,30 @@ const Compiler = struct {
         };
     }
 
+    /// What `constant` made of the word: values to push, and nothing to do.
+    fn constantOf(w: *const Word) ?[]const Value {
+        if (w.impl != .closure or w.impl.closure.code.ops.len != 0) return null;
+        return w.impl.closure.curried;
+    }
+
     fn literal(c: *Compiler, b: *Body, v: Value) Failed!void {
         switch (v) {
             .int, .boolean, .float, .rat => {
                 const ty = tyOf(v) orelse return error.No;
                 try c.constant(raw(v, ty).?);
                 try c.store(try push(b, ty));
+            },
+            .str => |s| {
+                const head = for (c.kept.items) |h| {
+                    if (h.ptr == s.ptr and h.len == s.len) break h;
+                } else made: {
+                    const h = try c.vm.a.create(Head);
+                    h.* = .{ .ptr = s.ptr, .len = s.len };
+                    try c.kept.append(c.a, h);
+                    break :made h;
+                };
+                try c.constant(@bitCast(@intFromPtr(head)));
+                try c.store(try push(b, .str));
             },
             .kw => |k| try c.pushObject(b, .{ .elem = arrays.elementKind(k) orelse return error.No }),
             // what a struct literal says of itself
@@ -1862,7 +2241,10 @@ const Compiler = struct {
                 if (q.curried.len != 0) return error.No;
                 try c.pushObject(b, .{ .quote = .{ .code = q.code, .caps = &.{} } });
             },
-            else => return error.No,
+            else => {
+                c.hopeless = true;
+                return error.No;
+            },
         }
     }
 
@@ -1892,10 +2274,18 @@ const Compiler = struct {
             try c.depend(w);
             return c.prim(b, p);
         }
-        if (w.impl != .code) return error.No;
+        if (constantOf(w)) |values| {
+            try c.depend(w);
+            for (values) |v| try c.literal(b, v);
+            return;
+        }
+        if (w.impl != .code) {
+            c.hopeless = true;
+            return error.No;
+        }
         // Work that goes round is worth leaving to its translation, which only the
         // interpreter calls; a word that does little is quicker as part of this code
-        if (w.gear) |g| if (gear.ready(w, g) and c.jobs.items[0].word != w and c.long(w)) return error.No;
+        if (w.gear) |g| if (!c.polls and gear.ready(w, g) and c.jobs.items[0].word != w and c.long(w)) return error.No;
         if (c.reads(w)) |name| {
             try c.depend(w);
             const x = try pop(b);
@@ -1932,7 +2322,7 @@ const Compiler = struct {
         // a box is a cell of this frame, which a word called cannot reach
         for (s.boxes[s.depth - nin .. s.depth]) |box| if (box != 0) return error.No;
         const first = s.depth - nin;
-        const in = if (nin == 0) 0 else s.kinds >> @intCast(2 * first) & lowest(nin);
+        const in = if (nin == 0) 0 else s.kinds >> @intCast(kind_bits * first) & lowest(nin);
         const i = try c.job(w, nin, in);
         const callee = c.jobs.items[i];
         for (0..nin) |_| _ = try pop(b);
@@ -1940,6 +2330,7 @@ const Compiler = struct {
         // the last call of a body, with nothing of ours beneath it: go there, so that a
         // word that ends by calling itself runs in constant depth
         if (tail and first == 0 and b.root == null) {
+            try c.poll();
             try c.leave(b, 0);
             try c.jobs.items[from].tails.append(c.a, i);
             try c.calls.append(c.a, .{ .at = try c.jump(&.{0xe9}), .job = i });
@@ -2093,6 +2484,7 @@ const Compiler = struct {
                 },
                 .loop_top => {},
                 .back => |n| {
+                    try c.poll();
                     try c.goTo(&b, &.{0xe9}, i + 1 - n);
                     b.now = null;
                 },
@@ -2136,6 +2528,7 @@ const Compiler = struct {
                     try c.store(try push(&b, .num));
                 },
                 .for_back => |x| {
+                    try c.poll();
                     const index = try local(&b, x.slot);
                     try c.loadLocal(index);
                     try c.slot(&.{ 0x48, 0x03, 0x84, 0x24 }, try local(&b, x.slot + 2)); // add rax, step
@@ -2147,7 +2540,10 @@ const Compiler = struct {
                     try c.goTo(&b, &.{0xe9}, i + 1 - x.back);
                     b.now = null;
                 },
-                .@"try", .match => return error.No,
+                .@"try", .match => {
+                    c.hopeless = true;
+                    return error.No;
+                },
             }
         }
 
@@ -2250,7 +2646,7 @@ const Compiler = struct {
     }
 
     /// What calls the first job from outside.
-    fn unit(c: *Compiler, boxes: u64, cells: Kinds) Failed!?*Unit {
+    fn unit(c: *Compiler, given: Given) Failed!?*Unit {
         const vm = c.vm;
         const memory = try c.install() orelse return null;
         try vm.jit_code.append(vm.a, memory);
@@ -2260,17 +2656,14 @@ const Compiler = struct {
             .enter = @ptrCast(memory.ptr),
             .entry = memory.ptr + first.at,
             .nin = first.nin,
-            .in = first.in,
-            .boxes = boxes,
-            .cells = cells,
+            .given = given,
             .nout = first.nout.?,
             .out = first.out,
-            .vecs = 0,
-            .vec_flags = 0,
-            .mems = @splat(0),
+            .stops = given.task and given.boxes == 0 and given.vecs == 0 and !c.scratch and c.polled,
             .depth = c.deepest(),
             // kept where the collector looks, so that a body compiled is not given to another
             .deps = try vm.a.dupe(Dep, c.deps.items),
+            .kept = try vm.a.dupe(*const Head, c.kept.items),
             .memory = memory,
         };
         if (vm.jit_stack.len == 0) vm.jit_stack = try vm.a.alloc(i64, stack_len);
@@ -2311,44 +2704,43 @@ const Compiler = struct {
     }
 };
 
-/// Compile `w` for the kinds of the values now on top of the stack.
-fn compile(vm: *Vm, w: *Word) Failed!?*const Unit {
+fn anyWide(vm: *const Vm, nin: u32) bool {
+    const items = vm.stack.items;
+    return for (items[items.len - nin ..]) |v| {
+        if (wide(v)) break true;
+    } else false;
+}
+
+/// How many values `w` takes.
+fn arityOf(vm: *Vm, w: *Word) Failed!u32 {
     var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
     defer arena.deinit();
     var c: Compiler = .{ .vm = vm, .a = arena.allocator() };
-    const nin = (try c.arity(w)).in;
-    const items = vm.stack.items;
-    if (items.len < nin) return null;
-    var in: Kinds = 0;
-    var boxes: u64 = 0;
-    var root: Root = .{ .region = false };
-    for (items[items.len - nin ..], 0..) |v, i| switch (v) {
-        .int, .boolean, .float, .rat => in = with(in, i, tyOf(v) orelse return null),
-        .vec => |x| {
-            root.vecs |= @as(u64, 1) << @intCast(i);
-            if (x.len != 0) root.vec_flags = with(root.vec_flags, i, tyOf(x.get(0)) orelse return null);
-            root.nvec += 1;
-        },
-        .array, .buffer => |x| {
-            root.vecs |= @as(u64, 1) << @intCast(i);
-            root.mems[i] = memCode(x.elem, v == .buffer);
-            root.nvec += 1;
-        },
-        .box => |box| {
-            boxes |= @as(u64, 1) << @intCast(i);
-            root.cell_flags = with(root.cell_flags, root.ncells, tyOf(box.*) orelse return null);
-            root.ncells += 1;
-            root.arg_box[i] = @intCast(root.ncells);
-        },
-        else => return null,
+    return (try c.arity(w)).in;
+}
+
+/// Compile `w` for arguments like these.
+fn compile(vm: *Vm, w: *Word, given: Given, hopeless: *bool) Failed!?*Unit {
+    var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+    defer arena.deinit();
+    var c: Compiler = .{ .vm = vm, .a = arena.allocator(), .polls = given.task };
+    defer hopeless.* = c.hopeless;
+    var root: Root = .{
+        .region = false,
+        .ncells = given.ncells,
+        .cell_flags = given.cells,
+        .nvec = given.nvec,
+        .vecs = given.vecs,
+        .vec_flags = given.vec_flags,
+        .mems = given.mems,
     };
-    const job = try c.job(w, nin, in);
+    var n: u8 = 0;
+    for (&root.arg_box, 0..) |*box, i| if (given.boxes >> @intCast(i) & 1 != 0) {
+        n += 1;
+        box.* = n;
+    };
+    const job = try c.job(w, @intCast((try c.arity(w)).in), given.in);
     if (root.ncells != 0 or root.nvec != 0) c.jobs.items[job].root = &root;
     try c.all();
-
-    const made = try c.unit(boxes, root.cell_flags) orelse return null;
-    made.vecs = root.vecs;
-    made.vec_flags = root.vec_flags;
-    made.mems = root.mems;
-    return made;
+    return c.unit(given);
 }

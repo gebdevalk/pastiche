@@ -106,7 +106,7 @@ fn concat(vm: *Vm) Error!void {
     switch (a) {
         .str => |x| {
             if (b != .str) return error.TypeMismatch;
-            try vm.push(.{ .str = try std.mem.concat(vm.a, u8, &.{ x, b.str }) });
+            try vm.push(.{ .str = try @import("strings.zig").concat(vm, x, b.str) });
         },
         .vec => |x| {
             if (b != .vec) return error.TypeMismatch;

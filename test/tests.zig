@@ -1894,6 +1894,116 @@ test "a module does not see the words of the program that uses it" {
     try expectOut("2 ", ": top 1 ; in: m : f top 1 + ; f .");
 }
 
+/// The same program compiled and interpreted, with a heap that collects.
+fn sameCompiled(src: []const u8) !void {
+    var texts: [2][]u8 = undefined;
+    for (&texts, [_]bool{ true, false }) |*text, native| {
+        var heap: root.Heap = .{};
+        defer heap.deinit();
+        var aw: Io.Writer.Allocating = .init(testing.allocator);
+        defer aw.deinit();
+        var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+        vm.heap = &heap;
+        vm.native = native;
+        try root.loadPrelude(&vm);
+        try evalWhole(&vm, src);
+        text.* = try testing.allocator.dupe(u8, aw.written());
+    }
+    defer for (texts) |t| testing.allocator.free(t);
+    try testing.expectEqualStrings(texts[1], texts[0]);
+}
+
+test "strings run as machine code, to the same results and errors" {
+    try expectOut("item 5 x 8 ", ": f ( num -- str ) n => \"item \" n >str concat \" x\" concat ; 5 f . 5 f length .");
+    try sameCompiled(
+        \\: join ( num -- str ) n => "" to s 0 n for i => s i >str concat "," concat to s end s ;
+        \\0 join . 12 join . 3000 join length .
+        \\: w ( any -- str ) >str ; 1 w . 2.0 w . 2.5 w . true w . 1/3 w . "s" w .
+        \\: e ( any any -- bool ) = ; "a" "a" e . "a" "ab" e . 1 "a" e . 1 1 e .
+        \\: l ( str str -- bool ) < ; "a" "b" l . "ab" "a" l . "a" "a" l .
+        \\: u ( str -- str ) upper "x" concat lower ; "Hello" u .
+        \\: c ( num -- str ) n => n 0 < if "neg" else "pos" end ; 0 1 - c . 1 c .
+        \\: r ( num -- str ) n => n 0 = if "" else n 1 - r n >str concat end ; 30 r .
+        \\: m ( num -- num ) iota '(>str length) map 0 '+ fold ; 1000 m .
+        \\200 iota '(>str "!" concat) map 199 get .
+        \\"" to s 0 10 for i => s i >str concat to s end s .
+        \\"z" <box> to b 0 5 for i => b @ i >str concat b ! end b @ .
+        \\struct N  name str n num ;
+        \\: k ( str num -- str ) s n => #N{ s n } to p p .name p .n >str concat ; "bob" 3 k .
+    );
+    try expectErr(error.TypeMismatch, ": a ( any any -- any ) + ; \"a\" \"b\" a .");
+    try expectErr(error.DivideByZero, ": g ( num -- str ) n => n >str 10 n / >str concat ; 0 g .");
+}
+
+test "a string added to does not change under those who have it" {
+    try sameCompiled(
+        \\: g ( str -- str str ) s => s "-a" concat s "-b" concat ;
+        \\"root" g . . "x" "y" concat g . . "" g . . 7 >str g . .
+        \\: h ( str -- str ) dup concat dup concat ; "ab" h . "abcdefghijklmnop" h .
+        \\5 >str "wxyz" concat to a a 0 2 substr "Q" concat . a . a 1 4 substr "R" concat .
+        \\a "S" concat . a "T" concat . a .
+    );
+}
+
+test "strings native code holds outlive a collection" {
+    try sameCompiled(
+        \\: ch ( num -- str ) n => n >str "-first" concat to keep
+        \\  0 n for i => i >str "-abcdefghijklmnopqrstuvwxyz" concat drop end keep ;
+        \\2000000 ch . 1500000 ch 1000000 ch . .
+        \\0 to t 0 1500000 for i => i >str "-abcdefghijklmnopqrstuvwxyz" concat "=" concat length t + to t end t .
+    );
+}
+
+test "constants, true and false are compiled in" {
+    try sameCompiled(
+        \\7 constant seven 0.5 constant half "ab" constant text 1/3 constant third true constant yes
+        \\: a ( num -- num ) n => 0 to s 0 n for i => s seven + to s end s ; 10 a . 10 a .
+        \\: b ( -- any ) half 2 * ; b . : c ( str -- str ) text concat ; "x" c . : d ( -- any ) third third + ; d .
+        \\: e ( num -- num ) n => 0 to s 0 n for i => yes if s i + to s end false if 99 to s end end s ; 10 e .
+        \\: f ( num -- bool ) 3 < if true else false end ; 1 f . 5 f .
+        \\0 <box> constant count : g ( -- ) count @ 1 + count ! ; g g count @ .
+        \\8 constant seven 10 a .
+    );
+}
+
+test "a word is compiled for each kind of values it is given" {
+    try sameCompiled(
+        \\: w ( any num -- any ) z n => z to s 0 n for i => s 1 + to s end s ;
+        \\0 3 w . 0.5 3 w . 1/2 3 w . 0 3 w . 0.5 3 w . 10000000000/3 3 w . 1/2 3 w .
+        \\: x ( any -- num ) v => 0 to s 0 5 for i => s 1 + to s end s ;
+        \\nil x . 5 x . "a" x . [ ] x . [ 1 ] x . [ 1.5 ] x . [ 1 2.5 ] x . { 1 2 } x . 5 x . true x . 2.5 x . 1/2 x . :a x . 5 x .
+        \\: e ( any any -- bool ) = ; 1 "a" e . 1 1 e . nil nil e . "a" "a" e . 1 1.0 e . 1.5 1.5 e .
+        \\: b ( any -- any ) c => c @ 1 + c ! c @ ; 1 <box> b . 1.5 <box> b . 1/2 <box> b . 1 <box> b .
+        \\: r 1 + ; : t ( any -- any ) r r ; 1 t . 1.5 t . : r 10 + ; 1 t . 1.5 t .
+    );
+}
+
+test "tasks run compiled words, which stop and go on" {
+    const w = ": w ( num num -- num ) z n => z to s 0 n for i => s i + 1000003 mod to s end s ; ";
+    const t = ": t ( num num -- str ) z n => \"\" to s 0 n for i => i z + >str \"-abcdefghijkl\" concat to s end s ; ";
+    try sameCompiled(w ++ t ++
+        \\'( 1 3000000 w . ) spawn run-tasks
+        \\'( 5 1000000 t . 5 10 w . ) spawn run-tasks
+        \\[ ] <box> constant got
+        \\: go ( num -- ) k => '( k 400000 w k 200000 t length + got @ swap add got ! ) spawn ;
+        \\1 go 2 go 3 go 4 go run-tasks got @ length . got @ 0 '+ fold .
+        \\: up ( num num -- num ) i n => i n < if i 1 + n up else i end ; '( 0 2000000 up . ) spawn run-tasks
+        \\'( 200000 iota '(2 *) map '(3 mod 0 =) filter sum . ) spawn run-tasks
+        \\: many ( num -- num ) n => n iota '(2 *) map '(3 mod 0 =) filter sum ; '( 3000000 many . ) spawn run-tasks
+        \\: buf ( num -- num ) n => 8 buffer i64 to b 0 n for i => b i 8 mod i set! end b 3 get ; '( 1000000 buf . ) spawn run-tasks
+        \\: add-up ( vec num -- num ) v n => 0 to s 0 n for i => v length s + to s end s ; '( [ 1 2 ] 500000 add-up . ) spawn run-tasks
+        \\: q ( num num -- num ) d n => 0 to s 0 n for i => s i + to s end s 10 d / + ; '( 2 1000000 q . ) spawn run-tasks
+    );
+    // the others get their turn while it works, and a box is seen to change
+    try expectOut("quick 0 slow ", w ++ "'( 1 30000000 w drop \"slow \" print ) spawn '( yield \"quick \" print 0 . ) spawn run-tasks");
+    try expectOut("seen ", "0 <box> constant done : wait ( box -- ) b => while b @ 0 = => end ; '( done wait \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
+    // an error after it had stopped ends the task as ever
+    try expectTaskFailure(
+        "task: divide by zero\n  in / \u{2190} q\n  stack: 499999500000\n",
+        ": q ( num num -- num ) d n => 0 to s 0 n for i => s i + to s end s 10 d / + ; '( 0 1000000 q ) spawn run-tasks",
+    );
+}
+
 test "a closed vocabulary takes no new word and changes none" {
     try expectErr(error.Failed, "in: m : a 1 ; close: m : a 2 ;");
     try expectErr(error.Failed, "in: m close: m : b 2 ;");

@@ -30,7 +30,7 @@ const Access = struct { at: usize, len: u8, loc: u32 };
 
 pub const Body = struct {
     accesses: std.ArrayList(Access) = .empty,
-    sites: std.ArrayList(struct { at: usize, kind: Site }) = .empty,
+    sites: std.ArrayList(struct { at: usize, kind: Site, seldom: bool }) = .empty,
     /// each loop: from where it jumps back to, to the jump
     loops: std.ArrayList([2]usize) = .empty,
     /// places that have to stay where they are
@@ -62,9 +62,9 @@ pub const Body = struct {
         try r.pinned.append(a, d);
     }
 
-    pub fn site(r: *Body, a: std.mem.Allocator, out: *std.ArrayList(u8), kind: Site) !void {
+    pub fn site(r: *Body, a: std.mem.Allocator, out: *std.ArrayList(u8), kind: Site, seldom: bool) !void {
         if (!r.on) return;
-        try r.sites.append(a, .{ .at = out.items.len, .kind = kind });
+        try r.sites.append(a, .{ .at = out.items.len, .kind = kind, .seldom = seldom });
         var empty: [room]u8 = @splat(0x90);
         empty[0] = 0xeb; // jmp over it
         empty[1] = room - 2;
@@ -81,7 +81,7 @@ pub const Body = struct {
         }
         for (places.keys(), places.values()) |loc, *gain| {
             for (r.sites.items) |s| {
-                if (s.kind == .leave and loc & local_bit != 0) continue;
+                if (s.seldom or s.kind == .leave and loc & local_bit != 0) continue;
                 // twice: a register is no cheaper to put away than it saved
                 gain.* -= 2 * r.weight(s.at);
             }

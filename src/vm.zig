@@ -22,6 +22,7 @@ const types = @import("types.zig");
 const signature = @import("signature.zig");
 const gear = @import("gear.zig");
 const jit = @import("jit.zig");
+const fibers = @import("fibers.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
 
@@ -340,14 +341,15 @@ pub const Match = struct {
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
 pub const Frame = struct {
-    kind: enum(u8) { code, pause, timed } = .code,
+    /// `native`: machine code that stopped part of the way (fibers.zig)
+    kind: enum(u8) { code, pause, timed, native } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
     ip: u32 = 0,
     base: u32 = 0,
     saved_fp: u32 = 0,
-    /// code: the body being run; loops: the condition / body closure.
+    /// code, native: the body being run; loops: the condition / body closure.
     a: extern union { code: *const Code, q: *Closure } = undefined,
     /// times: remaining count; while: the body closure; counted: the index.
     b: extern union { n: i64, body: *Closure } = undefined,
@@ -528,6 +530,13 @@ pub const Vm = struct {
     jit_stack: []i64 = &.{},
     jit_quotes: jit.Quotes = .empty,
     jit_code: std.ArrayList([]align(std.heap.page_size_min) u8) = .empty,
+    /// stacks for native code in tasks, and the one now in use
+    fibers: std.ArrayList(*fibers.Fiber) = .empty,
+    fiber: ?*fibers.Fiber = null,
+    /// passes native code may make before it looks at the clock
+    ticks: i64 = 0,
+    /// the frame the innermost `execute` runs down to: a task stops only at 0
+    floor: usize = 0,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
     /// what the program was started with, and how it is to end
@@ -581,6 +590,12 @@ pub const Vm = struct {
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
     /// the words made from Zig functions (native.zig)
     natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
+    /// where the last string made may be added to (strings.zig)
+    tail: @import("strings.zig").Tail = .{},
+    /// strings as native code holds them, still to be given out (jit.zig)
+    heads: []jit.Head = &.{},
+    /// those a block now running has written in it
+    jit_kept: []const *const jit.Head = &.{},
     /// how deep translated code and what it calls are on the machine stack
     gear_depth: u32 = 0,
     /// read the source without running it: what a language server does (lsp.zig)
@@ -692,7 +707,12 @@ pub const Vm = struct {
         for (self.tasks.items) |t| inline for (.{ &t.stack, &t.marks, &t.ls, &t.frames }) |s| {
             @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
         };
-        try heap.collect(&.{std.mem.asBytes(self)});
+        var roots: std.ArrayList([]const u8) = .empty;
+        defer roots.deinit(std.heap.page_allocator);
+        try roots.append(std.heap.page_allocator, std.mem.asBytes(self));
+        try fibers.roots(self, &roots);
+        const at = fibers.here(self);
+        try heap.collect(roots.items, if (at) |x| .{ x[0], x[1] } else null);
     }
 
     /// Collect once the heap has doubled since the last time. Called only between two
@@ -1353,9 +1373,31 @@ pub const Vm = struct {
         return std.mem.trimEnd(u8, aw.written(), " ");
     }
 
-    /// The inner loop. All call state lives in `self.frames`, so nothing here
-    /// recurses: calling a word pushes a frame, finishing one pops it.
+    /// Run the frames above `floor`.
     fn execute(self: *Vm, floor: usize) Error!void {
+        const outside = self.floor;
+        self.floor = floor;
+        defer self.floor = outside;
+        return self.loop(floor);
+    }
+
+    /// Go on with the native code a task had stopped in, or if it gives up with `code`.
+    noinline fn goOn(self: *Vm, code: *const Code) Error!void {
+        self.popFrame();
+        switch (jit.proceed(self)) {
+            .done => {
+                try self.maybeCollect();
+                _ = try tasks_mod.interrupt(self);
+            },
+            .stopped => try tasks_mod.stopNative(self, code),
+            .no => try self.enter(code),
+        }
+    }
+
+    /// The inner loop. What is seldom needed is kept out of it, in functions of its own:
+    /// it is sensitive to how much there is to keep in registers. All call state lives in `self.frames`, so nothing here
+    /// recurses: calling a word pushes a frame, finishing one pops it.
+    noinline fn loop(self: *Vm, floor: usize) Error!void {
         const frames = &self.frames;
         outer: while (frames.items.len > floor) {
             const f = &frames.items[frames.items.len - 1];
@@ -1454,6 +1496,7 @@ pub const Vm = struct {
                     self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
                     self.popFrame();
                 },
+                .native => try self.goOn(f.a.code),
                 // `yield` or `sleep`: the task stops here, to be resumed (tasks.zig)
                 .pause => {
                     self.popFrame();
@@ -1487,7 +1530,7 @@ pub const Vm = struct {
         try self.execute(0);
     }
 
-    inline fn pushFrame(self: *Vm, f: Frame) Error!void {
+    pub inline fn pushFrame(self: *Vm, f: Frame) Error!void {
         if (self.frames.items.len == self.frames.capacity) return error.CallDepth;
         self.frames.appendAssumeCapacity(f);
     }
@@ -1518,8 +1561,12 @@ pub const Vm = struct {
             },
             .code => |c| {
                 if (w.gear) |g| if (try gear.run(self, w, g)) return;
-                // a debugger, coverage and tasks all need to see each op go by
-                if (self.native and !coverage.enabled and self.watch == null and self.running == null and jit.call(self, w)) return;
+                // a debugger and coverage need to see each op go by
+                if (self.native and !coverage.enabled and self.watch == null) switch (jit.call(self, w)) {
+                    .done => return,
+                    .stopped => return tasks_mod.stopNative(self, c),
+                    .no => {},
+                };
                 try self.enter(c);
             },
             .closure => |c| try self.callClosure(c),

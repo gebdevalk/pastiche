@@ -241,7 +241,9 @@ pub const Heap = struct {
 
     /// Free every block that nothing in `roots` or on the machine stack leads to, and give
     /// chunks left empty back to the system.
-    pub noinline fn collect(h: *Heap, roots: []const []const u8) Allocator.Error!void {
+    /// When it is asked for on another stack than the thread's, `other` says where that one
+    /// ends and where the thread's was left.
+    pub noinline fn collect(h: *Heap, roots: []const []const u8, other: ?struct { usize, usize }) Allocator.Error!void {
         // which slots are free already
         for (h.chunks.items) |c| {
             c.free = .initEmpty();
@@ -274,7 +276,10 @@ pub const Heap = struct {
         var size: usize = 0;
         if (pthread_attr_getstack(&attr, &low, &size) != 0) return;
         const here = @intFromPtr(&regs);
-        try h.scan(&todo, here, low + size - here);
+        if (other) |o| {
+            try h.scan(&todo, here, o[0] - here);
+            try h.scan(&todo, o[1], low + size - o[1]);
+        } else try h.scan(&todo, here, low + size - here);
 
         while (todo.pop()) |b| try h.scan(&todo, b.at, b.len);
         h.settle();
@@ -380,7 +385,7 @@ test "live blocks keep what is in them through collections" {
             held[i] = words;
         }
         if (step % 7919 == 0) {
-            try h.collect(&.{std.mem.asBytes(&held)});
+            try h.collect(&.{std.mem.asBytes(&held)}, null);
             try check(&held, &tags);
         }
     }
