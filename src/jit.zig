@@ -311,8 +311,9 @@ fn implOf(w: *const Word) usize {
 /// had its share and the code is to be gone on with by `proceed`.
 pub const Ran = enum { no, done, stopped };
 
-/// Run `w` natively if it can be.
-pub noinline fn call(vm: *Vm, w: *Word) Ran {
+/// Run `w` natively if it can be. This and what runs for every call starts on a line of the
+/// cache: where the linker puts it otherwise makes a small call up to 40% slower.
+pub noinline fn call(vm: *Vm, w: *Word) align(64) Ran {
     if (!supported) return .no;
     const code = w.impl.code;
     const us: *Units = switch (w.jit) {
@@ -411,7 +412,7 @@ pub noinline fn call(vm: *Vm, w: *Word) Ran {
 
 /// `enter` for a word that takes and leaves a few numbers, flags or strings, and that
 /// runs to its end: with nothing to put back or clear away.
-fn enterPlain(vm: *Vm, w: *Word, unit: *const Unit) ?Ran {
+noinline fn enterPlain(vm: *Vm, w: *Word, unit: *const Unit) align(64) ?Ran {
     const stack = &vm.stack;
     const base = stack.items.len - unit.nin;
     if (base + unit.nout > stack.capacity) return .no;

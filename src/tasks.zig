@@ -160,6 +160,7 @@ pub fn runAll(vm: *Vm) Error!void {
     vm.rounds = true;
     defer vm.rounds = vm.auto != null;
     errdefer {
+        auto.gone(vm, null);
         vm.tasks.clearRetainingCapacity();
         for (vm.fibers.items) |f| f.busy = false;
     }
@@ -185,6 +186,8 @@ pub fn runAll(vm: *Vm) Error!void {
             const before = t.seq;
             vm.slice_end = prims.nowNs() + slice;
             const token = vm.err_token;
+            if (vm.auto != null) auto.resumed(vm, t);
+            defer auto.stopped(vm, t);
             vm.resumeFrames() catch |e| switch (e) {
                 error.Quit, error.OutOfMemory => return e,
                 // the others go on
@@ -200,6 +203,7 @@ pub fn runAll(vm: *Vm) Error!void {
             break :done t.seq == before;
         };
         if (done) {
+            auto.gone(vm, t);
             _ = vm.tasks.orderedRemove(next);
             inline for (.{ "stack", "marks", "ls", "frames" }) |f| @field(t, f).deinit(vm.a);
             vm.a.destroy(t);

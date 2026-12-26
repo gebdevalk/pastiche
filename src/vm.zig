@@ -733,13 +733,18 @@ pub const Vm = struct {
     /// Collect once the heap has doubled since the last time. Called only between two
     /// operations, where every live value is on a stack or in a frame.
     pub inline fn maybeCollect(self: *Vm) Error!void {
-        if (self.heap) |heap| if (heap.used >= self.gc_limit) {
-            const began = prims.nowNs();
-            try self.collect();
-            // the pause is not the running task's doing, so its turn is that much longer
-            if (self.running != null) self.slice_end += prims.nowNs() - began;
-            self.gc_limit = @max(gc_floor, heap.used *| 2);
-        };
+        if (self.heap) |heap| if (heap.used >= self.gc_limit) try self.collectNow(heap);
+    }
+
+    /// Apart from `maybeCollect`, which is part of the inner loop.
+    noinline fn collectNow(self: *Vm, heap: *Heap) Error!void {
+        const began = prims.nowNs();
+        try self.collect();
+        // the pause is not the running task's doing, so its turn is that much longer
+        const took = prims.nowNs() - began;
+        if (self.running != null) self.slice_end += took;
+        auto.collected(self, took);
+        self.gc_limit = @max(gc_floor, heap.used *| 2);
     }
 
     // ---- stack helpers ----
@@ -1413,6 +1418,15 @@ pub const Vm = struct {
         }
     }
 
+    noinline fn timeUp(self: *Vm, f: *const Frame) Error!void {
+        // a call timed for `auto-zig`
+        if (f.ip == 1) auto.ended(self) else {
+            const ns: f64 = @floatFromInt(@as(i64, @truncate(prims.nowNs())) - f.b.n);
+            self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
+        }
+        self.popFrame();
+    }
+
     /// Once round a loop: true if the task is to stop here.
     noinline fn goneRound(self: *Vm) Error!bool {
         if (self.auto != null) auto.look(self, null);
@@ -1422,7 +1436,7 @@ pub const Vm = struct {
     /// The inner loop. What is seldom needed is kept out of it, in functions of its own:
     /// it is sensitive to how much there is to keep in registers. All call state lives in `self.frames`, so nothing here
     /// recurses: calling a word pushes a frame, finishing one pops it.
-    noinline fn loop(self: *Vm, floor: usize) Error!void {
+    noinline fn loop(self: *Vm, floor: usize) align(64) Error!void {
         const frames = &self.frames;
         outer: while (frames.items.len > floor) {
             const f = &frames.items[frames.items.len - 1];
@@ -1516,11 +1530,7 @@ pub const Vm = struct {
                     self.popFrame();
                 },
                 // `time`: what it timed has come to its end
-                .timed => {
-                    const ns: f64 = @floatFromInt(@as(i64, @truncate(prims.nowNs())) - f.b.n);
-                    self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
-                    self.popFrame();
-                },
+                .timed => try self.timeUp(f),
                 .native => try self.goOn(f.a.code),
                 // `yield` or `sleep`: the task stops here, to be resumed (tasks.zig)
                 .pause => {
@@ -1570,7 +1580,7 @@ pub const Vm = struct {
     }
 
     /// Never taken into `loop`, which it would slow down.
-    pub noinline fn callWord(self: *Vm, w: *Word) Error!void {
+    pub noinline fn callWord(self: *Vm, w: *Word) align(64) Error!void {
         if (coverage.enabled) w.hits.* += 1;
         switch (w.impl) {
             .undefined => {
@@ -1607,7 +1617,7 @@ pub const Vm = struct {
     /// `callWord` while busy words are looked for: the same, with the time it takes noted.
     noinline fn callCharged(self: *Vm, w: *Word, c: *const Code) Error!void {
         auto.before(self, w);
-        if (w.gear) |g| switch (try gear.run(self, w, g)) {
+        if (w.gear) |g| if (auto.side(self, w) == .any) switch (try gear.run(self, w, g)) {
             .done => return auto.look(self, null),
             .stopped => return tasks_mod.stopNative(self, c),
             .no => {},

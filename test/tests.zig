@@ -2288,6 +2288,36 @@ fn sameAuto(src: []const u8, names: []const u8) !void {
     try testing.expectEqualStrings(texts[0], texts[1]);
 }
 
+test "auto-zig times a translation, and keeps what is faster" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    vm.io = testing.io;
+    try root.loadPrelude(&vm);
+    try evalWhole(&vm, "true auto-zig : count n => <map> to m 0 n for i => m i 100 mod i assoc to m end m 5 get ; " ++
+        "0 40 for i => 20000 count drop end zig-wait");
+    const count = vm.lookup("count").?;
+    const trial = count.gear.?.trial.?;
+    // it may have been judged already, where it was built before
+    trial.* = .{};
+    count.heat.open = true;
+    // calls that end with an error, or that a task does not come to the end of, count for nothing
+    try testing.expectError(error.DivideByZero, evalWhole(&vm, "0 9 for i => 5 0 / count drop end"));
+    try testing.expectEqual([2]u32{ 0, 0 }, trial.calls);
+    try evalWhole(&vm, "'( 0 99 for i => 20000 count drop end ) spawn '( 0 99 for i => 20000 count drop 1 sleep end ) spawn run-tasks");
+    try testing.expect(trial.verdict == .zig and !count.heat.open);
+    try testing.expect(trial.calls[0] >= 5 and trial.calls[1] >= 5);
+    aw.clearRetainingCapacity();
+    // found slower, it is not used, nor made again
+    trial.verdict = .old;
+    try evalWhole(&vm, "0 40 for i => 20000 count drop end zig-wait zig-words 20000 count .");
+    try testing.expectEqualStrings("\n19905 ", aw.written());
+    try testing.expect(count.gear.?.trial.? == trial);
+}
+
 test "to-zig: a word that calls one that calls itself and has no signature" {
     try sameInZig(
         \\: w n => n 1 < if "" else n 1 - w n >str concat end ;
@@ -2315,7 +2345,7 @@ test "auto-zig translates the words a program spends its time in" {
     try sameAuto("struct Pt  x num y num ; : w p n => 0 to s 0 n for i => s p .x + p .y i * + 1000003 mod to s end s ; " ++
         "0 60 for i => #Pt{ 3 4 } 200000 w drop end zig-wait #Pt{ 3 4 } 100 w . 0 60 for i => #Pt{ 3 4 } 200000 w drop end #Pt{ 3 9 } 10 w .", "w");
     // calling itself: it says nowhere that it leaves numbers
-    try sameAuto(": w n => n 2 < if n else n 1 - w n 2 - w + end ; 0 900 for i => 23 w drop end zig-wait 20 w . 2.5 w .", "w");
+    try sameAuto(": w n => n 2 < if n else n 1 - w n 2 - w + end ; 0 900 for i => 23 w drop end zig-wait 20 w . 2.5 w .", "");
     // given what its signature does not say
     try sameAuto(": w ( num num -- num ) x n => x to s 0 n for i => s 0.5 + 3 / to s end s ; 0 60 for i => 2.5 300000 w drop end zig-wait 2.5 90 w . 0 60 for i => 2.5 300000 w drop end 4 10 w .", "w");
     // and nothing is said of one that cannot be translated

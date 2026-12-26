@@ -153,6 +153,18 @@ pub const Gear = struct {
     stops: bool,
     /// the translation for other kinds of values, where there is one
     next: ?*const Gear = null,
+    /// for one that nobody asked for: is it the faster?
+    trial: ?*Trial = null,
+
+    fn rejected(g: *const Gear) bool {
+        return if (g.trial) |t| t.verdict == .old else false;
+    }
+};
+/// What calls took, of the word as it was and of its translation (auto.zig).
+pub const Trial = struct {
+    verdict: enum { open, old, zig } = .open,
+    calls: [2]u32 = @splat(0),
+    nanos: [2]u64 = @splat(0),
 };
 const Entry_ = *const fn (*rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
 const Dep = struct { word: *const Word, impl: @FieldType(Word, "impl") };
@@ -1983,11 +1995,12 @@ pub fn entryOf(g: *const Gear) ?Entry_ {
     return g.entry.load(.acquire) orelse (if (g.later) |l| l.load(.acquire) else null);
 }
 
-/// is `g` the translation of what `w` is now, and built, for some kinds at least?
+/// is `g` the translation of what `w` is now, built and not found slower, for some kinds
+/// at least?
 pub fn ready(w: *const Word, g: *const Gear) bool {
     if (w.impl != .code or w.impl.code != g.code) return false;
     var at: ?*const Gear = g;
-    while (at) |x| : (at = x.next) if (entryOf(x) != null) return true;
+    while (at) |x| : (at = x.next) if (entryOf(x) != null and !x.rejected()) return true;
     return false;
 }
 
@@ -1997,6 +2010,33 @@ pub fn current(w: *const Word) bool {
     if (w.impl != .code or w.impl.code != g.code) return false;
     for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return false;
     return true;
+}
+
+/// Is `w` translated for what is on top of `given`, whatever came of it?
+pub fn has(w: *const Word, given: []const Value) bool {
+    if (!current(w)) return false;
+    var at = w.gear;
+    next: while (at) |g| : (at = g.next) {
+        if (given.len < g.in.len) continue;
+        for (g.in, given[given.len - g.in.len ..]) |t, v| if (!fits(g, v, t)) continue :next;
+        return true;
+    }
+    return false;
+}
+
+/// The trial of the translation `run` would run now, while it is still open.
+pub fn openTrial(vm: *Vm, w: *const Word) ?*Trial {
+    if (vm.gear_depth >= max_depth or vm.watch != null or vm_mod.coverage.enabled) return null;
+    var at = w.gear;
+    next: while (at) |g| : (at = g.next) {
+        if (w.impl.code != g.code) return null;
+        if (g.rejected() or entryOf(g) == null or vm.stack.items.len < g.in.len) continue;
+        for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) continue :next;
+        for (g.in, vm.stack.items[vm.stack.items.len - g.in.len ..]) |t, v| if (!fits(g, v, t)) continue :next;
+        const t = g.trial orelse return null;
+        return if (t.verdict == .open) t else null;
+    }
+    return null;
 }
 
 /// Run `w` as the Zig it was translated into: `no`, with nothing done, if that cannot be.
@@ -2014,6 +2054,7 @@ inline fn runOne(vm: *Vm, w: *Word, g: *const Gear) Error!jit.Ran {
     if (w.impl.code != g.code) return .no;
     // not built yet, or watched, or deep already: run the word as it was
     const entry = entryOf(g) orelse return .no;
+    if (g.rejected()) return .no;
     if (vm.gear_depth >= max_depth or vm.watch != null or vm_mod.coverage.enabled) return .no;
     // a word written into the code and since redefined: the code is out of date
     for (g.deps) |d| if (!std.meta.eql(d.word.impl, d.impl)) return .no;
@@ -2156,6 +2197,10 @@ fn copyOne(c: anytype, g: *const Gear, from: *const Word, to: *Word) Error!?*con
         .stops = g.stops,
         .next = if (g.next) |x| try copyOne(c, x, from, to) else null,
     };
+    if (g.trial) |t| {
+        out.trial = try a.create(Trial);
+        out.trial.?.* = t.*;
+    }
     return out;
 }
 
@@ -2385,15 +2430,11 @@ pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How, given: ?[
     if (how != .auto and word.gear != null and word.gear.?.code == code) return;
     const takes = (w.arity(word) catch return w.refuse("{s}: what it takes is not known", .{name})).in;
     if (given) |x| if (x.len < takes) return;
-    // is there one for these already?
     var others: usize = 0;
     if (how == .auto and current(word)) {
+        if (has(word, given.?)) return;
         var at = word.gear;
-        next: while (at) |g| : (at = g.next) {
-            others += 1;
-            for (g.in, given.?[given.?.len - takes ..]) |t, v| if (!fits(g, v, t)) continue :next;
-            return;
-        }
+        while (at) |g| : (at = g.next) others += 1;
         if (others >= max_kinds) return;
     }
     var in = try w.taken(word, given);
@@ -2449,6 +2490,10 @@ pub fn translateWord(vm: *Vm, name: []const u8, word: *Word, how: How, given: ?[
         } else false,
         .next = if (others > 0) word.gear else null,
     };
+    if (how == .auto) {
+        g.trial = try vm.a.create(Trial);
+        g.trial.?.* = .{};
+    }
     // what only the types of a value said is not kept
     for (@constCast(g.in)) |*t| t.known = null;
     for (@constCast(g.out)) |*t| t.known = null;

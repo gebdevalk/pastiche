@@ -12,11 +12,15 @@
 //! time, being given others, there is one made for those too. The outermost such word goes
 //! first, as the words it calls are part of its translation; if it cannot be done, or Zig
 //! would be slower, those get their turn.
+//!
+//! Once the translation is there, calls of the word go to it or to what the word was by
+//! chance, and each is timed, until it is plain which is faster. That one is kept.
 const std = @import("std");
 const builtin = @import("builtin");
 const vm_mod = @import("vm.zig");
 const gear = @import("gear.zig");
 const prims = @import("prims.zig");
+const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Word = vm_mod.Word;
 const Code = vm_mod.Code;
@@ -38,6 +42,8 @@ pub const Heat = struct {
     calls: u16 = 0,
     /// how often `code` was tried
     tries: u8 = 0,
+    /// a translation of it is there, or on its way, that is not judged yet
+    open: bool = false,
     code: ?*const Code = null,
 };
 
@@ -50,9 +56,107 @@ pub const Auto = struct {
     /// the top of the stack where it was called
     given: [max_given]vm_mod.Value = undefined,
     ngiven: usize = 0,
+    /// the call being timed; one at a time
+    timing: ?Timing = null,
+    random: std.Random.Xoroshiro128 = .init(1),
     /// the word each body belongs to; null for one that is no word's
     owners: std.AutoHashMapUnmanaged(*const Code, ?*Word) = .empty,
 };
+
+const Timing = struct {
+    trial: *gear.Trial,
+    word: *Word,
+    zig: bool,
+    /// when it began, moved on by the time its task was not running
+    began: i128,
+    /// the task it is in, and when that last stopped
+    task: ?*tasks.Task,
+    left: i128 = 0,
+    /// how many frames there are while it goes on
+    depth: usize,
+};
+
+/// What a call is to run: the word as it goes, or as it was before it was translated.
+pub const Side = enum { any, old };
+
+/// `w` is about to be called: is this call to be timed, and what is it to run? For one that
+/// is, a frame is put under it, which `ended` answers to.
+pub fn side(vm: *Vm, w: *Word) Side {
+    if (!w.heat.open) return .any;
+    const a = vm.auto.?;
+    if (a.timing) |t| {
+        // an error may have cut it short
+        if (t.task != vm.running or vm.frames.items.len >= t.depth) return if (t.word == w) .old else .any;
+        a.timing = null;
+    }
+    const trial = gear.openTrial(vm, w) orelse return .any;
+    if (vm.frames.capacity - vm.frames.items.len < 4) return .any;
+    const zig = a.random.random().boolean();
+    vm.pushFrame(.{ .kind = .timed, .ip = 1 }) catch return .any;
+    a.timing = .{
+        .trial = trial,
+        .word = w,
+        .zig = zig,
+        .task = vm.running,
+        .depth = vm.frames.items.len,
+        .began = prims.nowNs(),
+    };
+    return if (zig) .any else .old;
+}
+
+/// The timed call has come to its end, and its frame is on top.
+pub fn ended(vm: *Vm) void {
+    const a = vm.auto orelse return;
+    const t = a.timing orelse return;
+    if (t.task != vm.running or vm.frames.items.len != t.depth) return;
+    a.timing = null;
+    const x = t.trial;
+    const i = @intFromBool(t.zig);
+    x.calls[i] += 1;
+    x.nanos[i] += @intCast(@max(0, prims.nowNs() - t.began));
+    judge(x);
+    if (x.verdict == .open) return;
+    var g = t.word.gear;
+    t.word.heat.open = while (g) |y| : (g = y.next) {
+        if (y.trial) |z| if (z.verdict == .open) break true;
+    } else false;
+}
+
+/// A collection, which falls to whichever is running, is not the timed call's.
+pub fn collected(vm: *Vm, nanos: i128) void {
+    if (vm.auto) |a| if (a.timing) |*x| if (x.task == vm.running) {
+        x.began += nanos;
+    };
+}
+
+/// The more alike the two are, the more calls it takes to tell.
+fn judge(x: *gear.Trial) void {
+    const n = @min(x.calls[0], x.calls[1]);
+    if (n < 5) return;
+    const old = @as(f64, @floatFromInt(x.nanos[0])) / @as(f64, @floatFromInt(x.calls[0]));
+    const zig = @as(f64, @floatFromInt(x.nanos[1])) / @as(f64, @floatFromInt(x.calls[1]));
+    const apart = @max(old, zig) / @max(1, @min(old, zig));
+    const plain: u32 = if (apart > 3) 5 else if (apart > 1.5) 20 else if (apart > 1.15) 60 else 200;
+    if (n >= plain) x.verdict = if (zig < old) .zig else .old;
+}
+
+/// `t` goes on, or has stopped: the time between the two is not the timed call's.
+pub fn resumed(vm: *Vm, t: *tasks.Task) void {
+    if (vm.auto.?.timing) |*x| if (x.task == t and x.left != 0) {
+        x.began += prims.nowNs() - x.left;
+    };
+}
+pub fn stopped(vm: *Vm, t: *tasks.Task) void {
+    if (vm.auto) |a| if (a.timing) |*x| if (x.task == t) {
+        x.left = prims.nowNs();
+    };
+}
+/// `t` has come to its end, or every task if null.
+pub fn gone(vm: *Vm, t: ?*tasks.Task) void {
+    if (vm.auto) |a| if (a.timing) |x| if (x.task != null and (t == null or x.task == t)) {
+        a.timing = null;
+    };
+}
 
 fn now() i64 {
     if (builtin.os.tag != .linux) return @truncate(prims.nowNs());
@@ -149,6 +253,10 @@ noinline fn want(vm: *Vm, w: *Word) void {
         w.heat.micros = 0;
         return;
     }
+    if (gear.has(w, vm.stack.items)) {
+        w.heat.micros = 0;
+        return;
+    }
     // one that this is part of goes first
     for (vm.frames.items) |f| {
         if (f.kind != .code and f.kind != .native) continue;
@@ -182,9 +290,11 @@ noinline fn make(vm: *Vm) void {
     // from here on it is charged only when that does not run
     w.heat.micros = 0;
     const token = vm.err_token;
+    const had = w.gear;
     gear.translateWord(vm, w.name, w, .auto, a.given[0..a.ngiven]) catch {
         vm.err_token = token;
     };
+    if (w.gear != had) w.heat.open = true;
     // the time that took is nobody's
     start(vm);
 }
@@ -209,7 +319,7 @@ fn zigWords(vm: *Vm) Error!void {
     var it = vm.vocabs.valueIterator();
     while (it.next()) |v| {
         var words_ = v.*.words.valueIterator();
-        while (words_.next()) |w| if (gear.current(w.*) and gear.entryOf(w.*.gear.?) != null) {
+        while (words_.next()) |w| if (gear.current(w.*) and gear.ready(w.*, w.*.gear.?)) {
             vm.out.print("{s} ", .{w.*.name}) catch return error.Failed;
         };
     }
