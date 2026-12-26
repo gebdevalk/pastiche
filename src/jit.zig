@@ -127,11 +127,48 @@ pub const State = union(enum) {
     untried,
     /// this body cannot be compiled
     never: *const Code,
+    /// so small that the interpreter is done before native code would have begun; and the
+    /// words it calls, which may be given a longer body
+    small: struct { code: *const Code, deps: []const Dep },
     units: *Units,
     /// a word of the library that can walk a vector in one go, when its quotation can
     /// be compiled; and the body it has, which does the same
     bulk: struct { kind: Bulk, code: *const Code },
 };
+
+/// A word of at most this many operations is quicker interpreted, at about 5 ns each: to
+/// go into native code and come back takes about 50.
+const max_light = 9;
+const max_light_calls = 4;
+
+/// Add the weight of `code` to `sum`, and the words it calls to `deps`. False when it is
+/// more than the interpreter should do, or goes round.
+fn light(vm: *Vm, code: *const Code, sum: *u32, deps: *std.ArrayList(Dep)) bool {
+    for (code.ops) |op| {
+        sum.* += 1;
+        switch (op) {
+            .back, .for_back => return false,
+            .call => |w| switch (w.impl) {
+                .prim => {},
+                .code => |c| {
+                    if (w.jit == .bulk or deps.items.len == deps.capacity) return false;
+                    // the library's own words stay as they are
+                    if (vm.kernel.words.get(w.name) != w) deps.appendAssumeCapacity(.{ .word = w, .impl = implOf(w) });
+                    sum.* += 1;
+                    if (sum.* > max_light or !light(vm, c, sum, deps)) return false;
+                },
+                .closure => |q| {
+                    if (q.code.ops.len != 0 or deps.items.len == deps.capacity) return false;
+                    deps.appendAssumeCapacity(.{ .word = w, .impl = implOf(w) });
+                },
+                else => return false,
+            },
+            else => {},
+        }
+        if (sum.* > max_light) return false;
+    }
+    return true;
+}
 
 /// How many kinds of arguments one word is compiled for.
 const max_ways = 6;
@@ -293,7 +330,23 @@ pub noinline fn call(vm: *Vm, w: *Word) Ran {
             }
             break :us us;
         },
+        .small => |x| {
+            if (x.code == code) for (x.deps) |d| {
+                if (implOf(d.word) != d.impl) break;
+            } else return .no;
+            w.jit = .untried;
+            return call(vm, w);
+        },
         .untried => us: {
+            if (!vm.native_small) {
+                var buf: [max_light_calls]Dep = undefined;
+                var deps: std.ArrayList(Dep) = .initBuffer(&buf);
+                var sum: u32 = 0;
+                if (light(vm, code, &sum, &deps)) {
+                    w.jit = .{ .small = .{ .code = code, .deps = vm.a.dupe(Dep, deps.items) catch return .no } };
+                    return .no;
+                }
+            }
             const nin = arityOf(vm, w) catch |e| {
                 if (e == error.No) w.jit = .{ .never = code };
                 return .no;

@@ -526,6 +526,9 @@ pub const Vm = struct {
     running: ?*tasks_mod.Task = null,
     /// compile what can be to machine code; `PASTICHE_JIT=0` leaves it all interpreted
     native: bool = true,
+    /// even words so small that the interpreter is quicker, which is what the tests want;
+    /// `PASTICHE_JIT=all` asks for it
+    native_small: bool = @import("builtin").is_test,
     /// the slots native code works on
     jit_stack: []i64 = &.{},
     jit_quotes: jit.Quotes = .empty,
@@ -690,7 +693,10 @@ pub const Vm = struct {
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
-        if (std.c.getenv("PASTICHE_JIT")) |v| vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
+        if (std.c.getenv("PASTICHE_JIT")) |v| {
+            vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
+            if (std.mem.eql(u8, std.mem.span(v), "all")) vm.native_small = true;
+        }
         try @import("prims.zig").register(&vm);
         return vm;
     }

@@ -1966,6 +1966,26 @@ test "constants, true and false are compiled in" {
     );
 }
 
+test "a small word is interpreted until what it calls has grown" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    vm.native_small = false;
+    try root.loadPrelude(&vm);
+    try evalWhole(&vm,
+        \\: r ( num -- num ) 1 + ; : f ( num -- num ) r 2 * ; 2 f . 3 f .
+        \\: long ( num -- num ) n => 0 to s 0 n for i => s i + to s end s ; 4 long .
+    );
+    try testing.expect(vm.lookup("f").?.jit == .small);
+    try testing.expect(vm.lookup("long").?.jit == .units);
+    try evalWhole(&vm, ": r ( num -- num ) n => 0 to s 0 n for i => s i + to s end s ; 5 f .");
+    try testing.expect(vm.lookup("f").?.jit == .units);
+    try testing.expectEqualStrings("6 8 6 20 ", aw.written());
+}
+
 test "a word is compiled for each kind of values it is given" {
     try sameCompiled(
         \\: w ( any num -- any ) z n => z to s 0 n for i => s 1 + to s end s ;
