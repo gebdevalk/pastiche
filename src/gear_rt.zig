@@ -2,6 +2,11 @@
 //! way back into Pastiche for every value and word the code has no Zig for.
 const std = @import("std");
 const abi = @import("abi");
+pub const rational = @import("rational.zig");
+pub const Rat = rational.Rat;
+/// a map that never leaves its word: a table of the word's own
+pub const Dict = std.AutoHashMapUnmanaged(i64, i64);
+pub const gpa = std.heap.c_allocator;
 
 pub const Slot = abi.Slot;
 /// Why the code stops. `Host`: the interpreter said what, and holds it.
@@ -10,7 +15,7 @@ pub const Fail = error{ Host, Range, Zero, Type };
 /// A Pastiche value, carried around unread. gear.zig checks the size.
 pub const Val = extern struct { w: [3]u64 };
 
-pub const Kind = enum(u8) { int, float, boolean, str, map };
+pub const Kind = enum(u8) { int, float, boolean, str, map, rat };
 
 pub const Host = extern struct {
     ctx: *anyopaque,
@@ -24,6 +29,12 @@ pub const Host = extern struct {
     outcome: *const fn (*const Val) callconv(.c) u32,
     /// how far on the arm for this union starts, and what the arm is handed
     match: *const fn (*anyopaque, u32, *const Val, *Val, *u32) callconv(.c) u32,
+    /// where the bytes of a buffer are, and how many items: in `ptr` and `len`
+    buffer: *const fn (*anyopaque, *const Val, *Slot) callconv(.c) u32,
+    /// a struct of the type of constant `n`, with these fields
+    record: *const fn (*anyopaque, u32, [*]const Val, u32, *Val) callconv(.c) u32,
+    /// field `n` of a struct
+    field: *const fn (*const Val, u32, *Val) callconv(.c) void,
     concat: *const fn (*anyopaque, *const Slot, *const Slot, *Slot) callconv(.c) u32,
     upper: *const fn (*anyopaque, *const Slot, *Slot) callconv(.c) u32,
     to_str: *const fn (*anyopaque, i64, *Slot) callconv(.c) u32,
@@ -58,6 +69,72 @@ pub fn fdiv(a: f64, b: f64) Fail!f64 {
 }
 pub fn float(x: i64) f64 {
     return @floatFromInt(x);
+}
+
+fn exact(e: rational.Error) Fail {
+    return switch (e) {
+        error.DivideByZero => error.Zero,
+        error.OutOfRange => error.Range,
+    };
+}
+pub fn ratio(n: i64, d: i64) Fail!Rat {
+    return rational.make(n, d) catch |e| exact(e);
+}
+pub fn whole(n: i64) rational.Frac {
+    return .{ .num = n, .den = 1 };
+}
+pub fn frac(x: Rat) rational.Frac {
+    return .{ .num = x.num, .den = x.den };
+}
+pub fn radd(a: rational.Frac, b: rational.Frac) Fail!Rat {
+    return rational.add(a, b) catch |e| exact(e);
+}
+pub fn rsub(a: rational.Frac, b: rational.Frac) Fail!Rat {
+    return rational.sub(a, b) catch |e| exact(e);
+}
+pub fn rmul(a: rational.Frac, b: rational.Frac) Fail!Rat {
+    return rational.mul(a, b) catch |e| exact(e);
+}
+pub fn rdiv(a: rational.Frac, b: rational.Frac) Fail!Rat {
+    return rational.div(a, b) catch |e| exact(e);
+}
+pub fn requal(a: rational.Frac, b: rational.Frac) bool {
+    return a.num * b.den == b.num * a.den;
+}
+pub fn part(x: Rat) Slot {
+    return .{ .int = x.num, .len = @bitCast(@as(isize, x.den)) };
+}
+pub fn unpart(x: Slot) Rat {
+    return .{ .num = x.int, .den = @as(isize, @bitCast(x.len)) };
+}
+
+/// a buffer: the value itself, and its items in place
+pub fn Buf(comptime T: type) type {
+    return struct { val: Val, items: []align(1) T };
+}
+pub fn buf(h: *const Host, comptime T: type, x: Val) Fail!Buf(T) {
+    var out: Slot = .{};
+    try ok(h.buffer(h.ctx, &x, &out));
+    const items: [*]align(1) T = @ptrCast(out.ptr orelse return .{ .val = x, .items = &.{} });
+    return .{ .val = x, .items = items[0..out.len] };
+}
+pub fn index(i: i64, len: usize) Fail!usize {
+    if (i < 0 or i >= len) return error.Range;
+    return @intCast(i);
+}
+pub fn fit(comptime T: type, x: i64) Fail!T {
+    return std.math.cast(T, x) orelse error.Range;
+}
+pub fn record(h: *const Host, n: u32, fields: []const Val) Fail!Val {
+    var out: Val = undefined;
+    try ok(h.record(h.ctx, n, fields.ptr, @intCast(fields.len), &out));
+    return out;
+}
+
+pub fn field(h: *const Host, x: Val, n: u32) Val {
+    var out: Val = undefined;
+    h.field(&x, n, &out);
+    return out;
 }
 
 pub fn str(x: []const u8) Slot {

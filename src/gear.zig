@@ -19,9 +19,11 @@ const abi = @import("abi");
 const rt = @import("gear_rt.zig");
 const Slot = abi.Slot;
 const Kind = rt.Kind;
+const rational = @import("rational.zig");
 
 const rt_src = @embedFile("gear_rt.zig");
 const abi_src = @embedFile("native_abi.zig");
+const rational_src = @embedFile("rational.zig");
 const gpa = std.heap.page_allocator;
 
 comptime {
@@ -42,17 +44,32 @@ const Ty = struct {
     /// a value written in the word, or a quotation with values curried onto it
     known: ?Value = null,
     curried: u8 = 0,
+    /// of a buffer
+    elem: records.FieldKind = .u8,
+    /// of a struct held as its fields: which shape; of a map of the word's own: its local
+    n: u32 = 0,
+    /// a map of the word's own just changed, on its way back into its local
+    moved: bool = false,
+    /// the Zig type of a buffer or a struct
+    zname: []const u8 = "",
 
-    const Tag = enum { int, float, boolean, str, map, any };
+    const Tag = enum { int, float, boolean, str, map, rat, any, buffer, record, dict };
     const int: Ty = .{ .kind = .int };
     const float: Ty = .{ .kind = .float };
     const flag: Ty = .{ .kind = .boolean };
     const text: Ty = .{ .kind = .str };
     const any: Ty = .{ .kind = .any };
+    const ratio: Ty = .{ .kind = .rat };
 
     /// held in the same kind of variable
     fn eql(a: Ty, b: Ty) bool {
-        return a.kind == b.kind and (a.kind != .map or (a.k == b.k and a.v == b.v));
+        if (a.kind != b.kind) return false;
+        return switch (a.kind) {
+            .map => a.k == b.k and a.v == b.v,
+            .buffer => a.elem == b.elem,
+            .record, .dict => a.n == b.n,
+            else => true,
+        };
     }
     fn zig(t: Ty) []const u8 {
         return switch (t.kind) {
@@ -62,12 +79,26 @@ const Ty = struct {
             .str => "[]const u8",
             .map => "*const anyopaque",
             .any => "rt.Val",
+            .rat => "rt.Rat",
+            .dict => "rt.Dict",
+            .buffer, .record => t.zname,
         };
     }
     /// a tag that keeps variables of different types apart
     fn tag(t: Ty, a: std.mem.Allocator) Error![]const u8 {
-        const letters = "ifbsmv";
-        if (t.kind != .map) return letters[@intFromEnum(t.kind)..][0..1];
+        switch (t.kind) {
+            .int => return "i",
+            .float => return "f",
+            .boolean => return "b",
+            .str => return "s",
+            .rat => return "q",
+            .any => return "v",
+            .buffer => return std.fmt.allocPrint(a, "B{s}", .{@tagName(t.elem)}),
+            .record => return std.fmt.allocPrint(a, "R{d}", .{t.n}),
+            .dict => return std.fmt.allocPrint(a, "D{d}", .{t.n}),
+            .map => {},
+        }
+        const letters = "ifbsmq";
         return std.fmt.allocPrint(a, "m{c}{c}", .{ letters[@intFromEnum(t.k)], letters[@intFromEnum(t.v)] });
     }
     fn scalar(t: Ty) Kind {
@@ -86,7 +117,7 @@ const Ty = struct {
         return t;
     }
     fn same(a: Ty, b: Ty) bool {
-        return a.eql(b) and a.outcome == b.outcome and (a.known == null) == (b.known == null) and a.curried == b.curried;
+        return a.eql(b) and a.moved == b.moved and a.outcome == b.outcome and (a.known == null) == (b.known == null) and a.curried == b.curried;
     }
 };
 
@@ -107,6 +138,7 @@ const Gear = struct {
     consts: []const rt.Val,
     calls: []const *Word,
     matches: []const *const vm_mod.Match,
+    shapes: []const Shape,
     source: []const u8,
 };
 const Entry_ = *const fn (*const rt.Host, [*]const rt.Val, [*]rt.Val, u32) callconv(.c) u32;
@@ -131,6 +163,9 @@ const Job = struct {
 
 const Failed = Error || error{ Underflow, Loosen };
 
+/// a struct held as its fields
+const Shape = struct { type: *const records.Type, fields: []const Ty, of: u32 };
+
 /// what is on the stack, in the locals and marked before an op
 const State = struct {
     stack: []const Ty,
@@ -148,6 +183,9 @@ const Writer = struct {
     consts: std.ArrayList(Value) = .empty,
     calls: std.ArrayList(*Word) = .empty,
     matches: std.ArrayList(*const vm_mod.Match) = .empty,
+    shapes: std.ArrayList(Shape) = .empty,
+    /// keep maps as Pastiche's, when a table of the word's own did not work out
+    no_dicts: bool = false,
     /// the map of each `{` in a body that holds only constants
     literals: std.AutoHashMapUnmanaged(*const vm_mod.Op, *const Map) = .empty,
 
@@ -176,7 +214,11 @@ const Writer = struct {
         }
         const j = try w.a.create(Job);
         const plain = try w.a.dupe(Ty, in);
-        for (plain) |*t| t.* = .{ .kind = t.kind, .k = t.k, .v = t.v, .outcome = t.outcome };
+        for (plain) |*t| {
+            if (t.kind == .dict) return w.refuse("{s}: a table of its own cannot be handed on", .{word.name});
+            t.known = null;
+            t.curried = 0;
+        }
         j.* = .{ .word = word, .code = code, .in = plain };
         const at = w.jobs.items.len;
         try w.jobs.append(w.a, j);
@@ -223,9 +265,58 @@ const Writer = struct {
             };
             const t = text[at..end];
             at = end;
-            if (std.mem.eql(u8, t, "--")) after = true else if (after != takes) try out.append(w.a, written(t, loose));
+            if (std.mem.eql(u8, t, "--")) after = true else if (after != takes) try out.append(w.a, try w.structNamed(t, loose) orelse written(t, loose));
         }
         if (out.items.len != if (takes) sig.in.len else sig.out.len) return w.refuse("{s}: its signature {s} is not understood yet", .{ word.name, sig.text });
+        return out.items;
+    }
+
+    /// the shape of `type` with fields of these types, one for each
+    fn shape(w: *Writer, t: *const records.Type, fields: []const Ty, of: ?u32) Error!Ty {
+        const number = for (w.shapes.items, 0..) |had, i| {
+            if (had.type != t) continue;
+            for (had.fields, fields) |x, y| {
+                if (!x.eql(y)) break;
+            } else break i;
+        } else made: {
+            // a record of the type, for making one of it again
+            const template = of orelse fresh: {
+                const r = try w.vm.a.create(records.Record);
+                r.* = .{ .type = t, .values = &.{} };
+                break :fresh try w.index(&w.consts, Value{ .record = r });
+            };
+            try w.shapes.append(w.a, .{ .type = t, .fields = fields, .of = template });
+            break :made w.shapes.items.len - 1;
+        };
+        return .{ .kind = .record, .n = @intCast(number), .zname = try std.fmt.allocPrint(w.a, "S{d}", .{number}) };
+    }
+
+    /// a declared struct whose fields all have a Zig type; a `num` field is taken for whole
+    fn structNamed(w: *Writer, name: []const u8, loose: bool) Error!?Ty {
+        const t = w.vm.structs.get(name) orelse return null;
+        if (t.is_union) return null;
+        const fields = try w.a.alloc(Ty, t.fields.len);
+        for (fields, t.kinds) |*f, k| f.* = switch (k) {
+            .num => if (loose) return null else .int,
+            .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64 => .int,
+            .f32, .f64 => .float,
+            .bool => .flag,
+            .str => .text,
+            .r64, .r128 => .ratio,
+            else => return null,
+        };
+        return try w.shape(t, fields, null);
+    }
+
+    /// the Zig struct of shape `n` from the value `x`
+    fn unpack(w: *Writer, x: []const u8, n: u32) Error![]const u8 {
+        var out: std.ArrayList(u8) = .empty;
+        try out.print(w.a, "S{d}{{ ", .{n});
+        for (w.shapes.items[n].fields, 0..) |f, k| {
+            const kind = f.scalar();
+            try out.print(w.a, ".f{d} = {s}((try rt.unbox(h, rt.field(h, {s}, {d}), .{s}))){s}, ", .{ k, opener(kind), x, k, @tagName(kind), closer(kind) });
+        }
+        try out.appendSlice(w.a, "}");
         return out.items;
     }
 
@@ -236,6 +327,7 @@ const Writer = struct {
         if (eq(u8, t, "bool")) return .flag;
         if (eq(u8, t, "str")) return .text;
         if (eq(u8, t, "ok")) return .{ .kind = .any, .outcome = true };
+        if (eq(u8, t, "r64") or eq(u8, t, "r128")) return .ratio;
         if (t.len > 1 and (t[0] == 'i' or t[0] == 'u')) if (std.fmt.parseInt(u8, t[1..], 10)) |_| return .int else |_| {};
         if (t.len > 2 and t[0] == '{') {
             var it = std.mem.tokenizeAny(u8, t[1 .. t.len - 1], " \t\r\n");
@@ -342,6 +434,7 @@ const Writer = struct {
         try out.print(w.a, "    if (depth > {d}) {{\n        const a = [_]rt.Val{{ ", .{max_depth});
         for (j.in, 0..) |t, i| {
             const n = try std.fmt.allocPrint(w.a, "a{d}", .{i});
+            if (t.kind == .dict) continue;
             try out.print(w.a, "{s}, ", .{try head.convert(n, t, .any)});
         }
         try out.print(w.a, "}};\n        var r: [{d}]rt.Val = undefined;\n        try rt.call(h, {d}, depth, &a, &r, false);\n        return .{{ ", .{ j.out.?.len, try w.index(&w.calls, j.word) });
@@ -350,8 +443,11 @@ const Writer = struct {
             try out.print(w.a, "{s}, ", .{try head.convert(n, .any, t)});
         }
         try out.appendSlice(w.a, "};\n    }\n");
+        for (j.out.?) |t| if (t.kind == .dict) return w.refuse("{s}: a table of its own cannot be left", .{j.word.name});
         for (j.in, 0..) |t, i| _ = try head.name('s', i, t);
-        for (vars.keys(), vars.values()) |name, t| try out.print(w.a, "    var {s}: {s} = undefined;\n    _ = &{s};\n", .{ name, t.zig(), name });
+        for (vars.keys(), vars.values()) |name, t| if (t.kind == .dict) {
+            if (name[0] == 'l') try out.print(w.a, "    var {s}: rt.Dict = .empty;\n    defer {s}.deinit(rt.gpa);\n", .{ name, name });
+        } else try out.print(w.a, "    var {s}: {s} = undefined;\n    _ = &{s};\n", .{ name, t.zig(), name });
         for (j.in, 0..) |t, i| try out.print(w.a, "    {s} = a{d};\n", .{ try head.name('s', i, t), i });
         try out.appendSlice(w.a, code.items);
         try out.appendSlice(w.a, "}\n");
@@ -469,6 +565,23 @@ const Step = struct {
     /// `expression` of type `from` as one of type `to`
     fn convert(s: *Step, expression: []const u8, from: Ty, to: Ty) Failed![]const u8 {
         if (from.eql(to)) return expression;
+        if (to.kind == .any) switch (from.kind) {
+            .buffer => return s.print("{s}.val", .{expression}),
+            .record => {
+                const shape = s.w.shapes.items[from.n];
+                var fields: std.ArrayList(u8) = .empty;
+                for (shape.fields, 0..) |f, i| try fields.print(s.w.a, "{s}, ", .{try s.convert(try s.print("{s}.f{d}", .{ expression, i }), f, .any)});
+                return s.print("try rt.record(h, {d}, &.{{ {s}}})", .{ shape.of, fields.items });
+            },
+            else => {},
+        };
+        if (from.kind == .any) switch (to.kind) {
+            .buffer => return s.print("try rt.buf(h, {s}, {s})", .{ @tagName(to.elem), expression }),
+            .record => return s.w.unpack(expression, to.n),
+            else => {},
+        };
+        if (from.kind == .dict or from.kind == .buffer or from.kind == .record or to.kind == .dict or to.kind == .buffer or to.kind == .record)
+            return s.w.refuse("{s}: a value of this kind cannot be used that way", .{s.j.word.name});
         if (to.kind == .any) {
             const k = from.scalar();
             return s.print("try rt.box(h, .{s}, {s}({s}))", .{ @tagName(k), boxer(k), expression });
@@ -559,16 +672,23 @@ const Step = struct {
                 if (i >= s.locals.len) return s.w.refuse("{s}: a local from outside", .{s.j.word.name});
                 const t = s.locals[i] orelse return s.w.refuse("{s}: a local that may not be set", .{s.j.word.name});
                 const from = try s.name('l', i, t);
-                try s.push(t, "{s}", .{from});
+                if (t.kind == .dict) try s.stack.append(a, t) else try s.push(t, "{s}", .{from});
             },
             .local_set => |i| {
                 if (i >= s.locals.len) return s.w.refuse("{s}: a local from outside", .{s.j.word.name});
                 const x = try s.pop();
-                s.locals[i] = x.ty;
-                try s.line("{s} = {s};", .{ try s.name('l', i, x.ty), x.name });
+                if (x.ty.kind == .dict) {
+                    if (x.ty.n != i) return s.w.refuse("{s}: a table of its own is not shared", .{s.j.word.name});
+                    s.locals[i] = .{ .kind = .dict, .n = i };
+                } else {
+                    s.locals[i] = x.ty;
+                    try s.line("{s} = {s};", .{ try s.name('l', i, x.ty), x.name });
+                }
             },
             .call => |word| {
                 if (s.w.vm.kernel.words.get("mark") == word and try s.mapWritten(pc)) return;
+                if (s.w.vm.kernel.words.get("iota") == word and try s.sequence(pc)) return;
+                if (!s.w.no_dicts and s.w.vm.kernel.words.get("<map>") == word and try s.newDict(pc)) return;
                 try s.call(pc, word);
             },
             .jump => |n| {
@@ -637,6 +757,7 @@ const Step = struct {
             .boolean => |x| try s.push(.flag, "{}", .{x}),
             .str => |x| try s.push(.text, "\"{f}\"", .{std.zig.fmtString(x)}),
             .map => |m| try s.constantMap(m),
+            .rat => |x| try s.push(.ratio, "rt.Rat{{ .num = {d}, .den = {d} }}", .{ x.num, x.den }),
             else => try s.constant(v, .{ .kind = .any, .outcome = v == .ok or v == .@"error", .known = v }),
         }
     }
@@ -742,6 +863,7 @@ const Step = struct {
             .code => |c| c,
             else => return s.outside(word),
         };
+        if (try s.fieldOf(code)) return;
         // a word translated before is written again from what it was
         if (isGear(vm, code)) code = gearAt(vm, code).plain.impl.code;
         if (word != w.root and vm.kernel.words.get(word.name) != word) for (w.deps.items) |d| {
@@ -760,6 +882,7 @@ const Step = struct {
             };
         };
         const callee = w.jobs.items[number];
+        for (callee.out.?) |t| if (t.kind == .dict) return w.refuse("{s}: a table of its own cannot be left", .{word.name});
         if (callee != s.j) {
             if (callee.calls_out) |out| s.callsOut(out, false);
             if (callee.slow) |out| s.j.slow = out;
@@ -864,6 +987,12 @@ const Step = struct {
                 return std.mem.eql(u8, x, y);
             }
         }.f;
+        // a table of the word's own is only read, or changed and put back
+        const shuffles = eq(w, "dup") or eq(w, "over") or eq(w, "swap");
+        if (shuffles) for (0..@min(2, s.stack.items.len)) |d| {
+            if ((try s.peek(d)).kind == .dict) return s.w.refuse("{s}: a table of its own is not shared", .{s.j.word.name});
+        };
+        if (try s.native(word)) return true;
         if (eq(w, "dup")) {
             const x = try s.pop();
             try s.stack.append(a, x.ty);
@@ -985,11 +1114,304 @@ const Step = struct {
         return true;
     }
 
+    /// buffers, fractions, tables of the word's own, and structs being built
+    fn native(s: *Step, word: *Word) Failed!bool {
+        const a = s.w.a;
+        const w = word.name;
+        const eq = struct {
+            fn f(x: []const u8, y: []const u8) bool {
+                return std.mem.eql(u8, x, y);
+            }
+        }.f;
+        const n = s.stack.items.len;
+        if (eq(w, "new-buffer")) {
+            const k = try s.peek(0);
+            const kind = if (k.known) |v| (if (v == .kw) v.kw else null) else null;
+            const elem = std.meta.stringToEnum(records.FieldKind, kind orelse return false) orelse return false;
+            switch (elem) {
+                .i8, .i16, .i32, .i64, .u8, .u16, .u32, .f64 => {},
+                else => return false,
+            }
+            // made by the interpreter, used in place
+            const before = s.j.calls_out;
+            const slow = s.j.slow;
+            try s.invoke(word, 2, &.{.any}, false);
+            s.j.calls_out = before;
+            s.j.slow = slow;
+            const made = try s.pop();
+            const t: Ty = .{ .kind = .buffer, .elem = elem, .zname = try s.print("rt.Buf({s})", .{@tagName(elem)}) };
+            try s.push(t, "try rt.buf(h, {s}, {s})", .{ @tagName(elem), made.name });
+        } else if (eq(w, "set!")) {
+            if (n < 3) return false;
+            const b = try s.peek(2);
+            const item: Ty.Tag = if (b.elem == .f64) .float else .int;
+            if (b.kind != .buffer or (try s.peek(1)).kind != .int or (try s.peek(0)).kind != item) return false;
+            const x = try s.pop();
+            const i = try s.pop();
+            const buf = try s.pop();
+            if (item == .float) {
+                try s.line("{s}.items[try rt.index({s}, {s}.items.len)] = {s};", .{ buf.name, i.name, buf.name, x.name });
+            } else try s.line("{s}.items[try rt.index({s}, {s}.items.len)] = try rt.fit({s}, {s});", .{ buf.name, i.name, buf.name, @tagName(b.elem), x.name });
+        } else if (eq(w, "get") and n >= 2 and (try s.peek(1)).kind == .buffer) {
+            if ((try s.peek(0)).kind != .int) return false;
+            const i = try s.pop();
+            const buf = try s.pop();
+            const item: Ty = if (buf.ty.elem == .f64) .float else .int;
+            try s.push(item, "{s}.items[try rt.index({s}, {s}.items.len)]", .{ buf.name, i.name, buf.name });
+        } else if (eq(w, "length") and n >= 1 and ((try s.peek(0)).kind == .buffer or (try s.peek(0)).kind == .dict)) {
+            const x = try s.pop();
+            if (x.ty.kind == .buffer) {
+                try s.push(.int, "@as(i64, @intCast({s}.items.len))", .{x.name});
+            } else try s.push(.int, "@as(i64, @intCast({s}.count()))", .{try s.name('l', x.ty.n, x.ty)});
+        } else if (eq(w, "ratio")) {
+            if (n < 2 or (try s.peek(0)).kind != .int or (try s.peek(1)).kind != .int) return false;
+            const d = try s.pop();
+            const top = try s.pop();
+            try s.push(.ratio, "try rt.ratio({s}, {s})", .{ top.name, d.name });
+        } else if (eq(w, "get") or eq(w, "has?") or eq(w, "at-or") or eq(w, "assoc")) {
+            const deep: usize = if (eq(w, "get") or eq(w, "has?")) 1 else 2;
+            if (n <= deep or (try s.peek(deep)).kind != .dict) return false;
+            for (0..deep) |d| if ((try s.peek(d)).kind != .int) return s.w.refuse("{s}: a table of its own holds whole numbers", .{s.j.word.name});
+            const second: ?Item = if (deep == 2) try s.pop() else null;
+            const key = try s.pop();
+            const m = try s.pop();
+            const table = try s.name('l', m.ty.n, m.ty);
+            if (eq(w, "get")) {
+                try s.push(.int, "{s}.get({s}) orelse return error.Range", .{ table, key.name });
+            } else if (eq(w, "has?")) {
+                try s.push(.flag, "{s}.contains({s})", .{ table, key.name });
+            } else if (eq(w, "at-or")) {
+                try s.push(.int, "{s}.get({s}) orelse {s}", .{ table, key.name, second.?.name });
+            } else {
+                // nothing else may be holding the table as it was
+                for (s.stack.items) |t| if (t.kind == .dict and t.n == m.ty.n) return s.w.refuse("{s}: a table of its own is not shared", .{s.j.word.name});
+                try s.line("{s}.put(rt.gpa, {s}, {s}) catch return error.Range;", .{ table, key.name, second.?.name });
+                var changed = m.ty;
+                changed.moved = true;
+                try s.stack.append(a, changed);
+            }
+        } else if (eq(w, "mark>struct")) {
+            return s.structure();
+        } else return false;
+        return true;
+    }
+
+    /// `<map> to m`: a table of the word's own
+    fn newDict(s: *Step, pc: usize) Failed!bool {
+        const ops = s.j.code.ops;
+        if (pc + 1 >= ops.len or ops[pc + 1] != .local_set) return false;
+        const slot = ops[pc + 1].local_set;
+        const t: Ty = .{ .kind = .dict, .n = slot };
+        s.locals[slot] = t;
+        try s.line("{s}.clearRetainingCapacity();", .{try s.name('l', slot, t)});
+        try s.skip(pc + 2);
+        return true;
+    }
+
+    /// this op took those after it: go on at `to`
+    fn skip(s: *Step, to: usize) Failed!void {
+        s.after = try s.snapshot();
+        try s.next.append(s.w.a, .{ .pc = to, .state = s.after.? });
+        s.skips_to = to;
+    }
+
+    /// `#P{ ... }`: the fields stay apart, in a Zig struct, until it is needed whole
+    fn structure(s: *Step) Failed!bool {
+        const a = s.w.a;
+        const mark = s.marks.getLastOrNull() orelse return false;
+        const count = s.stack.items.len - mark;
+        if (count == 0) return false;
+        const top = (try s.peek(0)).known orelse return false;
+        if (top != .record) return false;
+        const t = top.record.type;
+        const order = top.record.values;
+        const given = count - 1;
+        if (t.is_union or given != if (order.len > 0) order.len else t.fields.len) return false;
+        // which written value goes in which field, and the defaults of the rest
+        const from = try a.alloc(?usize, t.fields.len);
+        @memset(from, null);
+        for (0..given) |i| from[if (order.len > 0) @intCast(order[i].int) else i] = mark + i;
+        const fields = try a.alloc(Ty, t.fields.len);
+        for (fields, from, 0..) |*f, at, i| {
+            f.* = if (at) |d| s.stack.items[d] else defaulted: {
+                const v = t.defaults[i] orelse return false;
+                break :defaulted switch (v) {
+                    .int => .int,
+                    .float => .float,
+                    .boolean => .flag,
+                    .str => .text,
+                    else => return false,
+                };
+            };
+            const fits_it = switch (t.kinds[i]) {
+                .num => f.kind == .int or f.kind == .float,
+                .i64 => f.kind == .int,
+                .f64 => f.kind == .float,
+                .bool => f.kind == .boolean,
+                .str => f.kind == .str,
+                .any => f.kind == .int or f.kind == .float or f.kind == .boolean or f.kind == .str,
+                else => false,
+            };
+            if (!fits_it) return false;
+            f.outcome = false;
+            f.known = null;
+        }
+        const of = try s.w.index(&s.w.consts, top);
+        const ty = try s.w.shape(t, fields, of);
+        var text: std.ArrayList(u8) = .empty;
+        for (from, fields, 0..) |at, f, i| {
+            if (at) |d| {
+                try text.print(a, ".f{d} = {s}, ", .{ i, try s.name('s', d, s.stack.items[d]) });
+            } else switch (t.defaults[i].?) {
+                .int => |v| try text.print(a, ".f{d} = {d}, ", .{ i, v }),
+                .float => |v| try text.print(a, ".f{d} = @as(f64, @bitCast(@as(u64, {d}))), ", .{ i, @as(u64, @bitCast(v)) }),
+                .boolean => |v| try text.print(a, ".f{d} = {}, ", .{ i, v }),
+                .str => |v| try text.print(a, ".f{d} = \"{f}\", ", .{ i, std.zig.fmtString(v) }),
+                else => unreachable,
+            }
+            _ = f;
+        }
+        _ = s.marks.pop();
+        s.stack.shrinkRetainingCapacity(mark);
+        try s.push(ty, "{s}{{ {s}}}", .{ ty.zname, text.items });
+        return true;
+    }
+
+    /// `.field` of a struct held as its fields
+    fn fieldOf(s: *Step, code: *const Code) Failed!bool {
+        if (code.ops.len != 2 or code.ops[0] != .push or code.ops[0].push != .kw or code.ops[1] != .call) return false;
+        if (s.w.vm.kernel.words.get("field") != code.ops[1].call or s.stack.items.len == 0) return false;
+        const t = try s.peek(0);
+        if (t.kind != .record) return false;
+        const shape = s.w.shapes.items[t.n];
+        const i = shape.type.find(code.ops[0].push.kw) orelse return false;
+        const x = try s.pop();
+        try s.push(shape.fields[i], "{s}.f{d}", .{ x.name, i });
+        return true;
+    }
+
+    /// a quotation written there, as a function of its own that needs no interpreter
+    fn lambda(s: *Step, v: Value, in: []const Ty) Failed!?struct { number: usize, out: Ty } {
+        if (v != .quot or v.quot.curried.len != 0) return null;
+        const word = try s.w.a.create(Word);
+        word.* = .{ .name = "quotation", .impl = .{ .code = v.quot.code } };
+        const before = s.w.jobs.items.len;
+        const number = s.w.job(word, v.quot.code, in) catch |e| switch (e) {
+            error.Failed, error.Underflow, error.Loosen => return null,
+            else => return e,
+        };
+        const j = s.w.jobs.items[number];
+        if (j.calls_out != null or j.out.?.len != 1) {
+            s.w.jobs.shrinkRetainingCapacity(before);
+            return null;
+        }
+        return .{ .number = number, .out = j.out.?[0] };
+    }
+
+    /// `n iota '(f) map '(p) filter init '(g) fold` as one loop, with no vector made
+    fn sequence(s: *Step, pc: usize) Failed!bool {
+        const a = s.w.a;
+        const kernel = &s.w.vm.kernel.words;
+        const ops = s.j.code.ops;
+        if (s.stack.items.len == 0 or (try s.peek(0)).kind != .int) return false;
+        const count: ?i64 = if (pc > 0 and ops[pc - 1] == .push and ops[pc - 1].push == .int) ops[pc - 1].push.int else null;
+        var body: std.ArrayList(u8) = .empty;
+        var item: Ty = .int;
+        var x: []const u8 = "k";
+        var filtered = false;
+        var made: usize = 0;
+        var at = pc + 1;
+        while (at + 1 < ops.len and ops[at] == .push and ops[at].push == .quot and ops[at + 1] == .call) : (at += 2) {
+            const maps = kernel.get("map") == ops[at + 1].call;
+            if (!maps and kernel.get("filter") != ops[at + 1].call) break;
+            const f = try s.lambda(ops[at].push, &.{item}) orelse return false;
+            if (maps) {
+                made += 1;
+                const next = try s.print("x{d}", .{made});
+                try body.print(a, "                const {s} = (try f{d}(h, depth + 1, {s}))[0];\n", .{ next, f.number, x });
+                x = next;
+                item = f.out;
+            } else {
+                if (f.out.kind != .boolean) return false;
+                filtered = true;
+                try body.print(a, "                if (!(try f{d}(h, depth + 1, {s}))[0]) continue;\n", .{ f.number, x });
+            }
+        }
+        if (at >= ops.len) return false;
+        var acc: Ty = .int;
+        var start: []const u8 = "0";
+        var step: []const u8 = undefined;
+        var end: usize = undefined;
+        if (ops[at] == .call and kernel.get("sum") == ops[at].call) {
+            // 0, then `+` on each
+            switch (item.kind) {
+                .int => step = try s.print("try rt.add(acc, {s})", .{x}),
+                .float => {
+                    // of nothing the sum is the whole 0, so there must be something
+                    if (filtered or (count orelse 0) <= 0) return false;
+                    acc = .float;
+                    step = try s.print("acc + {s}", .{x});
+                },
+                else => return false,
+            }
+            end = at + 1;
+        } else {
+            if (at + 2 >= ops.len or ops[at] != .push or ops[at + 1] != .push or ops[at + 2] != .call or kernel.get("fold") != ops[at + 2].call) return false;
+            switch (ops[at].push) {
+                .int => |v| start = try s.print("{d}", .{v}),
+                .float => |v| {
+                    acc = .float;
+                    start = try s.print("@as(f64, @bitCast(@as(u64, {d})))", .{@as(u64, @bitCast(v))});
+                },
+                else => return false,
+            }
+            const g = try s.lambda(ops[at + 1].push, &.{ acc, item }) orelse return false;
+            if (!g.out.eql(acc)) return false;
+            step = try s.print("(try f{d}(h, depth + 1, acc, {s}))[0]", .{ g.number, x });
+            end = at + 3;
+        }
+        const n = try s.pop();
+        const result = try s.name('s', s.stack.items.len, acc);
+        try s.stack.append(a, acc);
+        try s.line("{{", .{});
+        try s.line("    var acc: {s} = {s};", .{ acc.zig(), start });
+        try s.line("    var k: i64 = 0;", .{});
+        try s.line("    while (k < {s}) : (k += 1) {{", .{n.name});
+        try s.text.appendSlice(a, body.items);
+        try s.line("        acc = {s};", .{step});
+        try s.line("    }}", .{});
+        try s.line("    {s} = acc;", .{result});
+        try s.line("}}", .{});
+        try s.skip(end);
+        return true;
+    }
+
     /// arithmetic and comparison on what is known to be numbers, or strings for `=`
     fn binary(s: *Step, w: []const u8) Failed!bool {
         const y = try s.peek(0);
         const x = try s.peek(1);
         const compares = w[0] == '<' or w[0] == '=';
+        // fractions, with each other and with whole numbers
+        if ((x.kind == .rat or x.kind == .int) and (y.kind == .rat or y.kind == .int) and (x.kind == .rat or y.kind == .rat)) {
+            const b = try s.pop();
+            const a = try s.pop();
+            const l = try s.print("rt.{s}({s})", .{ if (x.kind == .int) "whole" else "frac", a.name });
+            const r = try s.print("rt.{s}({s})", .{ if (y.kind == .int) "whole" else "frac", b.name });
+            if (w[0] == '<') {
+                try s.push(.flag, "rt.rational.less({s}, {s})", .{ l, r });
+            } else if (w[0] == '=') {
+                try s.push(.flag, "rt.requal({s}, {s})", .{ l, r });
+            } else {
+                const op: []const u8 = switch (w[0]) {
+                    '+' => "radd",
+                    '-' => "rsub",
+                    '*' => "rmul",
+                    else => "rdiv",
+                };
+                try s.push(.ratio, "try rt.{s}({s}, {s})", .{ op, l, r });
+            }
+            return true;
+        }
         const numbers = (x.kind == .int or x.kind == .float) and (y.kind == .int or y.kind == .float);
         const alike = w[0] == '=' and x.kind == y.kind and (x.kind == .str or x.kind == .boolean);
         if (!numbers and !alike) return false;
@@ -1026,12 +1448,14 @@ fn boxer(k: Kind) []const u8 {
         .boolean => "rt.flag",
         .str => "rt.str",
         .map => "rt.ref",
+        .rat => "rt.part",
     };
 }
 fn opener(k: Kind) []const u8 {
     return switch (k) {
         .str => "rt.text",
         .map => "rt.map",
+        .rat => "rt.unpart",
         else => "",
     };
 }
@@ -1050,6 +1474,7 @@ fn kindOf(v: Value) ?Kind {
         .float => .float,
         .boolean => .boolean,
         .str => .str,
+        .rat => .rat,
         else => null,
     };
 }
@@ -1087,6 +1512,7 @@ fn toValue(x: Slot, k: Kind) Value {
         .boolean => .{ .boolean = x.int != 0 },
         .str => .{ .str = if (x.ptr) |p| p[0..x.len] else "" },
         .map => .{ .map = @ptrCast(@alignCast(x.ptr.?)) },
+        .rat => .{ .rat = rt.unpart(x) },
     };
 }
 
@@ -1097,6 +1523,7 @@ fn toSlot(v: Value, k: Kind) ?Slot {
         .boolean => if (v == .boolean) .{ .int = @intFromBool(v.boolean) } else null,
         .str => if (v == .str) .{ .ptr = @constCast(v.str.ptr), .len = v.str.len } else null,
         .map => if (v == .map) .{ .ptr = @ptrCast(@constCast(v.map)) } else null,
+        .rat => if (v == .rat) rt.part(v.rat) else null,
     };
 }
 
@@ -1166,6 +1593,26 @@ fn hMatch(ctx: *anyopaque, n: u32, x: *const rt.Val, out: *rt.Val, count: *u32) 
     vm.stack.shrinkRetainingCapacity(base);
     return at;
 }
+fn hBuffer(ctx: *anyopaque, x: *const rt.Val, out: *Slot) callconv(.c) u32 {
+    const v = valueOf(x);
+    if (v != .buffer) return Ctx.of(ctx).stop(error.TypeMismatch);
+    out.* = .{ .ptr = v.buffer.items().ptr, .len = v.buffer.len };
+    return 0;
+}
+fn hRecord(ctx: *anyopaque, n: u32, fields: [*]const rt.Val, count: u32, out: *rt.Val) callconv(.c) u32 {
+    const c = Ctx.of(ctx);
+    const a = making(ctx).a;
+    const t = valueOf(&c.gear.consts[n]).record.type;
+    const values = a.alloc(Value, count) catch return c.stop(error.OutOfMemory);
+    for (values, fields[0..count]) |*v, *f| v.* = valueOf(f);
+    const r = a.create(records.Record) catch return c.stop(error.OutOfMemory);
+    r.* = .{ .type = t, .values = values };
+    out.* = valOf(.{ .record = r });
+    return 0;
+}
+fn hField(x: *const rt.Val, n: u32, out: *rt.Val) callconv(.c) void {
+    out.* = valOf(valueOf(x).record.values[n]);
+}
 fn hConcat(ctx: *anyopaque, x: *const Slot, y: *const Slot, out: *Slot) callconv(.c) u32 {
     const r = std.mem.concat(making(ctx).a, u8, &.{ rt.text(x.*), rt.text(y.*) }) catch return Ctx.of(ctx).stop(error.OutOfMemory);
     out.* = rt.str(r);
@@ -1205,8 +1652,14 @@ fn hLen(m: *const anyopaque) callconv(.c) i64 {
 
 /// what a value the word takes must be for the code to take it. A map never changes, so
 /// one gone through once is not gone through again.
-fn fits(vm: *Vm, v: Value, t: Ty, seen: *?*const Map) Error!bool {
+fn fits(vm: *Vm, g: *const Gear, v: Value, t: Ty, seen: *?*const Map) Error!bool {
     if (t.kind == .any) return true;
+    if (t.kind == .record) {
+        const s = g.shapes[t.n];
+        if (v != .record or v.record.type != s.type) return false;
+        for (v.record.values, s.fields) |x, f| if (kindOf(x) != f.scalar()) return false;
+        return true;
+    }
     if (toSlot(v, t.scalar()) == null) return false;
     if (t.kind != .map or seen.* == v.map) return true;
     const entries = try vm.a.alloc(Map.Entry, v.map.count);
@@ -1232,7 +1685,7 @@ fn gearCall(vm: *Vm) Error!void {
     const base = vm.stack.items.len - g.in.len;
     var args: [abi.max_params]rt.Val = undefined;
     for (args[0..g.in.len], g.in, vm.stack.items[base..], 0..) |*x, t, v, i| {
-        if (!try fits(vm, v, t, &@constCast(g).seen[i])) return vm.callWord(g.plain);
+        if (!try fits(vm, g, v, t, &@constCast(g).seen[i])) return vm.callWord(g.plain);
         // the code takes a typed value apart itself
         x.* = valOf(v);
     }
@@ -1246,6 +1699,9 @@ fn gearCall(vm: *Vm) Error!void {
         .call = hCall,
         .outcome = hOutcome,
         .match = hMatch,
+        .buffer = hBuffer,
+        .record = hRecord,
+        .field = hField,
         .concat = hConcat,
         .upper = hUpper,
         .to_str = hToStr,
@@ -1286,7 +1742,7 @@ const Build = struct {
     fn run(b: *const Build, a: std.mem.Allocator, io: Io) !void {
         const dir = Io.Dir.cwd();
         try dir.createDirPath(io, b.folder);
-        for ([_][2][]const u8{ .{ "gear.zig", b.source }, .{ "rt.zig", rt_src }, .{ "abi.zig", abi_src } }) |f| {
+        for ([_][2][]const u8{ .{ "gear.zig", b.source }, .{ "rt.zig", rt_src }, .{ "abi.zig", abi_src }, .{ "rational.zig", rational_src } }) |f| {
             try dir.writeFile(io, .{ .sub_path = try std.fs.path.join(a, &.{ b.folder, f[0] }), .data = f[1] });
         }
         const r = try std.process.run(a, io, .{ .argv = b.argv });
@@ -1305,7 +1761,7 @@ const Build = struct {
     fn of(w: *Writer, a: std.mem.Allocator, source: []const u8) Error!Build {
         const zig: []const u8 = if (std.c.getenv("PASTICHE_ZIG")) |z| std.mem.span(z) else "zig";
         var h = std.crypto.hash.sha2.Sha256.init(.{});
-        for ([_][]const u8{ zig, source, rt_src, abi_src }) |part| h.update(part);
+        for ([_][]const u8{ zig, source, rt_src, abi_src, rational_src }) |part| h.update(part);
         const hex = std.fmt.bytesToHex(h.finalResult()[0..16].*, .lower);
         const folder = try std.fs.path.join(a, &.{ try native.cacheFolder(w.vm), &hex });
         const lib = try std.fs.path.joinZ(a, &.{ folder, "gear.so" });
@@ -1370,11 +1826,18 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
     const j = w.jobs.items[root];
     var src: std.ArrayList(u8) = .empty;
     try src.appendSlice(w.a, "const std = @import(\"std\");\nconst rt = @import(\"rt\");\npub const panic = rt.panic;\n");
+    for (w.shapes.items, 0..) |shape, i| {
+        try src.print(w.a, "\nconst S{d} = struct {{ ", .{i});
+        for (shape.fields, 0..) |f, k| try src.print(w.a, "f{d}: {s}, ", .{ k, f.zig() });
+        try src.appendSlice(w.a, "};\n");
+    }
     for (w.jobs.items) |x| try src.appendSlice(w.a, x.text);
     try src.appendSlice(w.a, "\nfn run(h: *const rt.Host, args: [*]const rt.Val, out: [*]rt.Val, depth: u32) rt.Fail!void {\n    _ = &h;\n    _ = &args;\n    _ = &out;\n    _ = &std;\n");
     try src.print(w.a, "    const r = try f{d}(h, depth", .{root});
     for (j.in, 0..) |t, i| {
-        if (t.kind == .any) {
+        if (t.kind == .record) {
+            try src.print(w.a, ", {s}", .{try w.unpack(try std.fmt.allocPrint(w.a, "args[{d}]", .{i}), t.n)});
+        } else if (t.kind == .any) {
             try src.print(w.a, ", args[{d}]", .{i});
         } else {
             const k = t.scalar();
@@ -1383,8 +1846,18 @@ fn whole(w: *Writer, root: usize) Error![]const u8 {
     }
     try src.appendSlice(w.a, ");\n    _ = &r;\n");
     for (j.out.?, 0..) |t, i| {
-        if (t.kind == .any) {
+        if (t.kind == .record) {
+            const s = w.shapes.items[t.n];
+            try src.print(w.a, "    out[{d}] = try rt.record(h, {d}, &.{{ ", .{ i, s.of });
+            for (s.fields, 0..) |f, k| {
+                const kind = f.scalar();
+                try src.print(w.a, "try rt.box(h, .{s}, {s}(r[{d}].f{d})), ", .{ @tagName(kind), boxer(kind), i, k });
+            }
+            try src.appendSlice(w.a, "});\n");
+        } else if (t.kind == .any) {
             try src.print(w.a, "    out[{d}] = r[{d}];\n", .{ i, i });
+        } else if (t.kind == .buffer) {
+            try src.print(w.a, "    out[{d}] = r[{d}].val;\n", .{ i, i });
         } else {
             const k = t.scalar();
             try src.print(w.a, "    out[{d}] = try rt.box(h, .{s}, {s}(r[{d}]));\n", .{ i, @tagName(k), boxer(k), i });
@@ -1411,7 +1884,11 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     if (isGear(vm, code)) return;
     const in = try w.declared(word, true, false);
     if (in.len > abi.max_params) return w.refuse("{s} takes too much", .{name});
-    const root = w.job(word, code, in) catch |e| switch (e) {
+    const root = w.job(word, code, in) catch |first| again: {
+        if (first != error.Failed) break :again @as(Failed!usize, first);
+        w = .{ .vm = vm, .a = arena.allocator(), .root = word, .no_dicts = true };
+        break :again w.job(word, code, in);
+    } catch |e| switch (e) {
         error.Underflow => return w.refuse("{s} takes more than it says", .{name}),
         error.Loosen => return w.refuse("{s} does not leave what it says", .{name}),
         else => |x| return x,
@@ -1434,6 +1911,8 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
     plain.* = word.*;
     const consts = try vm.a.alloc(rt.Val, w.consts.items.len);
     for (consts, w.consts.items) |*x, v| x.* = valOf(v);
+    // the arena the field types were written in goes
+    for (w.shapes.items) |*s| s.fields = try vm.a.dupe(Ty, s.fields);
     const g = try vm.a.create(Gear);
     g.* = .{
         .in = try vm.a.dupe(Ty, in),
@@ -1443,6 +1922,7 @@ fn translate(vm: *Vm, later: bool, anyway: bool) Error!void {
         .consts = consts,
         .calls = try vm.a.dupe(*Word, w.calls.items),
         .matches = try vm.a.dupe(*const vm_mod.Match, w.matches.items),
+        .shapes = try vm.a.dupe(Shape, w.shapes.items),
         .source = try vm.a.dupe(u8, source),
     };
     // what only the types of a value said is not kept

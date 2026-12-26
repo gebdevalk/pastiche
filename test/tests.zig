@@ -1976,3 +1976,24 @@ test "a word translated in the background runs before and after" {
 test "to-zig: leaves a word the compiler does better with" {
     try sameInZig(": f ( num -- num ) n => n buffer u8 to b 0 n for i => b i 1 set! end b length ;", "", "to-zig: f 100 f .");
 }
+
+test "translated sequences, buffers, structs, fractions and tables" {
+    try sameInZig(
+        \\struct P  x num  y num ;
+        \\: summed ( num -- num ) iota '( 2 * ) map '( 3 mod 0 = ) filter sum ;
+        \\: floats ( -- num ) 10 iota '( 0.5 * ) map sum ;
+        \\: folded ( num -- num ) iota 100 '( - ) fold ;
+        \\: bytes ( num -- num ) n => n buffer i16 to b 0 n for i => b i i 3 * set! end b n 1 - get b length + ;
+        \\: made ( num -- Buffer ) n => n buffer u8 to b b 0 7 set! b ;
+        \\: parts ( num -- r128 ) n => 0/1 to a 1 n for i => a 1 i ratio + 2/3 * i - to a end a ;
+        \\: add2 ( P -- num ) p => p .x p .y + ;
+        \\: records ( num -- num ) n => 0 to a 0 n for i => a #P{ i 2 } add2 + to a end a ;
+        \\: point ( num -- P ) n => #P{ x: n y: 1 } ;
+        \\: table ( num -- num ) n => <map> to m 0 n for i => m i 10 mod m i 10 mod 0 at-or 1 + assoc to m end m 3 get m length + ;
+        \\: shared ( num -- num ) n => <map> to m m 1 n assoc to m m to k m 1 99 assoc to m k 1 get m 1 get + ;
+    ,
+        "summed floats folded bytes made parts add2 records point table shared",
+        \\100 summed . floats . 10 folded . 100 bytes . 3 made . 10 parts . 100 records . #P{ 1.5 4 } add2 . 5 point . 1000 table . 5 shared .
+    );
+    try testing.expectError(error.OutOfRange, sameInZig(": f ( num -- num ) n => n buffer u8 to b b 0 n set! b 0 get ;", "f", "255 f . 256 f ."));
+}
