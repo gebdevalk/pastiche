@@ -2684,3 +2684,20 @@ test "tasks share one stack, and each finds there what it left" {
     try expectErr(error.StackOverflow, "0 16360 for _ => 1 end [ " ++ "1 " ** 30 ++ "]");
     try expectTaskFailure("task: stack overflow\n7 ", "0 16360 for _ => 7 end '([ " ++ "1 " ** 30 ++ "]) spawn run-tasks .");
 }
+
+test "quotations put into a chain's loop give the same results and errors" {
+    try sameCompiled(
+        \\: sq ( num -- num ) dup * ; : neg ( num -- num ) 0 swap - ;
+        \\: a ( num -- num ) iota '(0.5 *) map '(dup *) map sum ; 100 a . 0 a .
+        \\: b ( num -- num ) n => n iota '(sq 1 +) map '(2 mod 0 =) filter '(neg) map 0 '+ fold ; 50 b .
+        \\: c ( num num -- num ) n k => n iota '(k * k +) map sum ; 10 3 c .
+        \\: d ( num -- [num] ) iota '(dup over swap drop +) map ; 6 d .
+        \\: e ( num -- num ) iota '(3 < not) filter 1 '(swap 1000003 mod swap over * 1000003 mod swap drop) fold ; 8 e .
+        \\: f ( num -- num ) iota 0.0 '(swap drop 2 /) fold ; 9 f .
+        \\: g ( num -- [num] ) iota '(1 2 ratio +) map ; 4 g .
+        \\: h ( num -- [bool] ) iota '(dup 2 = swap 4 < and) map ; 6 h .
+        \\: j ( num -- num ) n => 0 to t 0 n for i => t 10 iota '(1 +) map sum + to t end t ; 100 j .
+    );
+    try expectErr(error.DivideByZero, ": f ( num -- num ) iota '(10 swap /) map sum ; 5 f");
+    try expectErr(error.OutOfRange, ": f ( num -- num ) iota '(9000000000000000000 +) map '(9000000000000000000 +) map sum ; 5 f");
+}

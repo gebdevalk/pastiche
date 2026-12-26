@@ -3516,13 +3516,60 @@ const Compiler = struct {
 
     /// Call a quotation whose values are in the slots from `d`, after putting what it
     /// captured above them. Its result is left at `d`.
-    fn apply(c: *Compiler, b: *Body, q: Quote, job_at: usize, d: u32, n: u32) Failed!void {
+    /// What `code` takes and leaves on the stack, followed from `height`, when it is only
+    /// arithmetic and stack words and words made of those: then it can be put in the loop
+    /// that uses it. Null when it is anything else, or reaches below what it was given.
+    fn plain(c: *Compiler, code: *const Code, height: u32, deep: u32) ?u32 {
+        if (code.nslots != 0 or code.ops.len > 24 or deep == 4) return null;
+        var h = height;
+        for (code.ops) |op| switch (op) {
+            .push => |v| {
+                if (tyOf(v) == null) return null;
+                h += 1;
+            },
+            .call => |w| if (c.primOf(w)) |p| {
+                const in: u32, const out: u32 = switch (p) {
+                    .add, .sub, .mul, .div, .mod, .eq, .lt, .@"and", .@"or" => .{ 2, 1 },
+                    .not => .{ 1, 1 },
+                    .dup => .{ 1, 2 },
+                    .drop => .{ 1, 0 },
+                    .swap => .{ 2, 2 },
+                    .over => .{ 2, 3 },
+                    else => return null,
+                };
+                if (h < in) return null;
+                h = h - in + out;
+            } else {
+                if (w.impl != .code or walker(w) != null) return null;
+                h = c.plain(w.impl.code, h, deep + 1) orelse return null;
+            },
+            else => return null,
+        };
+        return h;
+    }
+
+    /// Run the quotation on the `n` values from slot `d`, of the kinds in `given`: its one
+    /// result is left in slot `d`, and what kind that is returned. A plain one is put here,
+    /// which lets its values stay in registers; any other is called.
+    fn apply(c: *Compiler, b: *Body, q: Quote, job_at: usize, d: u32, n: u32, given: Kinds) Failed!Ty {
         const top = d + n + @as(u32, @intCast(q.caps.len));
         if (top > max_slots) return error.No;
         b.max = @max(b.max, top);
         for (q.caps, d + n..) |cap, at| {
             try c.loadLocal(cap.local);
             try c.store(@intCast(at));
+        }
+        if (c.plain(q.code, top - d, 0) == 1) {
+            const was = b.now.?;
+            defer b.now = was;
+            b.now.?.depth = d;
+            for (0..n) |i| _ = try push(b, tyAt(given, i));
+            for (q.caps) |cap| _ = try push(b, cap.ty);
+            c.next = null;
+            try c.inPlace(b, q.code);
+            const left = b.now.?;
+            if (left.depth != d + 1 or left.boxes[d] != 0) return error.No;
+            return tyAt(left.kinds, d);
         }
         try c.site(.store);
         if (d != 0) try c.slot(&.{ 0x48, 0x8d, 0x9b }, d); // lea rbx, [rbx+d]
@@ -3532,6 +3579,7 @@ const Compiler = struct {
             try c.imm32(-@as(i64, d) * 8);
         }
         try c.site(.load);
+        return tyAt(c.jobs.items[job_at].out, 0);
     }
 
     fn increment(c: *Compiler, local_at: u32) Failed!void {
@@ -3626,8 +3674,7 @@ const Compiler = struct {
                 try c.load(d);
                 try c.storeLocal(item);
             }
-            try c.apply(b, stage.quote, j, d, 1);
-            const out = tyAt(c.jobs.items[j].out, 0);
+            const out = try c.apply(b, stage.quote, j, d, 1, with(0, 0, ty));
             if (stage.filter) {
                 if (out != .flag) return error.No;
                 try c.load(d);
@@ -3643,9 +3690,9 @@ const Compiler = struct {
             try c.store(d + 1);
             try c.loadLocal(acc);
             try c.store(d);
-            try c.apply(b, f.quote, j, d, 2);
+            const left = try c.apply(b, f.quote, j, d, 2, with(with(0, 0, acc_ty), 1, ty));
             // what it leaves is what it is given next
-            if (tyAt(c.jobs.items[j].out, 0) != acc_ty) return error.No;
+            if (left != acc_ty) return error.No;
             try c.load(d);
             try c.storeLocal(acc);
             if (seen) |at| {
