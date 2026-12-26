@@ -105,6 +105,7 @@ const kernel = [_]Entry{
     .{ ")", "( -- )  end a quotation" },
     .{ "use:", "( -- )  `use: name` searches a vocabulary's words" },
     .{ "unuse:", "( -- )  `unuse: name` stops searching it" },
+    .{ "close:", "( -- )  `close: name` lets no word of a vocabulary be added or changed" },
     .{ "in:", "( -- )  `in: name` puts new words there" },
     .{ "refer", "( -- )  `refer name as k` allows k/word" },
     .{ "type", "( -- )  `type name` shows the inferred types of what a word takes and leaves" },

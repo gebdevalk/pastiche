@@ -165,6 +165,7 @@ const immediates = [_]Entry{
     .{ "use:", useP },
     .{ "unuse:", unuseP },
     .{ "in:", inP },
+    .{ "close:", closeP },
     .{ "refer", referP },
     .{ "postpone", postponeP },
     .{ "type", typeP },
@@ -470,6 +471,9 @@ fn useP(vm: *Vm) Error!void {
 }
 fn unuseP(vm: *Vm) Error!void {
     try vm.unuseVocab(try vm.nextWordToken());
+}
+fn closeP(vm: *Vm) Error!void {
+    try vm.closeVocab(try vm.nextWordToken());
 }
 fn inP(vm: *Vm) Error!void {
     try vm.inVocab(try vm.nextWordToken());
@@ -1248,7 +1252,7 @@ fn parseName(vm: *Vm) Error!void {
 pub fn visibleWords(vm: *Vm, a: std.mem.Allocator) ![]const []const u8 {
     var seen: std.StringHashMapUnmanaged(void) = .empty;
     var names: std.ArrayList([]const u8) = .empty;
-    const chain = [_][]const *vm_mod.Vocab{ &.{vm.current}, vm.order.items, &.{vm.kernel} };
+    const chain = [_][]const *vm_mod.Vocab{ &.{vm.current}, vm.order.items, &.{ vm.home, vm.kernel } };
     for (chain) |vs| for (vs) |v| {
         var it = v.words.keyIterator();
         while (it.next()) |k| {
@@ -1273,6 +1277,8 @@ fn words(vm: *Vm) Error!void {
 fn vocabsP(vm: *Vm) Error!void {
     if (vm.current != vm.kernel) try vm.out.print("{s} ", .{vm.current.name});
     for (vm.order.items) |v| try vm.out.print("{s} ", .{v.name});
+    const home_said = vm.home == vm.current or vm.home == vm.kernel or std.mem.indexOfScalar(*vm_mod.Vocab, vm.order.items, vm.home) != null;
+    if (!home_said) try vm.out.print("{s} ", .{vm.home.name});
     try vm.out.print("{s}\n", .{vm.kernel.name});
 }
 /// `immediate` ( -- )  the word just defined runs while compiling

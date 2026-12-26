@@ -166,7 +166,10 @@ fn signatureType(t: abi.Type, result: bool, fallible: bool) signature.T {
 fn define(vm: *Vm, w: *const abi.Word, file: basics.Source, carried: bool) Error!void {
     const name = w.name[0..w.name_len];
     try vm.checkName(name);
+    if (vm.kernel.words.contains(name)) if (vm.lex) |lx|
+        try vm.warn(lx.tok_start, try std.fmt.allocPrint(vm.a, "`{s}` of {s} hides the built-in word `{s}`", .{ name, std.fs.path.basename(file.path), name }));
     const word = try vm.getOrCreateWord(name);
+    word.zig = true;
 
     const index = vm.natives.items.len;
     const n = try gpa.create(Native);

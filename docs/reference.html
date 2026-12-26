@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 09:09</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 09:36</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -723,6 +723,25 @@ everything; threads run at once and share nothing.</p>
 <code>private</code>, and <code>&lt;private ... private&gt;</code>, keep
 words from being exported. <code>use: math</code> brings in the
 mathematical words.</p>
+<p>The library's words are in the vocabulary <code>kernel</code>. What
+you define goes into <code>user</code>, so a definition that takes a
+library word's name hides it from your own words and leaves the library
+as it was: after <code>: + - ;</code> your <code>+</code> subtracts and
+<code>sum</code> still adds. <code>kernel/+</code> is the original.
+<code>in: user</code> returns there. A module loaded by
+<code>use:</code> does not see the words of the program that uses
+it.</p>
+<p><code>close: name</code> closes a vocabulary: from then on no word of
+it can be added or changed, by <code>:</code>, <code>constant</code>,
+<code>define</code> or any other way, and it cannot be opened again. Its
+words are used as before. <code>kernel</code> and <code>math</code> are
+closed from the start. A module may end by closing itself.</p>
+<p>A warning says when a name comes to mean something else: two
+vocabularies in use, or a program's own word and one of a vocabulary it
+uses, share a name; a Zig word takes a built-in's name, or a
+<code>.pstc</code> word takes a Zig word's; and <code>use:</code> finds
+a vocabulary already there, so that the file of that name is not
+read.</p>
 <p>A vocabulary that is not there yet is loaded from files:
 <code>use: music.chords</code> reads <code>music/chords.pstc</code>,
 Pastiche, or <code>music/chords.zig</code>, Zig, or both.</p>

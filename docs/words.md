@@ -72,6 +72,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `catch` | `( x quot -- x' )` | if x is an error, quot ( err -- value ) gives a value for it |
 | `chars-at` | `( str str -- [num] )` | where the character c is in s |
 | `clock-start` | `( -- )` | now is time 0 for `sleep-until` |
+| `close:` | `( -- )` | `close: name` lets no word of a vocabulary be added or changed |
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
 | `concat` | `( a b -- c )` | two strings, vectors, arrays, maps or sets joined |

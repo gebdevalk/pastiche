@@ -433,6 +433,21 @@ once and share nothing.
 `private`, and `<private ... private>`, keep words from being exported. `use: math` brings in
 the mathematical words.
 
+The library's words are in the vocabulary `kernel`. What you define goes into `user`, so a
+definition that takes a library word's name hides it from your own words and leaves the
+library as it was: after `: + - ;` your `+` subtracts and `sum` still adds. `kernel/+` is
+the original. `in: user` returns there. A module loaded by `use:` does not see the words of
+the program that uses it.
+
+`close: name` closes a vocabulary: from then on no word of it can be added or changed, by
+`:`, `constant`, `define` or any other way, and it cannot be opened again. Its words are used
+as before. `kernel` and `math` are closed from the start. A module may end by closing itself.
+
+A warning says when a name comes to mean something else: two vocabularies in use, or a
+program's own word and one of a vocabulary it uses, share a name; a Zig word takes a
+built-in's name, or a `.pstc` word takes a Zig word's; and `use:` finds a vocabulary already
+there, so that the file of that name is not read.
+
 A vocabulary that is not there yet is loaded from files: `use: music.chords` reads
 `music/chords.pstc`, Pastiche, or `music/chords.zig`, Zig, or both.
 

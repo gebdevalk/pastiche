@@ -169,7 +169,8 @@ const Saver = struct {
     /// the words to write, and whether each has been
     words: std.AutoArrayHashMapUnmanaged(*const Word, bool) = .empty,
     used: std.StringHashMapUnmanaged(void) = .empty,
-    vocab: []const u8 = "kernel",
+    /// where the lines written so far define
+    vocab: []const u8 = "user",
 
     fn line(s: *Saver, comptime fmt: []const u8, args: anytype) Error!void {
         try s.out.print(s.vm.a, fmt, args);
@@ -203,7 +204,7 @@ const Saver = struct {
                 try s.word(w);
                 // a word of another vocabulary needs that one in the search order
                 const from = vocabOf(s.vm, w);
-                if (!std.mem.eql(u8, from, "kernel") and !s.used.contains(from)) {
+                if (!std.mem.eql(u8, from, "kernel") and !std.mem.eql(u8, from, s.vm.home.name) and !s.used.contains(from)) {
                     try s.used.put(s.vm.a, from, {});
                     try s.line("\nuse: {s}\n", .{from});
                 }

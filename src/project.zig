@@ -436,6 +436,9 @@ fn loadAll(env: Env, p: Project, vm: *Vm, total: *usize) !usize {
     for (names.items) |name| {
         // a dot would be taken for a folder, and the word would not be found
         const line = try std.fmt.allocPrint(env.a, "use: {s}", .{name});
+        // each by itself: what one exports is not set against the next
+        const before = try vm.saveVocabs();
+        defer vm.restoreVocabs(before);
         if (!pastiche.run(vm, line, "error")) {
             if (vm.quit) return failed + 1;
             failed += 1;

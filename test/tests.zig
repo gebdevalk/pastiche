@@ -204,7 +204,9 @@ test "arithmetic fast paths keep the slow-path semantics" {
     try expectOut("true false ", "\"a\" \"a\" = . 1 2 = .");
     try expectOut("-3 ", "7 -2 / . ");
     // a later redefinition is seen by code compiled earlier
-    try expectOut("-1 ", ": f 3 4 + ; : + - ; f .");
+    try expectOut("-1 ", ": g + ; : f 3 4 g ; : g - ; f .");
+    // but one that takes a library word's name hides it, and leaves the library alone
+    try expectOut("7 -1 6 ", ": f 3 4 + ; : + - ; f . 3 4 + . [ 1 2 3 ] sum .");
 }
 
 test "vocabularies" {
@@ -224,10 +226,10 @@ test "vocabularies" {
     try expectOut("2 ", defs ++ "use: a use: b fa .");
     try expectOut("1 ", defs ++ "use: a use: b use: a fa .");
     // use: and unuse: work inside a definition, at compile time
-    try expectOut("1 ", "in: lib : fa 1 ; in: kernel : ga use: lib fa unuse: lib ; ga .");
-    try expectErr(error.UnknownWord, "in: lib : fa 1 ; in: kernel : ga use: lib fa unuse: lib ; fa");
+    try expectOut("1 ", "in: lib : fa 1 ; in: user : ga use: lib fa unuse: lib ; ga .");
+    try expectErr(error.UnknownWord, "in: lib : fa 1 ; in: user : ga use: lib fa unuse: lib ; fa");
     // a word calls the vocabulary word it was compiled against
-    try expectOut("1 ", "in: lib : fa 1 ; in: kernel use: lib : ga fa ; unuse: lib ga .");
+    try expectOut("1 ", "in: lib : fa 1 ; in: user use: lib : ga fa ; unuse: lib ga .");
     // defining in a vocabulary shadows, it does not redefine, the kernel word
     try expectOut("6 ", "in: mx : dup drop 7 ; in: kernel 6 dup drop .");
     // a recursive word finds itself in its own vocabulary
@@ -253,7 +255,7 @@ test "vocabulary state can be saved and restored" {
     try vm.eval("in: lib : hi 1 ; in: kernel");
     const saved = try vm.saveVocabs();
     try vm.eval("use: lib in: other");
-    try testing.expect(vm.current != vm.kernel);
+    try testing.expect(vm.current != vm.home);
     try testing.expectEqual(@as(usize, 1), vm.order.items.len);
     vm.restoreVocabs(saved);
     try testing.expect(vm.current == vm.kernel);
@@ -261,7 +263,7 @@ test "vocabulary state can be saved and restored" {
     // reset() after an error goes back to just the kernel
     try vm.eval("use: lib in: other");
     vm.reset();
-    try testing.expect(vm.current == vm.kernel);
+    try testing.expect(vm.current == vm.home);
     try testing.expectEqual(@as(usize, 0), vm.order.items.len);
 }
 
@@ -408,8 +410,8 @@ test "words that were never exercised" {
     try expectOut("<2> 1 \"a\" \n", "1 \"a\" .s");
     try expectErr(error.OutOfRange, "300 emit");
     try expectOut("5 ", "0 <box> constant v 5 v ! v ?");
-    try expectOut("kernel\n", "vocabs");
-    try expectOut("m kernel\n", "in: m in: kernel use: m vocabs");
+    try expectOut("user kernel\n", "vocabs");
+    try expectOut("m user kernel\n", "in: m in: kernel use: m vocabs");
     // strings to numbers
     try expectOut("42 -7 ", "\"42\" str>int . \"-7\" str>int .");
     try expectOut("error.invalid-number ", "\"x\" str>int .");
@@ -549,11 +551,11 @@ test "the math vocabulary" {
 
 test "help shows a word's comments, apropos finds it" {
     try expectOut("kernel/dup  ( x -- x x )\n  copy the top item\n", "help dup");
-    try expectOut("kernel/sq  ( n -- n2 )\n  the square\n  of n\n  fast\n", "\\ ---- maths ----\n\\ the square\n\\ of n\n: sq ( n -- n2 ) dup * ; \\ fast\nhelp sq");
+    try expectOut("user/sq  ( n -- n2 )\n  the square\n  of n\n  fast\n", "\\ ---- maths ----\n\\ the square\n\\ of n\n: sq ( n -- n2 ) dup * ; \\ fast\nhelp sq");
     // a `\` in a string is no comment, and a redefinition takes its own
-    try expectOut("kernel/q\n", ": q \"a \\\\ b\" ; help q");
-    try expectOut("kernel/sq\n  new\n", ": sq ( -- ) ; \\ old\n: sq ; \\ new\nhelp sq");
-    try expectOut("kernel/zzz1  ( a -- )  zebra\n", ": zzz1 ( a -- ) drop ; \\ zebra\napropos ZEBRA");
+    try expectOut("user/q\n", ": q \"a \\\\ b\" ; help q");
+    try expectOut("user/sq\n  new\n", ": sq ( -- ) ; \\ old\n: sq ; \\ new\nhelp sq");
+    try expectOut("user/zzz1  ( a -- )  zebra\n", ": zzz1 ( a -- ) drop ; \\ zebra\napropos ZEBRA");
     try expectErr(error.UnknownWord, "help nosuchword");
 }
 
@@ -579,7 +581,7 @@ test "every public word of the vocabularies says what it does" {
 }
 
 test "a constant is described by the comment on its line or above it" {
-    try expectOut("kernel/k\n  seven\nkernel/v\n  a box\n", "7 constant k \\ seven\nhelp k\n\\ a box\n0 <box> constant v\nhelp v");
+    try expectOut("user/k\n  seven\nuser/v\n  a box\n", "7 constant k \\ seven\nhelp k\n\\ a box\n0 <box> constant v\nhelp v");
 }
 
 test "every primitive has a description" {
@@ -1134,7 +1136,7 @@ test "save writes a file that loads again" {
     var one: [1024]u8 = undefined;
     // `a` is redefined to call a word made after it, which must then come first
     const src = try std.fmt.bufPrint(&one, "struct P x num ; : a 1 ; : b a a + ; 0 <box> constant n 5 n ! : c n @ ; " ++
-        "in: v : d 10 ; in: kernel use: v : e d b + ; : a c ; save \"{s}\"", .{path});
+        "in: v : d 10 ; in: user use: v : e d b + ; : a c ; save \"{s}\"", .{path});
     var two: [1024]u8 = undefined;
     var out: [1024]u8 = undefined;
     try expectFileOut(try std.fmt.bufPrint(&out, "7 definitions saved to {s}\n", .{path}), src);
@@ -1645,8 +1647,8 @@ test "a definition that takes a built-in word's name is warned about" {
     try vm.eval(": dup 1 ;");
     try testing.expectEqual(1, vm.warnings.items.len);
     try testing.expectEqual(3, vm.warnings.items[0].column);
-    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "replaces the built-in word `dup`") != null);
-    try vm.eval("in: own : print 1 ; in: kernel 5 constant drop");
+    try testing.expect(std.mem.indexOf(u8, vm.warnings.items[0].message, "hides the built-in word `dup`") != null);
+    try vm.eval("in: own : print 1 ; in: user 5 constant drop");
     try testing.expectEqual(3, vm.warnings.items.len);
     try testing.expect(std.mem.indexOf(u8, vm.warnings.items[1].message, "hides") != null);
 }
@@ -1834,4 +1836,60 @@ test "a Zig vocabulary: helpers, Pastiche beside it, refer and threads" {
     try vocabOutput("refer kit as k  2 k/twice .", "4 ");
     // a thread that printed would write to the test runner's own output
     try vocabOutput("use: kit  '( 21 twice 42 assert= ) thread wait  \"done\" print", "done");
+}
+
+/// the warnings `src` gives, with test/vocab among the folders modules come from
+fn expectWarnings(src: []const u8, expected: []const []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(arena.allocator(), &aw.writer);
+    vm.io = testing.io;
+    vm.search = &.{"test/vocab"};
+    try root.loadPrelude(&vm);
+    try vm.eval(src);
+    for (expected, 0..) |part, i| {
+        if (i >= vm.warnings.items.len) return error.WarningMissing;
+        const got = vm.warnings.items[i].message;
+        if (std.mem.indexOf(u8, got, part) == null) {
+            std.debug.print("warning {d} is: {s}\n", .{ i, got });
+            return error.OtherWarning;
+        }
+    }
+    try testing.expectEqual(expected.len, vm.warnings.items.len);
+}
+
+test "a name that means two things is warned about" {
+    try expectWarnings("use: left use: right", &.{"`shared` of right hides `shared` of left"});
+    try expectWarnings(": own 2 ; use: left", &.{"`own` of left is hidden by your own `own`"});
+    try expectWarnings("use: clash", &.{ "`add` of clash.zig hides the built-in word `add`", "`hi` replaces the Zig word" });
+}
+
+test "a file that is not read is warned about, once" {
+    try expectWarnings("in: left : x 1 ; in: user use: left use: left", &.{"left.pstc is not read"});
+    // a vocabulary with no file of its name is nothing to say
+    try expectWarnings("in: nofile : x 1 ; in: user use: nofile", &.{});
+    try expectWarnings("use: left use: left", &.{});
+}
+
+test "a module does not see the words of the program that uses it" {
+    try vocabOutput("use: left own .", "1 ");
+    try vocabOutput(": quad-helper 1 ; use: kit 1 quad .", "4 ");
+    try expectOut("2 ", ": top 1 ; in: m : f top 1 + ; f .");
+}
+
+test "a closed vocabulary takes no new word and changes none" {
+    try expectErr(error.Failed, "in: m : a 1 ; close: m : a 2 ;");
+    try expectErr(error.Failed, "in: m close: m : b 2 ;");
+    try expectErr(error.Failed, "in: m close: m 5 constant k");
+    try expectErr(error.Failed, "in: m close: m '( 1 ) \"w\" swap define");
+    try expectErr(error.Failed, "close: user : b 2 ;");
+    try expectErr(error.UnknownVocab, "close: nothing");
+    // its words are used as before, and other vocabularies are not touched
+    try expectOut("1 2 ", "in: m : a 1 ; close: m in: user : b 2 ; use: m a . b .");
+    // the library is closed from the start
+    try expectErr(error.Failed, "in: kernel : mine 1 ;");
+    try expectErr(error.Failed, "use: math in: math : mine 1 ;");
+    try expectOut("1 ", "in: kernel 1 .");
 }
