@@ -4,6 +4,7 @@ const std = @import("std");
 const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
 const sets = @import("sets.zig");
+const at = @import("words_at.zig");
 const arrays = @import("arrays.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -11,25 +12,18 @@ const Vec = vm_mod.Vec;
 const Map = vm_mod.Map;
 const Error = vm_mod.Error;
 
-fn position(key: Value, len: usize) Error!usize {
-    if (key != .int) return error.TypeMismatch;
-    if (key.int < 0 or key.int >= len) return error.OutOfRange;
-    return @intCast(key.int);
-}
-
 /// ( coll key -- x )  what is at a position, under a key or in a field; an error if nothing
 fn get(vm: *Vm) Error!void {
     const key = try vm.pop();
     const x: Value = switch (try vm.pop()) {
-        .vec => |v| v.get(try position(key, v.len)),
-        inline .array, .buffer => |a| a.get(try position(key, a.len)),
+        .vec => |v| v.get(try at.position(key, v.len)),
+        inline .array, .buffer => |a| a.get(try at.position(key, a.len)),
         .map => |m| blk: {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             break :blk m.get(key) orelse return error.OutOfRange;
         },
         .record => |r| blk: {
-            if (key != .kw or r.type.is_union) return error.TypeMismatch;
-            break :blk r.values[r.type.find(key.kw) orelse return error.OutOfRange];
+            break :blk r.values[try at.field(r, key)];
         },
         else => return error.TypeMismatch,
     };

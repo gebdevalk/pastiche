@@ -43,7 +43,6 @@ Written by `docs/gen-words.py` from what `help` says.
 | `>set` | `( vec -- set )` | the items, each once |
 | `>str` | `( x -- s )` | as `.` would print it |
 | `>vec` | `( array -- vec )` | the items of an array or buffer |
-| `?` | `( Box -- )` | Boxes are the mutable cells. `0 <box> constant name` makes a named one, and `@` `!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. print what a box holds |
 | `@` | `( box -- x )` | what a box holds; `0 <box> constant name` makes one with a name |
 | `[` | `( -- )` | start a vector: [ 1 2 3 ] |
 | `\` | `( -- )` | a comment to the end of the line |
@@ -53,6 +52,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `all?` | `( [a] '(a -- bool)` | is quot true of every item |
 | `and` | `( a b -- c )` | both |
 | `any?` | `( [a] '(a -- bool)` | is quot true of some item |
+| `append` |  | `add`: x at the end of a vector, or in a set |
 | `append-file` | `( text path -- ok\|error )` | add to the end of a file |
 | `apropos` | `( -- )` | `apropos text` lists words whose name or description holds text |
 | `args` | `( -- vec )` | what the program was given on its command line |
@@ -77,8 +77,8 @@ Written by `docs/gen-words.py` from what `help` says.
 | `compile-literal` | `( x -- )` | append a push of x to the body being compiled |
 | `compile-word` | `( word -- )` | append a call to the body being compiled |
 | `concat` | `( a b -- c )` | two strings, vectors, arrays, maps or sets joined |
-| `cond` | `( -- )` | `cond when test => ... when test => ... else => ... end`: the first true test |
-| `constant` | `( any "name" -- )` | `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
+| `cond` | `( -- )` | `cond \| test ? ... \| test ? ... \| _ ... end`: the first true test |
+| `constant` | `( any "name" -- )` | Boxes are the mutable cells. `0 <box> constant name` makes a named one, and `@` `!` read and write it. Boxes are shared by reference, so they are also how a quotation mutates state it closes over. `parse-name` reads the next token and `define` makes a word from a name and a quotation, so a defining word is a few lines of the language. |
 | `cr` | `( -- )` | new line |
 | `curry` | `( x quot -- quot' )` | quot' pushes x, then runs quot |
 | `date-time` | `( -- map )` | now: :year :month :day :hour :minute :second :weekday |
@@ -95,6 +95,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `each-pair` | `( {k v} '(k v --)` | run quot ( key value -- ) for every entry of a map |
 | `edit` | `( -- )` | `edit name` opens it in $VISUAL or $EDITOR and loads what you save |
 | `emit` | `( n -- )` | print the character with code n |
+| `enq` |  | the queue word for `add`; `deq` takes from the front |
 | `env` | `( name -- str )` | an environment variable, or nil |
 | `error?` | `( any -- bool )` | is it an error, `error.name` |
 | `exact` | `( x -- x' )` | a decimal as the fraction it stands for (0.9 is 9/10) |
@@ -116,13 +117,15 @@ Written by `docs/gen-words.py` from what `help` says.
 | `freeze` | `( buf -- array )` | a copy that cannot |
 | `gc` | `( -- )` | free what nothing can reach any more |
 | `gcd` | `( a b -- g )` | greatest common divisor |
-| `get` | `( coll key -- x )` | at a position, under a key or in a field; an error if nothing |
+| `get` | `( coll key -- x )` | at a position (below 0 from the end), under a key or in a field; an error if nothing |
 | `has?` | `( coll x -- ? )` | a member of a vector, set or array, a key of a map, a part of a string |
 | `help` | `( -- )` | `help name` shows what a word does |
 | `ident?` | `( str -- ? )` | a name: a letter, then letters, digits and _ |
-| `if` | `( flag -- )` | `if ... end` or `if ... else ... end` |
+| `if` | `( flag -- )` | `if ... end` or `if ... \| ... end` |
+| `if'` | `( flag -- )` | `flag if' '(yes) '(no)`: `if` with quotations, or names of them |
 | `immediate` | `( -- )` | make the word just defined run while compiling |
 | `in:` | `( -- )` | `in: name` puts new words there |
+| `index` | `( coll x -- key )` | the index or a key of x, or where it starts in a string; nil if absent |
 | `index-of` | `( coll x -- i )` | where x is in a string or vector, or -1 |
 | `intersect` | `( a b -- set )` | in both |
 | `iota` | `( num -- [num] )` | the numbers 0 to n-1 |
@@ -133,10 +136,12 @@ Written by `docs/gen-words.py` from what `help` says.
 | `kw>str` | `( kw -- str )` | a keyword as a string |
 | `last` | `( [a] -- a )` | the last item |
 | `lcm` | `( a b -- l )` | least common multiple |
+| `len` |  | `length` |
 | `length` | `( seq -- n )` | items in a string, vector, map, set, array or buffer |
 | `lines` | `( str -- [str] )` | the lines of a text; a last newline ends the last line and starts no other |
 | `list-dir` | `( path -- vec )` | the names in a folder, sorted |
 | `load` | `( path -- )` | run a source file, found from the file that loads it |
+| `loop` | `( -- )` | `loop i 0 \| test ? \| step \| body end`: the step leaves the next value of each name |
 | `lower` | `( s -- s' )` | in small letters (ASCII) |
 | `make-dir` | `( path -- ok )` | make a folder, and those above it |
 | `map` | `( [a] '(a -- b)` | a new vector of quot applied to each item |
@@ -148,7 +153,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `mark>set` | `( x ... -- set )` | the values since the mark |
 | `mark>struct` | `( ... of -- struct )` | the fields since the mark |
 | `mark>vec` | `( ... -- vec )` | what was pushed since the mark |
-| `match` | `( union -- ... )` | `match :a => ... :b x => ... else => ... end`: run the arm for the variant |
+| `match` | `( union -- ... )` | `match \| :a ? ... \| :b x ? ... \| _ ... end`: run the arm for the variant |
 | `max` |  | the larger of two |
 | `mem` | `( -- n )` | bytes in use |
 | `members` | `( set -- vec )` | in no particular order; `sort` puts them in one |
@@ -169,6 +174,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `pad-right` | `( s width -- s' )` | spaces after, up to width characters |
 | `parent` | `( -- id )` | the thread that started this one |
 | `parse-name` | `( -- name )` | read the next token from the input |
+| `peek` | `( [a] -- a )` | the item `pop` would take, left where it is |
 | `peek-name` | `( -- name )` | the next token, left in the input |
 | `pick` | `( n -- x )` | copy the item n below the top: 0 pick is dup |
 | `pick-one` | `( bool a a -- a )` | a when the flag is true, else b |
@@ -180,12 +186,14 @@ Written by `docs/gen-words.py` from what `help` says.
 | `private>` | `( -- )` | end of a private section |
 | `profile` | `( quot -- )` | run it, then print the calls and time of each word |
 | `pure` | `( -- )` | check that the word just defined has no effect |
+| `push` |  | the stack word for `add`; `pop` takes it off again |
 | `random` | `( -- r )` | a fraction in [0, 1) |
 | `ratio` | `( n d -- n/d )` | the exact fraction |
 | `read-file` | `( path -- text )` | a whole file, or an error such as error.file-not-found |
 | `read-line` | `( -- line )` | a line of input, or error.end-of-input |
 | `receive` | `( -- x )` | the next message, waiting for it |
 | `refer` | `( -- )` | `refer name as k` allows k/word |
+| `rem` | `( coll key -- coll' )` | without the item at an index, a map's key or a set's member |
 | `remove` | `( coll x -- coll' )` | without a set's member, a map's key, or a vector's items equal to x |
 | `replace` | `( s old new -- s' )` | every old part replaced by new |
 | `require` | `( path -- )` | `load` a file the first time only |
@@ -199,6 +207,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `seed` | `( n -- )` | the same n gives the same random numbers |
 | `self` | `( -- id )` | this thread; the first is 0 |
 | `send` | `( id x -- )` | put a copy of x in that thread's mailbox |
+| `set` | `( coll x key -- coll' )` | x at an index, key or field; a buffer is changed and left |
 | `set!` | `( buf i x -- )` | change one item |
 | `skip` | `( seq n -- seq' )` | a vector or array without its first n, without copying |
 | `sleep` | `( ms -- )` | wait; in a task only the task waits |
@@ -241,7 +250,9 @@ Written by `docs/gen-words.py` from what `help` says.
 | `variant` | `( x of -- union )` | what a `Name.variant` word runs |
 | `vocabs` | `( -- )` | print the search order |
 | `wait` | `( id -- )` | wait until a thread has ended |
-| `while` | `( -- )` | `while test => ... end`: for as long as the test leaves true |
+| `when'` | `( flag -- )` | `flag when' '(body)`: run it when the flag is true |
+| `while` | `( -- )` | `while test ? ... end`: for as long as the test leaves true |
+| `while'` | `( x -- x' )` | `x while' '(test) '(step)`: the test is given a copy of x, the step x itself |
 | `words` | `( -- )` | list the words in reach |
 | `write-file` | `( text path -- ok\|error )` | write a file |
 | `yield` | `( -- )` | in a task: let the others that are due run first |

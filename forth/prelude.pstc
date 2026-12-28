@@ -36,16 +36,13 @@
 \ the value without its sign
 : abs dup 0 < if negate end ;
 \ the larger of two
-: max 2dup > if drop else nip end ;
+: max 2dup > if drop | nip end ;
 \ the smaller of two
-: min 2dup < if drop else nip end ;
+: min 2dup < if drop | nip end ;
 
 \ Boxes are the mutable cells. `0 <box> constant name` makes a named one,
 \ and `@` `!` read and write it. Boxes are shared by reference, so they
 \ are also how a quotation mutates state it closes over.
-\ print what a box holds
-: ?    ( Box -- )       @ . ;
-
 \ `parse-name` reads the next token and `define` makes a word from a name and
 \ a quotation, so a defining word is a few lines of the language.
 : constant  ( any "name" -- )  parse-name swap '() curry define ;
@@ -88,6 +85,16 @@
 : first   ( [a] -- a )             0 get ;
 \ the last item
 : last    ( [a] -- a )             dup length 1 - get ;
+\ the item `pop` would take, left where it is
+: peek    ( [a] -- a )             last ;
+\ `add`: x at the end of a vector, or in a set
+: append  add ;
+\ the stack word for `add`; `pop` takes it off again
+: push    add ;
+\ the queue word for `add`; `deq` takes from the front
+: enq     add ;
+\ `length`
+: len     length ;
 \ the lines of a text; a last newline ends the last line and starts no other
 : lines ( str -- [str] )  "\n" split dup last "" = if pop drop end ;
 \ an empty map
@@ -99,7 +106,7 @@
 \ s begins with prefix
 : starts-with? ( str str -- bool )
     over length over length <
-    if 2drop false else tuck 0 swap length substr = end ;
+    if 2drop false | tuck 0 swap length substr = end ;
 \ is it an error, `error.name`
 : error?  ( any -- bool )  type-of :error = ;
 
@@ -119,7 +126,7 @@
 : chars-at ( str str -- [num] )  s c =>                  \ where the character c is in s
     s length iota  '(i => s i 1 substr c =) filter ;
 \ a when the flag is true, else b
-: pick-one  ( bool a a -- a )   rot if drop else nip end ;
+: pick-one  ( bool a a -- a )   rot if drop | nip end ;
 
 \ Looking through and reshaping vectors. None of these changes the one it is given.
 
@@ -137,7 +144,7 @@
 : find-index  ( [a] '(a -- bool) -- num )  vec quot =>
     0 to k
     -1 to found
-    while found 0 <  k vec length <  and =>
+    while found 0 <  k vec length <  and ?
         vec k get quot call if k to found end
         k 1+ to k
     end
@@ -145,7 +152,7 @@
 \ the first item that quot says true of, or nil
 : find  ( [a] '(a -- bool) -- a )  vec quot =>
     vec quot find-index to at-index
-    at-index 0 < if nil else vec at-index get end ;
+    at-index 0 < if nil | vec at-index get end ;
 \ is quot true of some item
 : any?  ( [a] '(a -- bool) -- bool )  find-index 0 >= ;
 \ is quot true of every item

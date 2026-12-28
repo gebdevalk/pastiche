@@ -88,15 +88,15 @@ test "strings" {
 
 test "quotations and control" {
     try expectOut("25 ", "5 '( dup * ) call .");
-    try expectOut("yes", "true if \"yes\" print else \"no\" print end");
-    try expectOut("no", "false if \"yes\" print else \"no\" print end");
+    try expectOut("yes", "true if \"yes\" print | \"no\" print end");
+    try expectOut("no", "false if \"yes\" print | \"no\" print end");
     try expectOut("1 ", "true if 1 . end false if 2 . end");
     try expectOut("3 ", "0 <box> constant c 0 3 for _ => c @ 1 + c ! end c @ .");
     try expectOut("8 ", "5 '( 3 + ) curry call .");
 }
 
 test "words" {
-    try expectOut("120 ", ": fact dup 1 <= if drop 1 else dup 1 - fact * end ; 5 fact .");
+    try expectOut("120 ", ": fact dup 1 <= if drop 1 | dup 1 - fact * end ; 5 fact .");
     try expectOut("55 ", ": fib dup 2 < not if dup 1 - fib swap 2 - fib + end ; 10 fib .");
 }
 
@@ -187,7 +187,7 @@ test "errors" {
     try expectErr(error.OutOfRange, "{ 1 }");
     try expectErr(error.TypeMismatch, "<map> '( ) 1 assoc");
     try expectErr(error.Syntax, "]");
-    try expectErr(error.OutOfRange, "[ 1 ] -1 get");
+    try expectErr(error.OutOfRange, "[ 1 ] -2 get");
     try expectErr(error.OutOfRange, "-1 sleep");
 }
 
@@ -401,15 +401,15 @@ test "words that were never exercised" {
     try expectOut("true 6 4 true false ", "0 0= . 5 1+ . 5 1- . 1 2 <> . 2 2 <> .");
     // conditionals and loops
     try expectOut("7 ", "false not if 7 . end true not if 8 . end");
-    try expectOut("3 2 1 ", "3 while dup 0 > => dup . 1 - end drop");
-    try expectOut("", "0 while dup 0 > => dup . 1 - end drop");
+    try expectOut("3 2 1 ", "3 while dup 0 > ? dup . 1 - end drop");
+    try expectOut("", "0 while dup 0 > ? dup . 1 - end drop");
     // dataflow
     // output words
     try expectOut("1 \n2 ", "1 . cr 2 .");
     try expectOut("A", "65 emit");
     try expectOut("<2> 1 \"a\" \n", "1 \"a\" .s");
     try expectErr(error.OutOfRange, "300 emit");
-    try expectOut("5 ", "0 <box> constant v 5 v ! v ?");
+    try expectOut("5 ", "0 <box> constant v 5 v ! v @ .");
     try expectOut("user kernel\n", "vocabs");
     try expectOut("m user kernel\n", "in: m in: kernel use: m vocabs");
     // strings to numbers
@@ -670,15 +670,15 @@ test "a quotation names its inputs before =>" {
     try expectOut("[1 4] 7 ", "[ 1 2 ] '( x => x x * ) map . 10 3 '( a b => a b - ) call .");
     // the arrow of a block inside it is the block's own
     try expectOut("0 1 ", "2 '( 0 swap for i => i . end ) call");
-    try expectOut("8 ", "1 '( while dup 5 < => 2 * end ) call .");
-    try expectOut("3 ", "union U n num none ; 3 U.n '( match :n v => v :none => 0 end ) call .");
-    try expectOut(":big :small ", ": f ( num -- ) '( n => cond when n 9 > => :big else => :small end ) call . ; 10 f 1 f");
+    try expectOut("8 ", "1 '( while dup 5 < ? 2 * end ) call .");
+    try expectOut("3 ", "union U n num none ; 3 U.n '( match | :n v ? v | :none ? 0 end ) call .");
+    try expectOut(":big :small ", ": f ( num -- ) '( n => cond | n 9 > ? :big | _ :small end ) call . ; 10 f 1 f");
     try expectErr(error.Syntax, "[ 1 ] '( x | x ) map");
     try expectErr(error.Syntax, "'( 1 => 2 )");
 }
 
 test "struct and union declare without a colon" {
-    try expectOut("#P{1} 2 ", "struct P x num ; union U n num none ; #P{ 1 } . 2 U.n match :n v => v . :none => end");
+    try expectOut("#P{1} 2 ", "struct P x num ; union U n num none ; #P{ 1 } . 2 U.n match | :n v ? v . | :none ? end");
     try expectErr(error.UnknownWord, "struct: P x num ;");
     try expectErr(error.UnknownWord, "union: U n num ;");
 }
@@ -698,30 +698,30 @@ test "a tick makes a quotation of one word" {
 }
 
 test "if, cond and while are blocks in the code around them" {
-    try expectOut("a b ", ": f ( flag -- ) if \"a\" else \"b\" end print \" \" print ; true f false f");
+    try expectOut("a b ", ": f ( flag -- ) if \"a\" | \"b\" end print \" \" print ; true f false f");
     try expectOut("1 ", "true if 1 . end false if 2 . end");
     // they change the locals of the word they are in, and nest
-    try expectOut("pos zero neg ", ": s ( x -- s ) to x cond when x 0 > => \"pos\" when x 0 = => \"zero\" else => \"neg\" end ; " ++
+    try expectOut("pos zero neg ", ": s ( x -- s ) to x cond | x 0 > ? \"pos\" | x 0 = ? \"zero\" | _ \"neg\" end ; " ++
         "3 s print \" \" print 0 s print \" \" print -3 s print \" \" print");
     // a case that leaves a value needs an `else` that leaves one too
-    try expectErr(error.TypeMismatch, ": s ( x -- s ) to x cond when x 0 > => 1 end ;");
-    try expectOut("10 ", ": f ( -- n ) 0 to t 0 to n while n 5 < => n t + to t n 1+ to n end t ; f .");
-    try expectOut("8 ", "1 to v while v 5 < => v 2 * to v end v .");
+    try expectErr(error.TypeMismatch, ": s ( x -- s ) to x cond | x 0 > ? 1 end ;");
+    try expectOut("10 ", ": f ( -- n ) 0 to t 0 to n while n 5 < ? n t + to t n 1+ to n end t ; f .");
+    try expectOut("8 ", "1 to v while v 5 < ? v 2 * to v end v .");
     // inside a quotation and brackets, where its `=>` names no inputs
-    try expectOut("[:a :b] ", "1 to x [ '( cond when x 0 > => :a else => :z end ) call x 0 = if :c else :b end ] .");
+    try expectOut("[:a :b] ", "1 to x [ '( cond | x 0 > ? :a | _ :z end ) call x 0 = if :c | :b end ] .");
     // `try` leaves the word from inside a block
     try expectOut("error.no ", ": f ( -- x ) 0 3 for i => i 1 = if error.no try end end 7 ; f .");
     // the last call of a branch is the last call of the word
-    try expectOut("done", ": f ( n -- ) dup 0 = if drop \"done\" print else 1- f end ; 1000000 f");
+    try expectOut("done", ": f ( n -- ) dup 0 = if drop \"done\" print | 1- f end ; 1000000 f");
     try expectErr(error.Syntax, ": f true if ;");
-    try expectErr(error.Syntax, ": f true if else else end ;");
-    try expectErr(error.Syntax, ": f cond when true end ;");
-    try expectErr(error.Syntax, ": f cond when => end ;");
+    try expectErr(error.Syntax, ": f true if | | end ;");
+    try expectErr(error.Syntax, ": f cond | true end ;");
+    try expectErr(error.Syntax, ": f cond | ? end ;");
     try expectErr(error.Syntax, ": f cond end ;");
-    try expectErr(error.Syntax, ": f cond true => 1 end ;");
-    try expectErr(error.Syntax, ": f cond else => 1 end ;");
-    try expectErr(error.Syntax, ": f cond when true => 1 | false => 2 end ;");
-    try expectErr(error.Syntax, ": f cond when true => 1 else => 2 when true => 3 end ;");
+    try expectErr(error.Syntax, ": f cond true ? 1 end ;");
+    try expectErr(error.Syntax, ": f cond | _ 1 end ;");
+    try expectErr(error.Syntax, ": f cond | true ? 1 | false end ;");
+    try expectErr(error.Syntax, ": f cond | true ? 1 | _ 2 | true ? 3 end ;");
     try expectErr(error.UnknownWord, "when");
     try expectErr(error.Syntax, ": f while true end ;");
     try expectErr(error.Syntax, ": f 0 1 for i end ;");
@@ -737,16 +737,16 @@ test "types are inferred" {
     try expectOut("max ( a a -- a )\n", "type max");
     try expectOut("rot ( a b c -- b c a )\n", "type rot");
     // a recursive word takes its type from the way out
-    try expectOut("f ( num -- num )\n", ": f dup 1 <= if drop 1 else dup 1 - f * end ; type f");
+    try expectOut("f ( num -- num )\n", ": f dup 1 <= if drop 1 | dup 1 - f * end ; type f");
     // a combinator is followed with the quotation it is given
     try expectOut("h ( -- Vec )\n", ": h [ 1 2 ] '( 1 + ) map ; type h");
     // what one branch needs does not bind the other
-    try expectOut("e ( a bool -- b )\n", ": e if 1 + else \"x\" concat end ; type e");
+    try expectOut("e ( a bool -- b )\n", ": e if 1 + | \"x\" concat end ; type e");
 }
 
 test "a definition that can never work is refused" {
     try expectErr(error.TypeMismatch, ": bad \"a\" 1 + ;");
-    try expectErr(error.TypeMismatch, ": bad 1 if 2 else 3 end ;");
+    try expectErr(error.TypeMismatch, ": bad 1 if 2 | 3 end ;");
     try expectErr(error.TypeMismatch, ": one 1 ; : bad one \"x\" concat ;");
     try expectErr(error.TypeMismatch, ": bad 0 3 for _ => \"a\" 1 + drop end ;");
 }
@@ -754,15 +754,15 @@ test "a definition that can never work is refused" {
 test "what cannot be followed is refused, unless `any` says so" {
     for ([_][]const u8{
         ": twice dup call call ;",
-        ": f if 1 2 else 1 end ;",
+        ": f if 1 2 | 1 end ;",
         ": f ( n -- ) pick drop ;",
         ": f '( call ) spawn ;",
         ": g ( Quot -- ) call ;",
     }) |src| try expectErr(error.TypeMismatch, src);
-    try expectOut("1 ", ": f ( any -- any ) if 1 2 else 1 end ; false f .");
+    try expectOut("1 ", ": f ( any -- any ) if 1 2 | 1 end ; false f .");
     try expectOut("7 ", ": g ( any -- ) call ; '(7 .) g");
     // at the prompt nothing is checked
-    try expectOut("1 ", "true if 1 2 else 1 end drop .");
+    try expectOut("1 ", "true if 1 2 | 1 end drop .");
 }
 
 
@@ -890,12 +890,12 @@ test "an error ends only its own task" {
 
 test "a task that never yields is interrupted" {
     const flag = "0 <box> constant done ";
-    try expectOut("seen ", flag ++ "'( while done @ 0 = => end \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
-    try expectOut("seen ", flag ++ ": wait done @ 0 = if wait else \"seen \" print end ; '( wait ) spawn '( 1 done ! ) spawn run-tasks");
+    try expectOut("seen ", flag ++ "'( while done @ 0 = ? end \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
+    try expectOut("seen ", flag ++ ": wait done @ 0 = if wait | \"seen \" print end ; '( wait ) spawn '( 1 done ! ) spawn run-tasks");
 }
 
 test "a word that ends by calling itself runs in constant depth" {
-    const count = ": count dup 0 > if 1 - count else . end ; ";
+    const count = ": count dup 0 > if 1 - count | . end ; ";
     try expectOut("0 ", count ++ "100000 count");
     try expectOut("0 ", count ++ "'( 100000 count ) spawn run-tasks");
 }
@@ -911,7 +911,7 @@ test "an error is a named value" {
 }
 
 test "try leaves the word, catch puts a value in place of an error" {
-    const half = ": half dup 0 < if drop error.negative else 2 / end ; : more half try 1 + ; ";
+    const half = ": half dup 0 < if drop error.negative | 2 / end ; : more half try 1 + ; ";
     try expectOut("6 error.negative ", half ++ "10 more . -1 more .");
     try expectOut("0 6 ", half ++ "-1 more '( drop 0 ) catch . 10 more '( drop 0 ) catch .");
     // the handler is given the error
@@ -931,7 +931,7 @@ test "read-file returns an error" {
 
 test "memory is collected without being asked" {
     // millions of vectors, one in ten thousand kept
-    try expectFileOut("true 300 true ", "[ ] <box> constant kept 0 3000000 for i => i 10000 mod 0 = if kept @ i add kept ! else [ i i i ] drop end end " ++
+    try expectFileOut("true 300 true ", "[ ] <box> constant kept 0 3000000 for i => i 10000 mod 0 = if kept @ i add kept ! | [ i i i ] drop end end " ++
         "mem 200000000 < . kept @ length . kept @ last 2990000 = .");
 }
 
@@ -984,14 +984,14 @@ test "load runs a file, and files it loads are found from where it is" {
 
 test "a tagged union is one of its variants, and match picks by it" {
     const shape = "union Shape circle num label str none ; " ++
-        ": show ( Shape -- ) match :circle => dup * . :label => print :none => \"-\" print end ; ";
+        ": show ( Shape -- ) match | :circle ? dup * . | :label ? print | :none ? \"-\" print end ; ";
     try expectOut("9 hi-", shape ++ "3 Shape.circle show \"hi\" Shape.label show Shape.none show");
     try expectOut("3 Shape.circle :Shape Shape.none true false ", shape ++
         "3 Shape.circle dup . type-of . Shape.none . 3 Shape.circle 3 Shape.circle = . 3 Shape.circle Shape.none = .");
-    try expectOut("1 Shape.none ", shape ++ "Shape.none match :circle => drop else => 1 . . end");
+    try expectOut("1 Shape.none ", shape ++ "Shape.none match | :circle ? drop | _ 1 . . end");
     try expectErr(error.TypeMismatch, shape ++ "\"x\" Shape.circle");
-    try expectErr(error.Failed, shape ++ "Shape.none match :circle => :label => end");
-    try expectErr(error.Failed, shape ++ "Shape.none match :square => else => end");
+    try expectErr(error.Failed, shape ++ "Shape.none match | :circle ? | :label ? end");
+    try expectErr(error.Failed, shape ++ "Shape.none match | :square ? | _ end");
     try expectErr(error.TypeMismatch, shape ++ "#Shape{ 1 }");
     try expectErr(error.TypeMismatch, shape ++ "1 Shape.circle :circle 2 assoc");
     try expectErr(error.Syntax, "union shape a ;");
@@ -1025,24 +1025,24 @@ test "struct fields may be named, and left out if they have a default" {
 test "match arms are code in the body around them" {
     const u = "union U n i64 none ; ";
     // an arm may name the value, and change a local of the definition
-    try expectOut("6 0 ", u ++ ": f ( u -- n ) 0 to t match :n x => x 1+ to t :none => end t ; 5 U.n f . U.none f .");
+    try expectOut("6 0 ", u ++ ": f ( u -- n ) 0 to t match | :n x ? x 1+ to t | :none ? end t ; 5 U.n f . U.none f .");
     // a keyword that no `=>` follows is a value; `else` is given the union
-    try expectOut(":a U.none ", u ++ ": f ( U -- ) match :n => drop :a . else => . end ; 1 U.n f U.none f");
+    try expectOut(":a U.none ", u ++ ": f ( U -- ) match | :n ? drop :a . | _ . end ; 1 U.n f U.none f");
     // nested, in a quotation that reads a local from around it, and at the top
-    try expectOut("8 ", u ++ ": f ( a u -- x ) to u to a '( u match :n => a + :none => a end ) call ; 3 5 U.n f .");
-    try expectOut("3 ", u ++ "1 U.n match :n => 2 U.n match :n => + :none => end :none => 0 end .");
-    try expectOut("7 ", u ++ "7 U.n match :n v => v to kept :none => end kept .");
+    try expectOut("8 ", u ++ ": f ( a u -- x ) to u to a '( u match | :n ? a + | :none ? a end ) call ; 3 5 U.n f .");
+    try expectOut("3 ", u ++ "1 U.n match | :n ? 2 U.n match | :n ? + | :none ? end | :none ? 0 end .");
+    try expectOut("7 ", u ++ "7 U.n match | :n v ? v to kept | :none ? end kept .");
     // `try` leaves the word from inside an arm
-    try expectOut("error.no 1 ", u ++ ": f ( u -- x ) match :n => drop error.no try 2 :none => 1 end ; 0 U.n f . U.none f .");
+    try expectOut("error.no 1 ", u ++ ": f ( u -- x ) match | :n ? drop error.no try 2 | :none ? 1 end ; 0 U.n f . U.none f .");
     // the last call of an arm is the last call of the word
-    try expectOut("done", u ++ ": f ( U -- ) match :n => dup 0 = if drop \"done\" print else 1- U.n f end :none => end ; " ++
-        ": g ( U -- ) match :n => dup 0 = if drop U.none else 1- U.n end g :none => \"done\" print end ; 1000000 U.n g");
-    try expectErr(error.Syntax, u ++ ": f match :n => ;");
-    try expectErr(error.Syntax, u ++ ": f match 1 :n => end ;");
+    try expectOut("done", u ++ ": f ( U -- ) match | :n ? dup 0 = if drop \"done\" print | 1- U.n f end | :none ? end ; " ++
+        ": g ( U -- ) match | :n ? dup 0 = if drop U.none | 1- U.n end g | :none ? \"done\" print end ; 1000000 U.n g");
+    try expectErr(error.Syntax, u ++ ": f match | :n ? ;");
+    try expectErr(error.Syntax, u ++ ": f match 1 | :n ? end ;");
     try expectErr(error.Syntax, u ++ ": f match end ;");
-    try expectErr(error.Syntax, u ++ ": f match :n => :n => end ;");
-    try expectErr(error.Failed, u ++ "U.none match :n => :none x => end");
-    try expectErr(error.TypeMismatch, "1 match :n => end");
+    try expectErr(error.Syntax, u ++ ": f match | :n ? | :n ? end ;");
+    try expectErr(error.Failed, u ++ "U.none match | :n ? | :none x ? end");
+    try expectErr(error.TypeMismatch, "1 match | :n ? end");
     try expectErr(error.UnknownWord, "=>");
     try expectErr(error.UnknownWord, "end");
 }
@@ -1058,7 +1058,7 @@ test "what a later quotation and a vector's items are is checked" {
     try expectErr(bad, "union U n num ; : f \"x\" U.n ;");
     // mixed items, and vectors a branch or a loop changes, are left alone
     try expectOut("2 ", ": f [ 1 \"a\" ] 0 get 1 + ; f .");
-    try expectOut("b", ": f if [ 1 ] else [ \"b\" ] end 0 get ; false f print");
+    try expectOut("b", ": f if [ 1 ] | [ \"b\" ] end 0 get ; false f print");
     try expectOut("a!", ": f [ 1 ] 0 1 for _ => \"a\" add end 1 get \"!\" concat ; f print");
     try expectOut("", ": f '( 1 drop ) spawn error.x '( drop 0 ) catch drop ; f run-tasks");
 }
@@ -1262,7 +1262,7 @@ test "assertions say what was expected" {
 
 test "tail and skip give the rest of a vector, which can still be changed" {
     try expectOut("[2 3 4] [3] [2 3 9] [1 2 3] ", "[ 1 2 3 ] dup tail 4 add . dup 2 skip . dup tail 9 add . .");
-    try expectOut("4999950000 ", ": total ( v -- n )  v => 0 <box> to s v <box> to left while left @ length 0 > => left @ first s @ + s ! left @ tail left ! end s @ ; 100000 iota total .");
+    try expectOut("4999950000 ", ": total ( v -- n )  v => 0 <box> to s v <box> to left while left @ length 0 > ? left @ first s @ + s ! left @ tail left ! end s @ ; 100000 iota total .");
 }
 
 test "threads work on copies and answer by message" {
@@ -1527,7 +1527,7 @@ test "fractions have 64-bit parts and calls go deep" {
 
 test "structs inside unions and structs" {
     const types = "struct Note pitch u7 dur r128 ; struct Cue at i64 note Note ; union Event note Note cue Cue rest ; ";
-    try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note match :note => .pitch . :cue => drop else => drop end");
+    try expectOut("60 ", types ++ "#Note{ 60 1/4 } Event.note match | :note ? .pitch . | :cue ? drop | _ drop end");
     try expectOut("62 ", types ++ "#Cue{ 0 #Note{ 62 1/8 } } .note .pitch .");
     try expectOut("true ", types ++ "#Note{ 60 1/4 } Event.note is Event .");
     try expectErr(error.TypeMismatch, types ++ "5 Event.note");
@@ -1536,7 +1536,7 @@ test "structs inside unions and structs" {
     try expectErr(error.TypeMismatch, types ++ "#Cue{ 0 #Note{ 1 1/4 } } :note 5 assoc");
     try expectErr(error.UnknownWord, "struct A x Nothing ;");
     // a copy in another thread is checked the same
-    try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive match :note => .pitch . else => drop end wait");
+    try expectOut("60 ", types ++ "self to me '( parent #Note{ 60 1/4 } Event.note send ) thread receive match | :note ? .pitch . | _ drop end wait");
 }
 
 test "square roots of large numbers" {
@@ -1546,7 +1546,7 @@ test "square roots of large numbers" {
 
 test "a union may hold itself" {
     const tree = "union Tree leaf num node Tree ; ";
-    try expectOut("1 ", tree ++ ": depth ( t -- n ) match :leaf => drop 0 :node => depth 1+ end ; 1 Tree.leaf Tree.node depth .");
+    try expectOut("1 ", tree ++ ": depth ( t -- n ) match | :leaf ? drop 0 | :node ? depth 1+ end ; 1 Tree.leaf Tree.node depth .");
     try expectErr(error.TypeMismatch, tree ++ "5 Tree.node");
 }
 
@@ -1654,8 +1654,8 @@ test "a signature of types binds the word and its callers" {
         ": g ( [num] -- num ) 0 get ; : h ( -- num ) [ \"a\" ] g ;",
         ": s ( [str] -- [num] ) '(1 +) map ;",
         ": sq ( num -- num ) dup * ; : k \"a\" sq ;",
-        "union E a num b ; : u ( E -- num ) match :a x => x end ;",
-        "union E a num b ; : u ( E -- num ) match :a x => x :b => \"no\" end ;",
+        "union E a num b ; : u ( E -- num ) match | :a x ? x end ;",
+        "union E a num b ; : u ( E -- num ) match | :a x ? x | :b ? \"no\" end ;",
     }) |src| try expectErr(error.TypeMismatch, src);
 }
 
@@ -1692,11 +1692,11 @@ test "a definition that takes a built-in word's name is warned about" {
 test "a word of whole numbers runs as machine code, to the same results and errors" {
     try expectOut("6765 ", ": fib  dup 2 kernel/< not if dup 1 - fib swap 2 - fib + end ; 20 fib .");
     try expectOut("499500 -3 3 ", ": s ( num -- num ) n => 0 to t 0 n for i => t i + to t end t ; 1000 s . -7 2 / . 7 2 / .");
-    try expectOut("10000000 ", ": up ( num num -- num ) i n => i n < if i 1 + n up else i end ; 0 10000000 up .");
+    try expectOut("10000000 ", ": up ( num num -- num ) i n => i n < if i 1 + n up | i end ; 0 10000000 up .");
     // what is out of the ordinary is left to the interpreter
     try expectErr(error.OutOfRange, ": sq dup * ; 4000000000 sq .");
     try expectErr(error.DivideByZero, ": q ( num num -- num ) / ; 1 0 q .");
-    try expectErr(error.CallDepth, ": deep ( num -- num ) n => n 0 = if 0 else n 1 - deep 1 + end ; 100000 deep .");
+    try expectErr(error.CallDepth, ": deep ( num -- num ) n => n 0 = if 0 | n 1 - deep 1 + end ; 100000 deep .");
     try expectOut("6.25 true ", ": sq dup * ; 2.5 sq . : n ( bool -- bool ) not ; false n .");
     // a word redefined is compiled again
     try expectOut("3 21 ", ": r 1 + ; : twice r r ; 1 twice . : r 10 + ; 1 twice .");
@@ -1733,7 +1733,7 @@ test "a box a word makes for itself is one of its locals in machine code" {
 test "native code gives a flag as a flag, however the word ends" {
     try expectOut("true false ", ": t ( num -- bool ) 2 <= ; 1 t . 5 t .");
     try expectOut("true false ", ": e 2 mod 0 = ; : f e ; 4 f . 3 f .");
-    try expectOut("false true ", ": g ( num num -- bool ) a b => a b <= if a b = else true end ; 1 2 g . 3 2 g .");
+    try expectOut("false true ", ": g ( num num -- bool ) a b => a b <= if a b = | true end ; 1 2 g . 3 2 g .");
 }
 
 test "iota, map, filter and fold run as one loop where the quotation allows" {
@@ -1819,7 +1819,7 @@ test "r64 holds a ratio whose parts fit in 32 bits, r128 any" {
 
 test "buffers are read and written by machine code, to the same results and errors" {
     try expectOut("348513 ",
-        \\: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < => b j 1 set! j i + to j end end end c ;
+        \\: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < ? b j 1 set! j i + to j end end end c ;
         \\5000000 work .
     );
     // a word that gives up has not written: the interpreter does it once, from the start
@@ -1958,8 +1958,8 @@ test "strings run as machine code, to the same results and errors" {
         \\: e ( any any -- bool ) = ; "a" "a" e . "a" "ab" e . 1 "a" e . 1 1 e .
         \\: l ( str str -- bool ) < ; "a" "b" l . "ab" "a" l . "a" "a" l .
         \\: u ( str -- str ) upper "x" concat lower ; "Hello" u .
-        \\: c ( num -- str ) n => n 0 < if "neg" else "pos" end ; 0 1 - c . 1 c .
-        \\: r ( num -- str ) n => n 0 = if "" else n 1 - r n >str concat end ; 30 r .
+        \\: c ( num -- str ) n => n 0 < if "neg" | "pos" end ; 0 1 - c . 1 c .
+        \\: r ( num -- str ) n => n 0 = if "" | n 1 - r n >str concat end ; 30 r .
         \\: m ( num -- num ) iota '(>str length) map 0 '+ fold ; 1000 m .
         \\200 iota '(>str "!" concat) map 199 get .
         \\"" to s 0 10 for i => s i >str concat to s end s .
@@ -1996,7 +1996,7 @@ test "constants, true and false are compiled in" {
         \\: a ( num -- num ) n => 0 to s 0 n for i => s seven + to s end s ; 10 a . 10 a .
         \\: b ( -- any ) half 2 * ; b . : c ( str -- str ) text concat ; "x" c . : d ( -- any ) third third + ; d .
         \\: e ( num -- num ) n => 0 to s 0 n for i => yes if s i + to s end false if 99 to s end end s ; 10 e .
-        \\: f ( num -- bool ) 3 < if true else false end ; 1 f . 5 f .
+        \\: f ( num -- bool ) 3 < if true | false end ; 1 f . 5 f .
         \\0 <box> constant count : g ( -- ) count @ 1 + count ! ; g g count @ .
         \\8 constant seven 10 a .
     );
@@ -2037,9 +2037,9 @@ test "conditions that jump at once" {
         \\: b ( num -- num ) n => 0 to s 0 n for i => i 3 < i 5 = or i 6 = not and if s i + to s end 3 i < if s 100 + to s end end s ; 9 b .
         \\: c ( num num -- num ) x n => 0 to s 0 n for i => x i 1.0 * < if s 1 + to s end x i 1.0 * < not if s 100 + to s end x x = if s 10000 + to s end end s ;
         \\2.5 5 c . : big ( -- num ) 1.0 to x 0 400 for _ => x 10 * to x end x ; big big - 5 c .
-        \\: d ( num -- num ) n => 0 to s 0 n for i => i 4 mod 0 = if s 1 + to s else i 4 mod 3 = not if s 100 + to s end end end s ; 11 d . -3 d .
+        \\: d ( num -- num ) n => 0 to s 0 n for i => i 4 mod 0 = if s 1 + to s | i 4 mod 3 = not if s 100 + to s end end end s ; 11 d . -3 d .
         \\: e ( num -- bool ) n => false to f 0 n for i => i 2 = to f end f not ; 3 e . 5 e .
-        \\: f ( num -- num ) n => 0 to s while n 0 = not => n 2 mod 0 = to even n 1 - to n even if s n + to s end end s ; 9 f .
+        \\: f ( num -- num ) n => 0 to s while n 0 = not ? n 2 mod 0 = to even n 1 - to n even if s n + to s end end s ; 9 f .
     );
 }
 
@@ -2048,7 +2048,7 @@ test "values that go straight from one word to the next" {
         \\: a ( num -- num ) n => 1 to s 0 n for i => i dup * i swap - s + dup 7 mod swap over - + to s end s ; 20 a .
         \\: b ( num -- num ) n => 0 to s 0 n for i => s i to s i 1 + s * + s - to s end s ; 20 b .
         \\: c ( num -- num num ) n => 0 to s 0 to t 0 n for i => s t to s 1 + to t end s t ; 9 c . .
-        \\: d ( num -- num ) n => 0 to s 0 n for i => i 1 + to j i j < if j else i end s + to s i j + s + to s end s ; 9 d .
+        \\: d ( num -- num ) n => 0 to s 0 n for i => i 1 + to j i j < if j | i end s + to s i j + s + to s end s ; 9 d .
         \\: e ( num -- num ) n => 0 to s 0 n for i => 5 i - i 5 - * 3 and i or s + to s end s ; 9 e .
         \\: f ( num num -- num ) n by => 0 to s 0 n by +for i => s i + to s i 9 for j => s j + to s end end s ; 9 2 f . 9 1 f . -9 -2 f .
     );
@@ -2115,15 +2115,15 @@ test "unions and structs run as machine code, to the same results" {
         \\union Shape  circle num square num none ;
         \\struct Note pitch u7 dur num ;
         \\union Event  note Note chord Vec rest num word str flag bool stop ;
-        \\: area ( Shape -- num ) match :circle r => r r * 3 * :square s => s s * :none => 0 end ;
-        \\: work ( num -- num ) n => 0 to t 0 n for i => i 3 mod 0 = if i 7 mod Shape.circle else i 5 mod Shape.square end area t + to t end t ;
+        \\: area ( Shape -- num ) match | :circle r ? r r * 3 * | :square s ? s s * | :none ? 0 end ;
+        \\: work ( num -- num ) n => 0 to t 0 n for i => i 3 mod 0 = if i 7 mod Shape.circle | i 5 mod Shape.square end area t + to t end t ;
         \\200 work . 5 Shape.circle area . 1.5 Shape.square area . Shape.none area . 1/2 Shape.circle area . 5 Shape.circle area .
-        \\: len ( Event -- num ) match :note n => n .dur :chord v => v length :rest d => d :word s => s length :flag f => f if 1 else 0 end :stop => 9 end ;
+        \\: len ( Event -- num ) match | :note n ? n .dur | :chord v ? v length | :rest d ? d | :word s ? s length | :flag f ? f if 1 | 0 end | :stop ? 9 end ;
         \\#Note{ 60 4 } Event.note len . [ 1 2 3 ] Event.chord len . 7 Event.rest len . "abcd" Event.word len . Event.stop len . #Note{ 61 1/4 } Event.note len . 8 Event.rest len .
-        \\: ev ( num -- Event ) i => i 4 mod 0 = if #Note{ pitch: i dur: 2 } Event.note else i 4 mod 1 = if i Event.rest else i 4 mod 2 = if i >str Event.word else Event.stop end end end ;
-        \\: song ( num -- num ) n => 0 to t 0 n for i => t i ev match :note x => x .pitch x .dur + :rest d => d :word s => s length else => drop 100 end + to t end t ;
+        \\: ev ( num -- Event ) i => i 4 mod 0 = if #Note{ pitch: i dur: 2 } Event.note | i 4 mod 1 = if i Event.rest | i 4 mod 2 = if i >str Event.word | Event.stop end end end ;
+        \\: song ( num -- num ) n => 0 to t 0 n for i => t i ev match | :note x ? x .pitch x .dur + | :rest d ? d | :word s ? s length | _ drop 100 end + to t end t ;
         \\100 song . 0 ev . 1 ev . 2 ev . 3 ev .
-        \\: up ( Event -- Event ) match :note n => #Note{ pitch: n .pitch 1 + dur: n .dur } Event.note else => end ;
+        \\: up ( Event -- Event ) match | :note n ? #Note{ pitch: n .pitch 1 + dur: n .dur } Event.note | _ end ;
         \\5 ev up . 4 ev up . 4 ev up 4 ev up = . 4 ev up 4 ev = .
         \\[ 0 ev 1 ev 2 ev 3 ev ] to all  all '(up) map .
         \\: mk ( num num -- Note ) p d => #Note{ p d } ; : sum2 ( Note -- num ) n => n .pitch n .dur + ; 60 2 mk sum2 . 60 0.5 mk sum2 . 60 2 mk .
@@ -2131,19 +2131,19 @@ test "unions and structs run as machine code, to the same results" {
     try sameCompiled(
         \\struct Pair l any r any ;
         \\union Tree  leaf num node Pair ;
-        \\: make ( num -- Tree ) d => d 0 = if 1 Tree.leaf else #Pair{ l: d 1 - make r: d 1 - make } Tree.node end ;
-        \\: total ( Tree -- num ) match :leaf n => n :node p => p .l total p .r total + end ;
+        \\: make ( num -- Tree ) d => d 0 = if 1 Tree.leaf | #Pair{ l: d 1 - make r: d 1 - make } Tree.node end ;
+        \\: total ( Tree -- num ) match | :leaf n ? n | :node p ? p .l total p .r total + end ;
         \\9 make total . 3 make dup = . 3 make 4 make = . 2 make .
         \\#Pair{ 5 Tree.leaf 0.5 Tree.leaf } Tree.node total . #Pair{ 5 Tree.leaf 7 Tree.leaf } Tree.node total .
         \\union Any  one any two any none ;
-        \\: hold ( Any -- any ) match :one x => x :two x => x :none => nil end ;
+        \\: hold ( Any -- any ) match | :one x ? x | :two x ? x | :none ? nil end ;
         \\3 Any.one hold . "a" Any.one hold . 4 Any.one hold . "b" Any.two hold . nil Any.two hold . 1/3 Any.one hold . { 1 2 } Any.one hold . Any.none hold .
         \\union Odd  small u7 big r64 deep r128 map Map flag bool f f32 self Odd list Vec ;
-        \\: o ( Odd -- any ) match :small x => x 1 + :big x => x 1/2 + :deep x => x 1/2 + :map m => m 1 get :flag f => f not :f x => x 2 * :self y => y o :list l => l length end ;
+        \\: o ( Odd -- any ) match | :small x ? x 1 + | :big x ? x 1/2 + | :deep x ? x 1/2 + | :map m ? m 1 get | :flag f ? f not | :f x ? x 2 * | :self y ? y o | :list l ? l length end ;
         \\126 Odd.small o . 1/3 Odd.big o . 10000000000/3 Odd.deep o . 1/3 Odd.deep o . { 1 5 } Odd.map o . { 1 0.5 } Odd.map o . { 1 "x" } Odd.map o . { 1 7 } Odd.map o . true Odd.flag o . 0.5 Odd.f o .
         \\126 Odd.small Odd.self Odd.self o . [ 1 2 ] Odd.list o . [ 1 2 ] Odd.list Odd.self o . 3 Odd.small o .
         \\: wide ( num -- num ) n => 0 to t 0 n for i => t i 100 mod Odd.small Odd.self o + to t end t ; 300 wide .
-        \\: rest? ( Odd -- bool ) match :small => drop true else => drop false end ; 1 Odd.small rest? . true Odd.flag rest? .
+        \\: rest? ( Odd -- bool ) match | :small ? drop true | _ drop false end ; 1 Odd.small rest? . true Odd.flag rest? .
         \\5 Odd.small constant five : usefive ( num -- num ) n => 0 to t 0 n for i => t five o + to t end t ; 9 usefive .
         \\{ 1 2 } constant mm : usemap ( num -- num ) n => 0 to t 0 n for i => t mm 1 get + to t end t ; 9 usemap .
         \\5 Odd.small <box> constant b : inbox ( Box num -- ) c n => 0 n for i => i Odd.small c ! end ; b 9 inbox b @ .
@@ -2152,15 +2152,15 @@ test "unions and structs run as machine code, to the same results" {
         \\struct S a num b str c Vec ; : s ( num -- S ) n => #S{ n "q" [ n ] } ; 4 s . : sa ( S -- num ) x => x .a x .b length + ; 4 s sa . 4.5 s sa . 5 s sa .
         \\struct T t num u num ; : t ( num -- T ) n => #T{ n 2 } ; : tt ( num -- num ) n => 0 to s 0 n for i => s i t .t + to s end s ; 50 tt . 3 t 3 t = . 3 t 4 t = . 3 t .
         \\: same ( T T -- bool ) = ; 3 t 3 t same . 3 t 5 t same .
-        \\: bothways ( num -- str ) n => n 2 mod 0 = if n t >str else n Odd.small >str end ; 2 bothways . 3 bothways .
+        \\: bothways ( num -- str ) n => n 2 mod 0 = if n t >str | n Odd.small >str end ; 2 bothways . 3 bothways .
         \\0 <box> constant r1 0 <box> constant r2 \ which task ends first is a matter of time
         \\'( 60000 last o 30000 wide + r1 ! ) spawn '( 200 wide 12 make total + r2 ! ) spawn run-tasks r1 @ . r2 @ .
     );
     // these are found before anything runs
-    const u = "union U  a num b num c ; : loop ( num -- num ) n => 0 to t 0 n for i => i 5 = if U.c else i U.a end ";
-    try expectErr(error.TypeMismatch, u ++ "match :a x => x :b x => x end t + to t end t ; 9 loop");
-    try expectErr(error.TypeMismatch, u ++ "match :a x => x :c x => 1 else => drop 0 end t + to t end t ; 9 loop");
-    try expectErr(error.TypeMismatch, u ++ "match :a x => x :d => 1 else => drop 0 end t + to t end t ; 9 loop");
+    const u = "union U  a num b num c ; : loop ( num -- num ) n => 0 to t 0 n for i => i 5 = if U.c | i U.a end ";
+    try expectErr(error.TypeMismatch, u ++ "match | :a x ? x | :b x ? x end t + to t end t ; 9 loop");
+    try expectErr(error.TypeMismatch, u ++ "match | :a x ? x | :c x ? 1 | _ drop 0 end t + to t end t ; 9 loop");
+    try expectErr(error.TypeMismatch, u ++ "match | :a x ? x | :d ? 1 | _ drop 0 end t + to t end t ; 9 loop");
     try expectErr(error.OutOfRange, "union U  a u7 ; : f ( num -- U ) n => 0 U.a to x 0 n for i => i U.a to x end x ; 200 f");
     try expectErr(error.TypeMismatch, "union U  a str ; : f ( any -- U ) n => \"\" U.a to x 0 5 for i => n U.a to x end x ; 200 f");
 }
@@ -2177,8 +2177,8 @@ test "a union is compiled for a word it is given to, and taken apart there" {
     try evalWhole(&vm,
         \\union Shape  circle num square num list Vec none ;
         \\struct Pt x num y num ;
-        \\: area ( Shape -- num ) match :circle r => r r * 3 * :square s => s s * :list v => v length :none => 0 end ;
-        \\: made ( num -- Shape ) n => n 2 mod 0 = if n Shape.circle else Shape.none end ;
+        \\: area ( Shape -- num ) match | :circle r ? r r * 3 * | :square s ? s s * | :list v ? v length | :none ? 0 end ;
+        \\: made ( num -- Shape ) n => n 2 mod 0 = if n Shape.circle | Shape.none end ;
         \\: pt ( num -- Pt ) n => #Pt{ n 1 } ; : sum ( Pt -- num ) p => p .x p .y + ;
         \\2 Shape.circle area . [ 1 2 3 ] Shape.list area . 4 made area . 3 Shape.square area . 5 pt sum .
     );
@@ -2231,7 +2231,7 @@ test "tasks run compiled words, which stop and go on" {
         \\[ ] <box> constant got
         \\: go ( num -- ) k => '( k 400000 w k 200000 t length + got @ swap add got ! ) spawn ;
         \\1 go 2 go 3 go 4 go run-tasks got @ length . got @ 0 '+ fold .
-        \\: up ( num num -- num ) i n => i n < if i 1 + n up else i end ; '( 0 2000000 up . ) spawn run-tasks
+        \\: up ( num num -- num ) i n => i n < if i 1 + n up | i end ; '( 0 2000000 up . ) spawn run-tasks
         \\'( 200000 iota '(2 *) map '(3 mod 0 =) filter sum . ) spawn run-tasks
         \\: many ( num -- num ) n => n iota '(2 *) map '(3 mod 0 =) filter sum ; '( 3000000 many . ) spawn run-tasks
         \\: buf ( num -- num ) n => 8 buffer i64 to b 0 n for i => b i 8 mod i set! end b 3 get ; '( 1000000 buf . ) spawn run-tasks
@@ -2240,7 +2240,7 @@ test "tasks run compiled words, which stop and go on" {
     );
     // the others get their turn while it works, and a box is seen to change
     try expectOut("quick 0 slow ", w ++ "'( 1 30000000 w drop \"slow \" print ) spawn '( yield \"quick \" print 0 . ) spawn run-tasks");
-    try expectOut("seen ", "0 <box> constant done : wait ( box -- ) b => while b @ 0 = => end ; '( done wait \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
+    try expectOut("seen ", "0 <box> constant done : wait ( box -- ) b => while b @ 0 = ? end ; '( done wait \"seen \" print ) spawn '( 1 done ! ) spawn run-tasks");
     // an error after it had stopped ends the task as ever
     try expectTaskFailure(
         "task: divide by zero\n  in / \u{2190} q\n  stack: 499999500000\n",
@@ -2295,10 +2295,10 @@ test "words translated to Zig say what they said interpreted" {
     try sameInZig(
         \\: sq ( num -- num ) dup * ;
         \\: total ( num -- num ) n => 0 to s 0 n for i => s i sq + 7 mod to s end s ;
-        \\: fib ( num -- num ) n => n 2 < if n else n 1- fib n 2 - fib + end ;
+        \\: fib ( num -- num ) n => n 2 < if n | n 1- fib n 2 - fib + end ;
         \\: half ( f64 -- f64 ) 2.0 / ;
         \\: greet ( str -- str ) name => "hi " name concat upper ;
-        \\: label ( num -- str ) v => v 50 < if "soft " else "loud " end v >str concat ;
+        \\: label ( num -- str ) v => v 50 < if "soft " | "loud " end v >str concat ;
         \\: price ( {str num} str -- num ) get 2 * ;
         \\: count-up ( num -- num ) n => { "x" 0 } to m 0 n for i => m "x" m "x" get 1+ assoc to m end m "x" get ;
     ,
@@ -2320,15 +2320,15 @@ test "translated words use every kind of value and construct" {
         \\: curried ( num -- Vec ) k => [ 1 2 3 ] '( k + ) map ;
         \\: called ( num -- num ) '( 1 + ) call ;
         \\: field ( num -- num ) n => #P{ n n 1 + } to p p .x p .y * ;
-        \\: area ( S -- num ) match :circle r => r r * 3 * :square => dup * else => drop 0 end ;
+        \\: area ( S -- num ) match | :circle r ? r r * 3 * | :square ? dup * | _ drop 0 end ;
         \\: areas ( num -- num ) n => n S.circle area n S.square area + S.none area + ;
         \\: buffers ( num -- num ) n => n :i64 new-buffer to b 0 n for i => b i i i * set! end 0 to s 0 n for i => s b i get + to s end s ;
         \\: say ( num -- ) n => 0 n for i => i . end "done" print cr ;
         \\: boxed ( num -- num ) n => 0 <box> to b 0 n for i => b @ i + b ! end b @ ;
         \\: either ( num num -- num ) + ;
-        \\: down ( num -- num ) n => n 0 = if 0 else n 1 - down 1 + end ;
-        \\: across ( num num -- num ) n acc => n 0 = if acc else n 1 - acc 1 + across end ;
-        \\: pos ( num -- str ) n => cond when n 0 < => "neg" else => "pos" end ;
+        \\: down ( num -- num ) n => n 0 = if 0 | n 1 - down 1 + end ;
+        \\: across ( num num -- num ) n acc => n 0 = if acc | n 1 - acc 1 + across end ;
+        \\: pos ( num -- str ) n => cond | n 0 < ? "neg" | _ "pos" end ;
     ,
         "vecs curried called field areas buffers say boxed either down across pos",
         \\10 vecs . 10 curried . 4 called . 6 field . 3 areas . 100 buffers . 3 say 100 boxed . 1.5 2 either . 1 2 either .
@@ -2369,7 +2369,7 @@ test "translated sequences, buffers, structs, fractions and tables" {
 
 test "a failure in a translated callee stops the word there" {
     const words =
-        \\: down ( num -- num ) n => n 0 = if 10 0 / else n . n 1 - down 1 + end ;
+        \\: down ( num -- num ) n => n 0 = if 10 0 / | n . n 1 - down 1 + end ;
         \\: loop ( num -- ) n => 0 n for i => i . i 2 = if 1 0 / . end end ;
         \\: ten ( num -- num ) 10 swap / ;
         \\: fused ( num -- num ) iota '( ten ) map sum ;
@@ -2387,9 +2387,9 @@ test "a translated word is used in a thread, and keeps to its own machine code" 
         \\union S  circle num  none ;
         \\: k ( num -- num ) n => n to s s ;
         \\: sq ( num -- num ) dup * ;
-        \\: area ( S -- num ) match :circle r => r sq else => drop 0 end ;
+        \\: area ( S -- num ) match | :circle r ? r sq | _ drop 0 end ;
         \\: f ( num -- num ) n => 0 to s 0 n for i => s i S.circle area + #P{ i 2 } .y + to s end s ;
-        \\: deep ( num -- num ) n => n 0 = if 0 else n 1 - deep 1 + end ;
+        \\: deep ( num -- num ) n => n 0 = if 0 | n 1 - deep 1 + end ;
     ;
     try sameInZig(words, "k f area deep", "'( 2.5 k drop 10 f drop 5000 deep drop ) thread wait 2.5 k . 2.5 k . 10 f . 5000 deep .");
     // compiled before it was translated, and run with what the translation does not take
@@ -2458,7 +2458,7 @@ test "translated words run in tasks, which stop and go on" {
         \\: b ( <num> num -- ) c n => 0 n for i => c @ i + 1000003 mod c ! end ;
         \\: y ( num -- ) n => 0 n for i => n . yield end ;
         \\: z ( num num -- ) n d => 0 n for i => d . d sleep end ;
-        \\: up ( num num -- num ) i n => i n < if i 1 + n up else i end ;
+        \\: up ( num num -- num ) i n => i n < if i 1 + n up | i end ;
         \\: q ( num -- num ) n => n iota '(3 *) map '(2 mod 0 =) filter sum ;
         \\: h ( num -- str ) n => "" to s 0 n for i => [ i 1 ] >str to s end s ;
         \\: g ( num -- num ) k => 0 to a 0 k for i => a 3000 h length + to a end a ;
@@ -2554,7 +2554,7 @@ test "auto-zig times a translation, and keeps what is faster" {
 
 test "to-zig: a word that calls one that calls itself and has no signature" {
     try sameInZig(
-        \\: w n => n 1 < if "" else n 1 - w n >str concat end ;
+        \\: w n => n 1 < if "" | n 1 - w n >str concat end ;
         \\: r ( num -- str ) n => "" 0 n for i => drop 6 w end ;
     , "r", "3 r .");
 }
@@ -2579,7 +2579,7 @@ test "auto-zig translates the words a program spends its time in" {
     try sameAuto("struct Pt  x num y num ; : w p n => 0 to s 0 n for i => s p .x + p .y i * + 1000003 mod to s end s ; " ++
         "0 60 for i => #Pt{ 3 4 } 200000 w drop end zig-wait #Pt{ 3 4 } 100 w . 0 60 for i => #Pt{ 3 4 } 200000 w drop end #Pt{ 3 9 } 10 w .", "w");
     // calling itself: it says nowhere that it leaves numbers
-    try sameAuto(": w n => n 2 < if n else n 1 - w n 2 - w + end ; 0 900 for i => 23 w drop end zig-wait 20 w . 2.5 w .", "");
+    try sameAuto(": w n => n 2 < if n | n 1 - w n 2 - w + end ; 0 900 for i => 23 w drop end zig-wait 20 w . 2.5 w .", "");
     // given what its signature does not say
     try sameAuto(": w ( num num -- num ) x n => x to s 0 n for i => s 0.5 + 3 / to s end s ; 0 60 for i => 2.5 300000 w drop end zig-wait 2.5 90 w . 0 60 for i => 2.5 300000 w drop end 4 10 w .", "w");
     // and nothing is said of one that cannot be translated
@@ -2616,7 +2616,7 @@ test "vectors run as machine code, to the same results" {
         \\: joined ( num -- [num] ) n => [ n 1 ] [ 2 n ] concat ; 5 joined . 5 joined 5 joined = . 5 joined 6 joined = .
         \\: twice ( [num] -- [num] ) '(2 *) map ; : big ( num -- [num] ) iota '(3 >) filter twice ; 9 big . 100 big length . 100 big total . 2 big .
         \\: later ( num -- num ) n => n iota '(1 +) map to v  v length v 3 get + ; 9 later .
-        \\: list ( num -- U ) n => [ n n ] U.v ; : len ( U -- num ) match :v v => v length :a x => x :t s => s length :b => 0 end ; 4 list len . 5 U.a len . [ "a" 1 ] U.v len . 4 list .
+        \\: list ( num -- U ) n => [ n n ] U.v ; : len ( U -- num ) match | :v v ? v length | :a x ? x | :t s ? s length | :b ? 0 end ; 4 list len . 5 U.a len . [ "a" 1 ] U.v len . 4 list .
         \\: mixed ( num -- Vec ) n => [ n "a" 0.5 ] ; 3 mixed . 3 mixed length .
         \\: rows ( num -- num ) n => 0 to t 0 n for i => [ [ i 1 ] [ 2 i ] ] to m t m 1 get 1 get + to t end t ; 50 rows .
         \\: none ( -- [str] ) [ ] ; none . none length . none "a" add .
@@ -2624,7 +2624,7 @@ test "vectors run as machine code, to the same results" {
         \\'( 3000 squares total 900 stack + r1 ! ) spawn '( 900 queue 40 ps px + r2 ! ) spawn run-tasks r1 @ . r2 @ .
     );
     try expectErr(error.OutOfRange, ": f ( num -- num ) n => [ ] to v 0 n for i => v i add to v end v n get ; 20 f");
-    try expectErr(error.OutOfRange, ": f ( num -- num ) n => [ ] to v 0 n for i => v i add to v end v 0 1 - get ; 20 f");
+    try expectErr(error.OutOfRange, ": f ( num -- num ) n => [ ] to v 0 n for i => v i add to v end v 0 21 - get ; 20 f");
     try expectErr(error.OutOfRange, ": f ( [num] -- num ) v => 0 to s 0 99 for i => s v i get + to s end s ; [ 1 2 3 ] f");
     try expectErr(error.OutOfRange, ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v n 5 assoc ; 20 f");
     try expectErr(error.OutOfRange, ": f ( [num] -- [num] num ) v => 0 to s 0 9 for i => v pop to s to v end v s ; [ 1 2 3 ] f");
@@ -2700,4 +2700,118 @@ test "quotations put into a chain's loop give the same results and errors" {
     );
     try expectErr(error.DivideByZero, ": f ( num -- num ) iota '(10 swap /) map sum ; 5 f");
     try expectErr(error.OutOfRange, ": f ( num -- num ) iota '(9000000000000000000 +) map '(9000000000000000000 +) map sum ; 5 f");
+}
+
+test "get, set, append, rem, index and their kin" {
+    const out = try output(
+        \\[ 10 20 30 ] 0 get . [ 10 20 30 ] -1 get .
+        \\[ 10 20 30 ] 99 2 set . [ 10 20 30 ] 99 -1 set .
+        \\{ :a 1 } 2 :a set :a get .
+        \\[ 1 2 ] 3 append . [ 10 20 30 ] 0 rem . [ 10 20 30 ] -1 rem .
+        \\{ :a 1 } :a rem len . #{ 5 6 } 5 rem 5 has? .
+        \\[ 10 20 ] 20 index . [ 10 20 ] 7 index . { :a 1 :b 2 } 2 index . "abc" "c" index .
+        \\#u8[ 7 8 ] -1 get . #u8[ 7 8 ] 8 index . 2 buffer u8 5 -1 set 1 get .
+        \\[ 1 2 ] peek . [ 1 2 ] first . [ 1 2 ] last . [ 1 2 ] pop . .
+    );
+    defer testing.allocator.free(out);
+    try testing.expectEqualStrings("10 30 [10 20 99] [10 20 99] 2 [1 2 3] [20 30] [10 20] 0 false 1 nil :b 2 8 1 5 2 1 2 2 [1] ", out);
+}
+
+test "the short words are typed, and a hot loop may count from the end" {
+    const out = try output(
+        \\: bump ( [num] -- [num] )  v => v  v 0 get 1 +  0 set ;
+        \\: trim-ends ( [num] -- [num] )  0 rem -1 rem ;
+        \\[ 1 2 3 ] bump . [ 1 2 3 4 ] trim-ends .
+        \\struct P x num ; : move ( P -- P )  p => p  p :x get 1 +  :x set ;  #P{ 1 } move .x .
+        \\: ends ( num -- num )  n => [ 1 2 3 ] to v 0 to a n 0 > if 0 n for i => a v -1 get + to a end end a ;
+        \\100000 ends . 100000 ends .
+    );
+    defer testing.allocator.free(out);
+    try testing.expectEqualStrings("[2 2 3] [2 3] 2 300000 300000 ", out);
+}
+
+test "push and enq name add for stacks and queues" {
+    try expectOut("3 2 ", "[ 1 2 ] 3 push pop . peek .");
+    try expectOut("1 [2 3] ", "[ 1 2 ] 3 enq deq . .");
+}
+
+test "Stack and Queue are other names for Vec" {
+    try expectOut("true true ", "[ 1 ] is Stack . [ 1 ] is Queue .");
+    try expectOut("[1 2] ", ": f ( Stack num -- Stack ) push ; [ 1 ] 2 f .");
+    try expectOut("2 ", "struct Job  waiting Queue ; #Job{ [ 1 2 ] } .waiting len .");
+    try expectErr(error.TypeMismatch, "struct Job  waiting Queue ; #Job{ 1 }");
+    try expectErr(error.Syntax, "struct Stack  a num ;");
+}
+
+test "loop steps its names until the test fails" {
+    try expectOut("6 12 ", "loop i 6 | i 20 < ? | i 2 * | i . end");
+    try expectOut("6 9 7 8 ", "loop i 6 j 9 | i j < ? | i 1 + j 1 - | i . j . end");
+    // a step that carries from one name into another walks a matrix
+    try expectOut("0 0 0 1 0 2 1 0 1 1 1 2 ",
+        \\: walk ( -- ) loop i 0 j 0 | i 2 < ? | j 1 + 3 < if i j 1 + | i 1 + 0 end | i . j . end ;
+        \\walk
+    );
+    // long enough to be compiled
+    try expectOut("4999950000 ", ": total ( num -- num ) n => 0 to t loop i 0 | i n < ? | i 1 + | t i + to t end t ; 100000 total .");
+    try expectOut("", "loop i 5 | i 0 < ? | i | i . end");
+    try expectErr(error.Syntax, ": f loop | true ? | end ;");
+    try expectErr(error.Syntax, ": f loop i 0 | i 3 < ? | i . end ;");
+    try expectErr(error.Syntax, ": f loop i | true ? | 1 | end ;");
+}
+
+test "what set and assoc put in a collection is checked" {
+    const bad = error.TypeMismatch;
+    for ([_][]const u8{
+        ": f ( [num] -- [num] ) \"a\" 0 set ;",
+        ": f ( [num] -- [num] ) 0 \"a\" assoc ;",
+        ": f ( {str num} -- {str num} ) \"x\" \"k\" set ;",
+        ": f ( {str num} -- {str num} ) 1 2 assoc ;",
+        ": f ( -- num ) [ 1 2 ] 5 0 set 0 get \"x\" concat ;",
+        ": f ( -- [num] ) [ \"a\" ] \"b\" 0 set ;",
+        ": f ( Buffer -- Buffer ) \"a\" 0 set ;",
+        ": f ( Array -- Array ) 0 \"a\" assoc ;",
+        ": f ( [a] -- [a] ) 1 0 set ;",
+        ": f ( [a] -- [a] ) 1 add ;",
+    }) |src| try expectErr(bad, src);
+    try expectOut("[5] [6] ", ": f ( [num] -- [num] ) 5 0 set ; : g ( [num] -- [num] ) 0 6 assoc ; [ 1 ] f . [ 1 ] g .");
+    try expectOut("2 3 ", ": f ( {str num} -- {str num} ) \"k\" 2 assoc 3 \"j\" set ; <map> f dup \"k\" get . \"j\" get .");
+    try expectOut("[7 7] ", ": f ( [a] a -- [a] ) v x => v x 0 set ; [ 1 7 ] 7 f .");
+    // mixed items, `Vec` and `any` are left alone
+    try expectOut("a! ", ": f ( -- str ) [ 1 2 ] \"a\" 0 set 0 get \"! \" concat ; f print");
+    try expectOut("[\"a\"] [\"a\"] ", ": f ( Vec -- Vec ) \"a\" 0 set ; : g ( [any] -- [any] ) \"a\" 0 set ; [ 1 ] f . [ 1 ] g .");
+}
+
+test "if', when' and while' take the quotations after them" {
+    try expectOut("yes no ", "5 0 > if' '(\"yes \") '(\"no \") print -5 0 > if' '(\"yes \") '(\"no \") print");
+    try expectOut("1 ", "true when' '(1 .) false when' '(2 .)");
+    try expectOut("128 ", "1 while' '(100 <) '(2 *) .");
+    // any number of values, and the locals around it, which it can read
+    try expectOut("2 1 7 ", ": f ( num bool -- num num ) n b => b if' '(1 2) '(n dup) ; 0 true f . . 7 false f . drop");
+    // a quotation may be a name
+    try expectOut("6 -5 ", ": f ( num '(num -- num) '(num -- num) -- num ) x p q => x x 0 > if' p q ; 5 '(1+) 'negate f . 0 5 - '(1+) '(0 +) f .");
+    try expectOut("4 ", "3 true if' '1+ '1- .");
+    // inside one another, in brackets, over several lines and with comments
+    try expectOut("[:b 1] ", "[ false if' '(:a) '(true if' '(:b) '(:c)) 1 ] .");
+    try expectOut("middle ",
+        \\: f ( num -- )
+        \\    dup 10 < if'
+        \\        '(drop "low " print)       \ the first
+        \\        ( the rest )
+        \\        '(15 = if' '("middle " print) '("near " print)) ;
+        \\15 f
+    );
+    try expectOut("done", ": f ( num -- ) dup 0 = if' '(drop \"done\" print) '(1- f) ; 1000 f");
+    // long enough to be compiled
+    try expectOut("250000 333 ", ": f ( num -- num ) n => 0 to t 0 n for i => i 2 mod 0 = if' '(1) '(4) t + to t end t ; 100000 f . " ++
+        ": g ( num -- num ) while' '(3 >) '(3 -) ; 0 to c 0 333 for i => 1000 g drop c 1+ to c end c .");
+    // the types of both sides are held to each other
+    try expectErr(error.TypeMismatch, ": f ( bool -- num ) if' '(1) '(\"a\") ;");
+    try expectErr(error.TypeMismatch, ": f ( bool -- num ) if' '(1) '(1 2) ;");
+    try expectErr(error.TypeMismatch, ": f ( num -- num ) while' '(3 <) '(\"a\" concat) ;");
+    for ([_][]const u8{
+        ": f true if' '(1) ;",
+        ": f true if' '(1) end ;",
+        ": f true if' | ;",
+        "'(true if' '(1))",
+    }) |src| try expectErr(error.Syntax, src);
 }

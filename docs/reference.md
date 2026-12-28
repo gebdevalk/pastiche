@@ -111,6 +111,35 @@ else: it puts a separator between the strings of a vector.
 `at-or` gives a default when the key is missing, `assoc` replaces an item, and for sets `concat`
 goes with `intersect` and `difference`.
 
+### Short words
+
+One set of words for every collection. The collection lies deepest, and a value comes
+before the index or key it goes to.
+
+| Word | | Works on |
+|---|---|---|
+| `get ( c k -- x )` | read | vector, map, struct, array, buffer |
+| `set ( c x k -- c' )` | store | vector, map, struct, array, buffer |
+| `append ( c x -- c' )` | add, as `add` | vector, set |
+| `push ( v x -- v' )` | onto a stack, as `add`; `peek` and `pop` take from the end | vector |
+| `enq ( v x -- v' )` | into a queue, as `add`; `deq` takes from the front | vector |
+| `pop ( v -- v' x )` | take the last item | vector |
+| `peek ( v -- x )` | the item `pop` would take | vector |
+| `rem ( c k -- c' )` | remove at an index or key, or a member | vector, map, set |
+| `has? ( c x -- ? )` | is it there | vector, map (a key), set, array, buffer, string |
+| `index ( c x -- k )` | index or key of x, or `nil` | vector, map, array, buffer, string |
+| `len ( c -- n )` | how many, as `length` | all of them, and strings |
+| `first`, `last` | the ends | vector, array, buffer |
+
+    [ 10 20 30 ] -1 get .                  \ 30
+    [ 10 20 30 ] 99 0 set .                \ [99 20 30]
+    { :a 1 :b 2 } 2 index .                \ :b
+
+An index below 0 counts from the end. `rem` removes a vector's item by its index, where
+`remove` removes every item equal to a value. Only `set` on a buffer changes what it is
+given, and it leaves the buffer on the stack; so `set` is not allowed in a `pure` word. When
+several keys of a map hold x, `index` gives one of them.
+
 ## Words and locals
 
     : square ( num -- num )  dup * ;
@@ -138,22 +167,55 @@ its inputs from the stack, and `curry` puts a value in front of what it takes:
     : scale ( [num] num -- [num] )  v k =>  v '(k *) map ;
     [ 1 2 3 ] '(x => x x *) map .
 
-    5 0 > if "yes" else "no" end print
-    cond when x 0 > => "+" when x 0 < => "-" else => "0" end
+    5 0 > if "yes" | "no" end print
+    cond | x 0 > ? "+" | x 0 < ? "-" | _ "0" end
     0 3 for i => i . end                      \ 0 1 2
     5 0 -1 +for i => i . end                  \ 5 4 3 2 1
-    1 while dup 100 < => 2 * end
+    1 while dup 100 < ? 2 * end
     0 3 for _ => "la " print end
+    loop i 6 j 9 | i j < ? | i 1 +  j 1 - | i . j . end   \ 6 9 7 8
     [ 1 2 3 ] '(2 *) map .              \ also filter, fold, each
 
-`if`, `cond`, `while` and `for` are blocks closed by `end`. What is in one is part of the code
-around it: it can set that code's locals and use `try`. A quotation is for code that is
+`if`, `cond`, `match`, `while`, `for` and `loop` are blocks closed by `end`. In them `|`
+separates the parts and leads each arm, `?` ends a test, and `_` is the arm for the rest:
+
+| Block | Written |
+|---|---|
+| `if` | `flag if yes \| no end`; the `\| no` may be left out |
+| `cond` | `cond \| test ? code \| test ? code \| _ code end` |
+| `match` | `match \| :name x ? code \| :name ? code \| _ code end` |
+| `while` | `while test ? body end` |
+| `for` | `start limit for i => body end` |
+| `loop` | `loop i 0 j 9 \| test ? \| step \| body end` |
+
+`loop` names its values, each starting from a single number or name. While the test is true it
+runs the body, then the step, which leaves one new value for each name, in the order they were
+given. A step can carry from one name into another, as an odometer does, to walk a matrix.
+Locals first set in the body are not visible in the step.
+
+### With quotations
+
+`if'`, `when'` and `while'` do the same with quotations, which come after the word and
+need no `end`:
+
+    5 0 > if' '("yes") '("no") print
+    5 0 > when' '("more" print)
+    1 while' '(100 <) '(2 *) .             \ 128
+
+The test of a `while'` is given a copy of the value, and the step the value itself. Where a quotation stands there may also be `'word`, or the name of
+something that holds one, so a word can be handed its branches.
+
+Use the blocks, unless the branches are handed to you or the whole fits on one line. A quotation
+cannot set the locals around it.
+
+What is in a block is part of the code around it: it can set that code's locals and use `try`. A quotation is for code that is
 handed to something, as to `map`.
 
 ## Types
 
 Built-in types of single values have lowercase names (`i64`, `r128`, `str`). Types that
-hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
+hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `Stack` and
+`Queue` are other names for `Vec`, to say how a vector is used: `( Queue -- Queue )`, `x is Stack`. `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
 one by name.
 
 ### Structs
@@ -209,18 +271,17 @@ A variant has a value of a kind, or none. `Name.variant` makes one:
 
     : area ( Shape -- num )
         match
-            :circle r => r r * 3 *
-            :square   => dup *
-            :none     => 0
+            | :circle r ? r r * 3 *
+            | :square   ? dup *
+            | :none     ? 0
         end ;
     2 Shape.circle area .                  \ 12
 
-An arm starts `:variant =>`, with what the variant carries on the stack, or
-`:variant name =>`, which puts it in a local. A keyword that no `=>` follows is an ordinary
-value. An arm is part of the code around it, not a quotation: it can set that code's locals
+An arm starts `| :variant ?`, with what the variant carries on the stack, or
+`| :variant name ?`, which puts it in a local. A keyword anywhere else is an ordinary value. An arm is part of the code around it, not a quotation: it can set that code's locals
 and use `try`.
 
-Every variant needs an arm, unless `else =>` takes the rest; it gets the whole union. A
+Every variant needs an arm, unless `| _` takes the rest; it gets the whole union. A
 missing arm, or one that names no variant, stops the program, whichever variant was matched.
 
 ### What is checked
@@ -267,8 +328,8 @@ wherever it goes, and code at the prompt or at the top of a file.
 
 On x86-64 Linux, a word that only computes with whole numbers, decimals, ratios, flags, strings, vectors, maps, structs and unions is compiled to
 machine code the first time it is called: arithmetic, comparisons, `dup drop swap over`,
-locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, and calls of
-words that are the same. A `for` or `while` outside any definition is compiled too. It gives
+locals, `@` and `!` on boxes of numbers, flags or strings, `if`, `cond`, `while`, `for`, `loop`, and calls of
+words that are the same. A `for`, `while` or `loop` outside any definition is compiled too. It gives
 the same results and errors: when something is out of the ordinary, such as a number too
 large, the interpreter runs the code again from the start, and no box has been written to.
 
@@ -405,7 +466,7 @@ in the program (a wrong type, an empty stack, an index out of range, `fail`) sto
 work on strings. `length` and `substr` count bytes. `read-line` gives a line of input, or
 `error.end-of-input`:
 
-    : echo ( -- )  read-line dup error? if drop else print cr echo end ;
+    : echo ( -- )  read-line dup error? if drop | print cr echo end ;
 
 `str>num` reads a number as it is written in a program (`42`, `-0.7`, `3/4`). `upper` and
 `lower` change case, `replace ( s old new )` replaces, and `index-of` says where a part is,

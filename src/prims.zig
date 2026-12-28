@@ -10,6 +10,7 @@ const threads = @import("threads.zig");
 const sets = @import("sets.zig");
 const arrays = @import("arrays.zig");
 const collections = @import("collections.zig");
+const words_at = @import("words_at.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -150,6 +151,10 @@ const immediates = [_]Entry{
     .{ "cond", condP },
     .{ "while", whileP },
     .{ "for", forP },
+    .{ "loop", loopP },
+    .{ "if'", givenIfP },
+    .{ "when'", givenWhenP },
+    .{ "while'", givenWhileP },
     .{ "+for", stepForP },
     .{ "(", commentP },
     .{ "\\", lineCommentP },
@@ -193,12 +198,17 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
         vm.err_token = "a type of your own has a capital, as in struct Note";
         return error.Syntax;
     }
-    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer" }) |taken| {
+    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer", "Stack", "Queue" }) |taken| {
         if (std.mem.eql(u8, taken, written)) return error.Syntax;
     }
     return vm.a.dupe(u8, written);
 }
-fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
+/// `Stack` and `Queue` are other names for `Vec`
+fn isVecAlias(name: []const u8) bool {
+    return std.mem.eql(u8, name, "Stack") or std.mem.eql(u8, name, "Queue");
+}
+fn kindWritten(name: []const u8) ?vm_mod.records.FieldKind {
+    const written = if (isVecAlias(name)) "Vec" else name;
     return for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k != .none and k != .record and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;
     } else null;
@@ -431,6 +441,18 @@ fn condP(vm: *Vm) Error!void {
 fn whileP(vm: *Vm) Error!void {
     try vm.openWhile();
 }
+fn loopP(vm: *Vm) Error!void {
+    try vm.openLoop();
+}
+fn givenIfP(vm: *Vm) Error!void {
+    try vm.openGiven(.@"if");
+}
+fn givenWhenP(vm: *Vm) Error!void {
+    try vm.openGiven(.when);
+}
+fn givenWhileP(vm: *Vm) Error!void {
+    try vm.openGiven(.@"while");
+}
 fn forP(vm: *Vm) Error!void {
     try vm.openFor(false);
 }
@@ -515,6 +537,7 @@ pub fn register(vm: *Vm) !void {
     for (sets.words) |e| try vm.defPrim(e[0], e[1]);
     for (arrays.words) |e| try vm.defPrim(e[0], e[1]);
     for (collections.words) |e| try vm.defPrim(e[0], e[1]);
+    for (words_at.words) |e| try vm.defPrim(e[0], e[1]);
     const ffi = @import("ffi.zig");
     for (ffi.words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("auto.zig").words) |e| try vm.defPrim(e[0], e[1]);
@@ -1169,7 +1192,7 @@ fn markOne(vm: *Vm) Error!void {
         return error.Failed;
     }
 }
-fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
+pub fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
     const r = try vm.a.create(vm_mod.records.Record);
     r.* = .{ .type = t, .values = items };
     return .{ .record = r };

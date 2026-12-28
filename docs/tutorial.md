@@ -161,11 +161,11 @@ the middle of a word with `to`.
 These are blocks: they start with a word and close with `end`. What is inside is ordinary
 code of the word around it, so it can change that word's locals and use `try`.
 
-`if` takes a boolean and runs what follows it when that is true, or what follows `else`.
+`if` takes a boolean and runs what follows it when that is true, or what follows `|`.
 
 ```forth
 : sign ( num -- str )
-    dup 0 > if drop "positive" else 0 < if "negative" else "zero" end end ;
+    dup 0 > if drop "positive" | 0 < if "negative" | "zero" end end ;
 5 sign .  -2 sign .  0 sign .
 ```
 
@@ -173,16 +173,16 @@ code of the word around it, so it can change that word's locals and use `try`.
 positive negative zero
 ```
 
-`cond` is for more than two cases. Each is `when test => code`, and the first test that is true
-decides. `else =>` takes the rest.
+`cond` is for more than two cases. Each is `| test ? code`, and the first test that is true
+decides. `| _` takes the rest.
 
 ```forth
 : size ( num -- str )
     to n
     cond
-        when n 10 <  => "small"
-        when n 100 < => "middling"
-        else         => "large"
+        | n 10 <  ? "small"
+        | n 100 < ? "middling"
+        | _         "large"
     end ;
 3 size .  30 size .  300 size .
 ```
@@ -217,13 +217,39 @@ One loop can go inside another, each with its own name.
 2 4
 ```
 
-`while` has a test before `=>`, and goes round for as long as it leaves true.
+`while` has a test before `?`, and goes round for as long as it leaves true.
 
 ```forth
-1 while dup 100 < => 2 * end .
+1 while dup 100 < ? 2 * end .
 ```
 
 ```text
+128
+```
+
+`loop` is for when you choose the next value yourself. After `loop` come names with their
+starting values, then the test, the step and the body, separated by `|`. The step leaves the
+next value of each name, in order.
+
+```forth
+loop i 6 j 9 | i j < ? | i 1 +  j 1 - | i . j . end
+```
+
+```text
+6 9 7 8
+```
+
+`if` and `while` also have a form with a `'` that takes quotations after the word, and no
+`end`. `when'` is an `if'` with nothing to do otherwise. Use them for something short, or for
+quotations a word is handed; the blocks are for everything else.
+
+```forth
+5 0 > if' '("yes") '("no") print cr
+1 while' '(100 <) '(2 *) . cr
+```
+
+```text
+yes
 128
 ```
 
@@ -245,7 +271,7 @@ A word may also call itself. When that is the last thing it does, it takes no ex
 it can go on as long as you like.
 
 ```forth
-: countdown ( num -- )  dup 0 = if drop "go" print else dup . 1- countdown end ;
+: countdown ( num -- )  dup 0 = if drop "go" print | dup . 1- countdown end ;
 3 countdown
 ```
 
@@ -542,16 +568,16 @@ struct Key  pitch u7  vel u7 ;
 ## Tagged unions and match
 
 A union is one of several variants, each with a value or with none. `match ... end` runs
-the arm for the variant. An arm starts `:variant =>` and has the variant's value on the
-stack, or `:variant name =>` to name it. Every variant needs an arm, or give `else =>`.
+the arm for the variant. An arm starts `| :variant ?` and has the variant's value on the
+stack, or `| :variant name ?` to name it. Every variant needs an arm, or give `| _`.
 
 ```forth
 union Event  note num  chord Vec  rest ;
 : describe ( event -- )
     match
-        :note n  => "note " print n .
-        :chord   => "chord " print .
-        :rest    => "rest " print
+        | :note n  ? "note " print n .
+        | :chord   ? "chord " print .
+        | :rest    ? "rest " print
     end cr ;
 60 Event.note describe
 [ 60 64 67 ] Event.chord describe

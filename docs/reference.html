@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 22:07</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 09:20</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -322,6 +322,91 @@ strings of a vector.</p>
 <p><code>at-or</code> gives a default when the key is missing,
 <code>assoc</code> replaces an item, and for sets <code>concat</code>
 goes with <code>intersect</code> and <code>difference</code>.</p>
+<h3 id="short-words">Short words</h3>
+<p>One set of words for every collection. The collection lies deepest,
+and a value comes before the index or key it goes to.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+<th>Works on</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>get ( c k -- x )</code></td>
+<td>read</td>
+<td>vector, map, struct, array, buffer</td>
+</tr>
+<tr class="even">
+<td><code>set ( c x k -- c' )</code></td>
+<td>store</td>
+<td>vector, map, struct, array, buffer</td>
+</tr>
+<tr class="odd">
+<td><code>append ( c x -- c' )</code></td>
+<td>add, as <code>add</code></td>
+<td>vector, set</td>
+</tr>
+<tr class="even">
+<td><code>push ( v x -- v' )</code></td>
+<td>onto a stack, as <code>add</code>; <code>peek</code> and
+<code>pop</code> take from the end</td>
+<td>vector</td>
+</tr>
+<tr class="odd">
+<td><code>enq ( v x -- v' )</code></td>
+<td>into a queue, as <code>add</code>; <code>deq</code> takes from the
+front</td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>pop ( v -- v' x )</code></td>
+<td>take the last item</td>
+<td>vector</td>
+</tr>
+<tr class="odd">
+<td><code>peek ( v -- x )</code></td>
+<td>the item <code>pop</code> would take</td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>rem ( c k -- c' )</code></td>
+<td>remove at an index or key, or a member</td>
+<td>vector, map, set</td>
+</tr>
+<tr class="odd">
+<td><code>has? ( c x -- ? )</code></td>
+<td>is it there</td>
+<td>vector, map (a key), set, array, buffer, string</td>
+</tr>
+<tr class="even">
+<td><code>index ( c x -- k )</code></td>
+<td>index or key of x, or <code>nil</code></td>
+<td>vector, map, array, buffer, string</td>
+</tr>
+<tr class="odd">
+<td><code>len ( c -- n )</code></td>
+<td>how many, as <code>length</code></td>
+<td>all of them, and strings</td>
+</tr>
+<tr class="even">
+<td><code>first</code>, <code>last</code></td>
+<td>the ends</td>
+<td>vector, array, buffer</td>
+</tr>
+</tbody>
+</table>
+<pre><code>[ 10 20 30 ] -1 get .                  \ 30
+[ 10 20 30 ] 99 0 set .                \ [99 20 30]
+{ :a 1 :b 2 } 2 index .                \ :b</code></pre>
+<p>An index below 0 counts from the end. <code>rem</code> removes a
+vector's item by its index, where <code>remove</code> removes every item
+equal to a value. Only <code>set</code> on a buffer changes what it is
+given, and it leaves the buffer on the stack; so <code>set</code> is not
+allowed in a <code>pure</code> word. When several keys of a map hold x,
+<code>index</code> gives one of them.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( num -- num )  dup * ;
 : between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
@@ -349,27 +434,88 @@ takes:</p>
 <pre><code>: scale ( [num] num -- [num] )  v k =&gt;  v &#39;(k *) map ;
 [ 1 2 3 ] &#39;(x =&gt; x x *) map .
 
-5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
-cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&gt; &quot;0&quot; end
+5 0 &gt; if &quot;yes&quot; | &quot;no&quot; end print
+cond | x 0 &gt; ? &quot;+&quot; | x 0 &lt; ? &quot;-&quot; | _ &quot;0&quot; end
 0 3 for i =&gt; i . end                      \ 0 1 2
 5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
-1 while dup 100 &lt; =&gt; 2 * end
+1 while dup 100 &lt; ? 2 * end
 0 3 for _ =&gt; &quot;la &quot; print end
+loop i 6 j 9 | i j &lt; ? | i 1 +  j 1 - | i . j . end   \ 6 9 7 8
 [ 1 2 3 ] &#39;(2 *) map .              \ also filter, fold, each</code></pre>
-<p><code>if</code>, <code>cond</code>, <code>while</code> and
-<code>for</code> are blocks closed by <code>end</code>. What is in one
-is part of the code around it: it can set that code's locals and use
-<code>try</code>. A quotation is for code that is handed to something,
-as to <code>map</code>.</p>
+<p><code>if</code>, <code>cond</code>, <code>match</code>,
+<code>while</code>, <code>for</code> and <code>loop</code> are blocks
+closed by <code>end</code>. In them <code>|</code> separates the parts
+and leads each arm, <code>?</code> ends a test, and <code>_</code> is
+the arm for the rest:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Block</th>
+<th>Written</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>if</code></td>
+<td><code>flag if yes | no end</code>; the <code>| no</code> may be left
+out</td>
+</tr>
+<tr class="even">
+<td><code>cond</code></td>
+<td><code>cond | test ? code | test ? code | _ code end</code></td>
+</tr>
+<tr class="odd">
+<td><code>match</code></td>
+<td><code>match | :name x ? code | :name ? code | _ code end</code></td>
+</tr>
+<tr class="even">
+<td><code>while</code></td>
+<td><code>while test ? body end</code></td>
+</tr>
+<tr class="odd">
+<td><code>for</code></td>
+<td><code>start limit for i =&gt; body end</code></td>
+</tr>
+<tr class="even">
+<td><code>loop</code></td>
+<td><code>loop i 0 j 9 | test ? | step | body end</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>loop</code> names its values, each starting from a single
+number or name. While the test is true it runs the body, then the step,
+which leaves one new value for each name, in the order they were given.
+A step can carry from one name into another, as an odometer does, to
+walk a matrix. Locals first set in the body are not visible in the
+step.</p>
+<h3 id="with-quotations">With quotations</h3>
+<p><code>if'</code>, <code>when'</code> and <code>while'</code> do the
+same with quotations, which come after the word and need no
+<code>end</code>:</p>
+<pre><code>5 0 &gt; if&#39; &#39;(&quot;yes&quot;) &#39;(&quot;no&quot;) print
+5 0 &gt; when&#39; &#39;(&quot;more&quot; print)
+1 while&#39; &#39;(100 &lt;) &#39;(2 *) .             \ 128</code></pre>
+<p>The test of a <code>while'</code> is given a copy of the value, and
+the step the value itself. Where a quotation stands there may also be
+<code>'word</code>, or the name of something that holds one, so a word
+can be handed its branches.</p>
+<p>Use the blocks, unless the branches are handed to you or the whole
+fits on one line. A quotation cannot set the locals around it.</p>
+<p>What is in a block is part of the code around it: it can set that
+code's locals and use <code>try</code>. A quotation is for code that is
+handed to something, as to <code>map</code>.</p>
 <h2 id="types">Types</h2>
 <p>Built-in types of single values have lowercase names
 (<code>i64</code>, <code>r128</code>, <code>str</code>). Types that hold
 other things have a capital: <code>Vec</code>, <code>Map</code>,
 <code>Set</code>, <code>Quot</code>, <code>Box</code>,
 <code>Array</code>, <code>Buffer</code>, and your own
-(<code>Note</code>). <code>type-of</code> gives a value's type as a
-keyword (<code>:i64</code>, <code>:Note</code>), and
-<code>x is Map</code> tests one by name.</p>
+(<code>Note</code>). <code>Stack</code> and <code>Queue</code> are other
+names for <code>Vec</code>, to say how a vector is used:
+<code>( Queue -- Queue )</code>, <code>x is Stack</code>.
+<code>type-of</code> gives a value's type as a keyword
+(<code>:i64</code>, <code>:Note</code>), and <code>x is Map</code> tests
+one by name.</p>
 <h3 id="structs">Structs</h3>
 <pre><code>struct Note  pitch num  dur num ;
 #Note{ 60 1/4 } .pitch .               \ 60
@@ -458,19 +604,19 @@ makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match ... end</code> runs the arm for the value's variant:</p>
 <pre><code>: area ( Shape -- num )
     match
-        :circle r =&gt; r r * 3 *
-        :square   =&gt; dup *
-        :none     =&gt; 0
+        | :circle r ? r r * 3 *
+        | :square   ? dup *
+        | :none     ? 0
     end ;
 2 Shape.circle area .                  \ 12</code></pre>
-<p>An arm starts <code>:variant =&gt;</code>, with what the variant
-carries on the stack, or <code>:variant name =&gt;</code>, which puts it
-in a local. A keyword that no <code>=&gt;</code> follows is an ordinary
-value. An arm is part of the code around it, not a quotation: it can set
-that code's locals and use <code>try</code>.</p>
-<p>Every variant needs an arm, unless <code>else =&gt;</code> takes the
-rest; it gets the whole union. A missing arm, or one that names no
-variant, stops the program, whichever variant was matched.</p>
+<p>An arm starts <code>| :variant ?</code>, with what the variant
+carries on the stack, or <code>| :variant name ?</code>, which puts it
+in a local. A keyword anywhere else is an ordinary value. An arm is part
+of the code around it, not a quotation: it can set that code's locals
+and use <code>try</code>.</p>
+<p>Every variant needs an arm, unless <code>| _</code> takes the rest;
+it gets the whole union. A missing arm, or one that names no variant,
+stops the program, whichever variant was matched.</p>
 <h3 id="what-is-checked">What is checked</h3>
 <p>A definition's types are inferred as it is made;
 <code>type name</code> shows them:</p>
@@ -549,12 +695,13 @@ decimals, ratios, flags, strings, vectors, maps, structs and unions is
 compiled to machine code the first time it is called: arithmetic,
 comparisons, <code>dup drop swap over</code>, locals, <code>@</code> and
 <code>!</code> on boxes of numbers, flags or strings, <code>if</code>,
-<code>cond</code>, <code>while</code>, <code>for</code>, and calls of
-words that are the same. A <code>for</code> or <code>while</code>
-outside any definition is compiled too. It gives the same results and
-errors: when something is out of the ordinary, such as a number too
-large, the interpreter runs the code again from the start, and no box
-has been written to.</p>
+<code>cond</code>, <code>while</code>, <code>for</code>,
+<code>loop</code>, and calls of words that are the same. A
+<code>for</code>, <code>while</code> or <code>loop</code> outside any
+definition is compiled too. It gives the same results and errors: when
+something is out of the ordinary, such as a number too large, the
+interpreter runs the code again from the start, and no box has been
+written to.</p>
 <p>A word is compiled for the kinds of values it is given, and again
 when it is given others, such as decimals where it first had whole
 numbers: up to six ways, after which any new kind is interpreted. So is
@@ -707,7 +854,7 @@ it.</p>
 <code>str&gt;int</code> work on strings. <code>length</code> and
 <code>substr</code> count bytes. <code>read-line</code> gives a line of
 input, or <code>error.end-of-input</code>:</p>
-<pre><code>: echo ( -- )  read-line dup error? if drop else print cr echo end ;</code></pre>
+<pre><code>: echo ( -- )  read-line dup error? if drop | print cr echo end ;</code></pre>
 <p><code>str&gt;num</code> reads a number as it is written in a program
 (<code>42</code>, <code>-0.7</code>, <code>3/4</code>).
 <code>upper</code> and <code>lower</code> change case,

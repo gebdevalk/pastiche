@@ -28,8 +28,9 @@ Stack words, `: name ... ;` with named inputs (`: name a b => ... ;`) and locals
 the locals around it, with the value they had when it was made, and cannot set them; `curry` puts
 a value in front of what it takes. `words` lists what is visible.
 
-`if … else … end`, `cond … end`, `while test => … end` and `start limit for i => … end` are
-blocks. What is in one is part of the word around it, so it can set that word's locals.
+`if … | … end`, `cond | test ? … end`, `while test ? … end`, `start limit for i => … end` and
+`loop i 0 | test ? | step | body end` are blocks. What is in one is part of the word around it, so it can set that word's locals.
+`if'`, `when'` and `while'` take quotations after them instead, for what is short: `x 0 > if' '("yes") '("no")`.
 
 ### Literals
 
@@ -58,7 +59,7 @@ again) and inner lists, as `'[ ]` or `( )`.
 Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 
 **Tagged unions** are one of several variants: `union Shape circle num none ;`,
-`2 Shape.circle`, and `match :circle r => ... end` runs the arm for the variant.
+`2 Shape.circle`, and `match | :circle r ? ... end` runs the arm for the variant.
 
 **Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A literal may name its fields

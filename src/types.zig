@@ -414,6 +414,14 @@ const Checker = struct {
         }
     }
 
+    /// May `x` be put in a collection whose signature says it holds `t`? A letter is the
+    /// caller's to choose, so only what came in under it will do.
+    fn putIn(c: *Checker, x: Item, t: *const T) Stop!void {
+        if (t.* == .variable) _ = try c.itemOf(t);
+        var b = c.own;
+        try c.accept(x, t, &b);
+    }
+
     /// Run the quotation `q` on what `s` says it gets, and hold it to what it must leave.
     fn checkQuot(c: *Checker, q: Item, s: *const sg.Sig, b: *Bindings) Stop!void {
         const before = c.state;
@@ -1119,11 +1127,21 @@ const Checker = struct {
                 c.state.stack.shrinkRetainingCapacity(mark);
                 try c.push(out);
             },
-            .assoc => {
-                const value = try c.pop();
+            .drop_at => {
                 const key = try c.pop();
                 const coll = try c.pop();
-                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record and k != .array) {
+                try c.among(coll.ty, &.{ .vec, .set, .map });
+                if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
+                try c.push(.{ .ty = coll.ty, .elem = coll.elem, .decl = coll.decl });
+            },
+            .assoc, .store => {
+                // `set` takes the value before the key, and buffers too
+                const top = try c.pop();
+                const under = try c.pop();
+                const key = if (op == .store) top else under;
+                const value = if (op == .store) under else top;
+                const coll = try c.pop();
+                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record and k != .array and !(op == .store and k == .buffer)) {
                     c.why = try std.fmt.allocPrint(c.a, "expected Vec, Map or a struct, found {s}", .{records.typeName(k)});
                     return error.Clash;
                 };
@@ -1131,9 +1149,33 @@ const Checker = struct {
                     const i = t.find(n) orelse return c.noField(t, n);
                     if (fieldKind(t.kinds[i])) |kind| try c.need(value.ty, kind);
                 };
-                if (c.kindOf(coll.ty) == .vec or c.kindOf(coll.ty) == .array) try c.need(key.ty, .num);
+                var elem: ?Kind = null;
+                if (c.kindOf(coll.ty)) |k| switch (k) {
+                    .vec => {
+                        try c.need(key.ty, .num);
+                        // a value of another kind leaves a vector of mixed items
+                        if (coll.elem == c.kindOf(value.ty)) elem = coll.elem;
+                    },
+                    .array, .buffer => {
+                        try c.need(key.ty, .num);
+                        try c.need(value.ty, .num);
+                    },
+                    else => {},
+                };
+                // what a signature says it holds, it still holds
+                if (coll.decl) |d| switch (d.*) {
+                    .vec => |e| {
+                        try c.putIn(value, e);
+                        elem = coll.elem;
+                    },
+                    .map => |kv| {
+                        try c.putIn(key, kv[0]);
+                        try c.putIn(value, kv[1]);
+                    },
+                    else => {},
+                };
                 // the same kind as the one it was made from
-                try c.push(.{ .ty = coll.ty, .of = coll.of, .decl = coll.decl });
+                try c.push(.{ .ty = coll.ty, .elem = elem, .of = coll.of, .decl = coll.decl });
             },
             .make => {
                 const template = try c.pop();
@@ -1191,8 +1233,7 @@ const Checker = struct {
                 try c.oneOf(v.ty, .vec, .set);
                 if (v.decl) |d| switch (d.*) {
                     .vec, .set => |e| {
-                        var b = c.own;
-                        try c.accept(x, e, &b);
+                        try c.putIn(x, e);
                         return c.push(v);
                     },
                     else => {},
@@ -1299,7 +1340,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant, store, drop_at };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -1317,6 +1358,7 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark>struct", .make }, .{ "mark>one", .one }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "pop", .pop_last },  .{ "variant", .variant },
+    .{ "set", .store },        .{ "rem", .drop_at },
 });
 
 pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
@@ -1355,6 +1397,7 @@ pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "compile-literal", ". --" }, .{ "compile-word", ". --" }, .{ "date-time", "-- m" },
     .{ "delete-file", "s -- ." },  .{ "make-dir", "s -- ." },    .{ "list-dir", "s -- ." },
     .{ "env", "s -- ." },          .{ "exists?", "s -- b" },     .{ "fixed", "n n -- s" },
+    .{ "index", ". . -- ." },
     .{ "index-of", ". . -- n" },   .{ "load", "s --" },          .{ "require", "s --" },
     .{ "poll", "-- . b" },         .{ "self", "-- n" },          .{ "parent", "-- n" },
     .{ "send", "n . --" },         .{ "receive", "-- ." },       .{ "wait", "n --" },

@@ -449,14 +449,21 @@ const Scope = struct {
 
 const Capture = struct { from: u32, to: u32 };
 
-/// A `match`, `if`, `cond`, `while` or `for` that has not reached its `end`.
+/// A `match`, `if`, `cond`, `while`, `for` or `loop` that has not reached its `end`.
 const Block = struct {
-    kind: enum { match, @"if", cond, @"while", @"for" },
+    kind: enum { match, @"if", cond, @"while", @"for", loop },
     /// where its first op is in the body
     at: usize,
     braces: usize,
-    /// what comes next: a test before `=>`, what runs, or what runs after `else`
-    part: enum { @"test", body, other } = .body,
+    /// what comes next: the first `|`, a test before `?`, what runs, what runs after the
+    /// last divider; in a `loop`, the `|` after its test and then its step
+    part: enum { start, @"test", body, other, tested, step } = .body,
+    /// of a `loop`: where its step starts, the step set aside until the body is in, and
+    /// the slots of the names it steps
+    step_at: usize = 0,
+    step_ops: []const Op = &.{},
+    step_lines: []const u32 = &.{},
+    names: std.ArrayList(u32) = .empty,
     /// where the test being read starts
     test_at: usize = 0,
     /// branches to be told where their other side and their end are
@@ -470,6 +477,25 @@ const Block = struct {
     /// of a `for`
     slot: u32 = 0,
     index: []const u8 = "",
+    /// of `if'` and its kin, whose parts are quotations and which need no `end`
+    given: ?Given = null,
+};
+
+/// How far `if'`, `when'` or `while'` has got with the quotations after it.
+const Given = struct {
+    word: enum { @"if", when, @"while" },
+    /// where the quotation being read starts
+    from: usize,
+    /// how many have been read
+    count: usize = 0,
+
+    fn form(g: Given) []const u8 {
+        return switch (g.word) {
+            .@"if" => "if': it is written `flag if' '(yes) '(no)`",
+            .when => "when': it is written `flag when' '(body)`",
+            .@"while" => "while': it is written `x while' '(test) '(step)`",
+        };
+    }
 };
 
 const Builder = struct {
@@ -1159,7 +1185,7 @@ pub const Vm = struct {
         self.ls.items[at + 2] = .{ .int = step };
     }
 
-    // ---- blocks: match, if, cond, while and for, up to `end` ----
+    // ---- blocks: match, if, cond, while, for and loop, up to `end` ----
 
     /// The body a block goes into. Outside any, one is kept until the block ends. At the
     /// prompt it shares the locals there; in a file it has its own, as a definition does.
@@ -1189,7 +1215,7 @@ pub const Vm = struct {
     pub fn openMatch(self: *Vm) Error!void {
         const table = try self.a.create(Match);
         table.* = .{ .arms = &.{}, .other = null };
-        try self.openBlock(.{ .kind = .match, .at = 0, .braces = 0, .table = table }, .{ .match = table });
+        try self.openBlock(.{ .kind = .match, .at = 0, .braces = 0, .table = table, .part = .start }, .{ .match = table });
     }
 
     pub fn openIf(self: *Vm) Error!void {
@@ -1201,11 +1227,85 @@ pub const Vm = struct {
 
     pub fn openCond(self: *Vm) Error!void {
         // nothing of its own to emit: a jump that goes nowhere holds its place
-        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0 }, .{ .jump = 0 });
+        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0, .part = .start }, .{ .jump = 0 });
     }
 
     pub fn openWhile(self: *Vm) Error!void {
         try self.openBlock(.{ .kind = .@"while", .at = 0, .braces = 0, .part = .@"test" }, .{ .loop_top = .{ .branch = 0, .end = 0 } });
+    }
+
+    /// `if'`, `when'` and `while'`: the block of that name, whose parts are the
+    /// quotations that follow. `settle` puts in a `call` and the divider after each.
+    pub fn openGiven(self: *Vm, word: @FieldType(Given, "word")) Error!void {
+        switch (word) {
+            .@"if", .when => try self.openIf(),
+            .@"while" => {
+                try self.openWhile();
+                try self.emitKernel("dup");
+            },
+        }
+        const b = &self.builders.items[self.builders.items.len - 1];
+        b.blocks.items[b.blocks.items.len - 1].given = .{ .word = word, .from = b.ops.items.len };
+    }
+
+    fn emitKernel(self: *Vm, name: []const u8) Error!void {
+        try self.emit(.{ .call = self.kernel.words.get(name).? });
+    }
+
+    /// The innermost block, if it is one of those and nothing in it is half read.
+    fn givenBlock(self: *Vm) ?*Block {
+        if (self.builders.items.len == 0 or self.data.open.items.len != 0) return null;
+        const b = &self.builders.items[self.builders.items.len - 1];
+        if (b.blocks.items.len == 0) return null;
+        const open = &b.blocks.items[b.blocks.items.len - 1];
+        return if (open.given != null and open.braces == self.braces.items.len) open else null;
+    }
+
+    /// After each piece of source: has a quotation that `if'` or its kin waits for been read?
+    /// The one that ends a block may itself be what a block around it waits for.
+    fn settle(self: *Vm) Error!void {
+        while (self.givenBlock()) |open| {
+            const b = &self.builders.items[self.builders.items.len - 1];
+            const g = &open.given.?;
+            if (b.ops.items.len == g.from) return;
+            try self.emitKernel("call");
+            g.count += 1;
+            // closing the block ends it, and may run it: nothing of it is read after that
+            if (g.word == .when or g.count == 2) {
+                try self.divide("end");
+                continue;
+            }
+            try self.divide(if (g.word == .@"if") "|" else "?");
+            g.from = b.ops.items.len;
+        }
+    }
+
+    /// A word that stands directly in `if'` or its kin, where a quotation is wanted.
+    fn givenWord(self: *Vm, g: Given, w: []const u8) Error!bool {
+        for ([_][]const u8{ "end", "|", "?", "]", "}", "to" }) |no| if (std.mem.eql(u8, w, no)) return self.badBlock(g.form());
+        return false;
+    }
+
+    /// `loop name value ... | test ? | step | body end`: each value is one word, and the
+    /// step leaves a new one for each name, in order
+    pub fn openLoop(self: *Vm) Error!void {
+        const form = "loop: it is written `loop i 0 | test ? | step | body end`";
+        const lx = self.lex orelse return error.Syntax;
+        _ = try self.blockBody();
+        var names: std.ArrayList(u32) = .empty;
+        while (true) {
+            const name = try self.nextWordToken();
+            if (std.mem.eql(u8, name, "|")) break;
+            const name_at = lx.tok_start;
+            const value = (try lx.next(self.a)) orelse return self.badBlock(form);
+            if (value == .word and std.mem.eql(u8, value.word, "|")) return self.badBlock("loop: each name takes one starting value");
+            try self.feed(value);
+            errdefer lx.tok_start = name_at;
+            try self.bindLocal(name, name_at);
+            try names.append(self.a, self.currentScope().find(name).?);
+        }
+        if (names.items.len == 0) return self.badBlock(form);
+        try self.openBlock(.{ .kind = .loop, .at = 0, .braces = 0, .part = .@"test", .names = names }, .{ .loop_top = .{ .branch = 0, .end = 0 } });
     }
 
     /// `for name =>`, or `+for name =>` with a step
@@ -1254,99 +1354,131 @@ pub const Vm = struct {
         if (b.blocks.items.len == 0) return false;
         const open = &b.blocks.items[b.blocks.items.len - 1];
         if (self.braces.items.len != open.braces) return false;
+        if (open.given) |g| return self.givenWord(g, w);
+        return self.divideBlock(b, open, w);
+    }
+
+    /// The divider `w` in the innermost block, put there by the compiler.
+    fn divide(self: *Vm, w: []const u8) Error!void {
+        const b = &self.builders.items[self.builders.items.len - 1];
+        _ = try self.divideBlock(b, &b.blocks.items[b.blocks.items.len - 1], w);
+    }
+
+    fn divideBlock(self: *Vm, b: *Builder, open: *Block, w: []const u8) Error!bool {
         if (std.mem.eql(u8, w, "end")) {
             try self.closeBlock(b);
             return true;
         }
+        const bar = std.mem.eql(u8, w, "|");
+        const ask = std.mem.eql(u8, w, "?");
+        // the dividers these blocks had before
+        if (open.kind != .@"for" and open.kind != .loop) {
+            if (std.mem.eql(u8, w, "else")) return self.badBlock("`else` is now `|` in `if`, and `| _` in `cond` and `match`");
+            if (std.mem.eql(u8, w, "when")) return self.badBlock("cond: an arm is now `| test ? ...`");
+            if (std.mem.eql(u8, w, "=>")) return self.badBlock("a test or an arm now ends with `?`");
+        }
+        // `_` right after the `|` of a `cond`: the arm for everything else
+        if (open.kind == .cond and open.part == .@"test" and b.ops.items.len == open.test_at and std.mem.eql(u8, w, "_")) {
+            open.part = .other;
+            return true;
+        }
+        if (!bar and !ask) return false;
+        const tested = open.part == .@"test" and b.ops.items.len > open.test_at;
         switch (open.kind) {
-            .match => return self.armHeader(b, open, w),
+            .match => {
+                if (ask) return self.badBlock("match: an arm is `| :variant ? ...` or `| _ ...`");
+                try self.armHeader(b, open);
+            },
             .@"if" => {
-                if (!std.mem.eql(u8, w, "else")) return false;
-                if (open.part == .other) return self.badBlock("if: two `else`");
+                if (ask) return self.badBlock("if: it is written `flag if ... | ... end`");
+                if (open.part == .other) return self.badBlock("if: two `|`");
                 try open.jumps.append(self.a, b.ops.items.len);
                 try self.emit(.{ .jump = 0 });
                 b.ops.items[open.at].branch.to = @intCast(b.ops.items.len - open.at - 1);
                 open.part = .other;
-                return true;
             },
             .cond => {
-                const other = std.mem.eql(u8, w, "else");
-                if (std.mem.eql(u8, w, "=>")) {
-                    if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("cond: a case is `when test => ...`");
+                const form = "cond: an arm is `| test ? ...`";
+                if (ask) {
+                    if (!tested) return self.badBlock(form);
                     try open.branches.append(self.a, b.ops.items.len);
                     try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
                     open.part = .body;
-                } else if (other or std.mem.eql(u8, w, "when")) {
-                    if (open.part == .@"test") return self.badBlock("cond: a case is `when test => ...`");
-                    if (open.part == .other) return self.badBlock("cond: `else => ...` comes last");
-                    if (open.branches.items.len == 0) {
-                        if (other or b.ops.items.len != open.at + 1) return self.badBlock("cond: the first case, `when test => ...`, comes right after `cond`");
-                    } else {
-                        // the case before this one goes on at the end
+                    return true;
+                }
+                switch (open.part) {
+                    .@"test" => return self.badBlock(form),
+                    .other => return self.badBlock("cond: `| _` comes last"),
+                    .start => if (b.ops.items.len != open.at + 1) return self.badBlock("cond: `| test ? ...` comes right after `cond`"),
+                    else => {
+                        // the arm before this one goes on at the end
                         try open.jumps.append(self.a, b.ops.items.len);
                         try self.emit(.{ .jump = 0 });
                         const last = open.branches.getLast();
                         b.ops.items[last].branch.to = @intCast(b.ops.items.len - last - 1);
-                    }
-                    if (other) {
-                        if (!std.mem.eql(u8, try self.nextWordToken(), "=>")) return self.badBlock("cond: it is written `else => ...`");
-                        open.part = .other;
-                    } else {
-                        open.part = .@"test";
-                        open.test_at = b.ops.items.len;
-                    }
-                } else if (std.mem.eql(u8, w, "|")) {
-                    return self.badBlock("cond: a case starts with `when`");
-                } else return false;
-                return true;
+                    },
+                }
+                open.part = .@"test";
+                open.test_at = b.ops.items.len;
             },
             .@"while" => {
-                if (!std.mem.eql(u8, w, "=>")) return false;
-                if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("while: it is written `while test => ... end`");
+                if (!ask or !tested) return self.badBlock("while: it is written `while test ? ... end`");
                 try open.branches.append(self.a, b.ops.items.len);
                 try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
                 open.part = .body;
-                return true;
             },
-            .@"for" => return false,
+            .loop => {
+                const form = "loop: it is written `loop i 0 | test ? | step | body end`";
+                if (ask) {
+                    if (!tested) return self.badBlock(form);
+                    try open.branches.append(self.a, b.ops.items.len);
+                    try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
+                    open.part = .tested;
+                } else if (open.part == .tested and b.ops.items.len == open.branches.items[0] + 1) {
+                    open.part = .step;
+                    open.step_at = b.ops.items.len;
+                } else if (open.part == .step) {
+                    // the step runs after the body, so it is set aside until the `end`
+                    open.step_ops = try self.a.dupe(Op, b.ops.items[open.step_at..]);
+                    open.step_lines = try self.a.dupe(u32, b.lines.items[open.step_at..]);
+                    b.ops.shrinkRetainingCapacity(open.step_at);
+                    b.lines.shrinkRetainingCapacity(open.step_at);
+                    open.part = .body;
+                } else return self.badBlock(form);
+            },
+            .@"for" => return self.badBlock("for: it is written `0 10 for i => ... end`"),
         }
+        return true;
     }
 
-    /// An arm of a `match` starts `:variant =>` or `:variant name =>`; a keyword alone is a
-    /// value.
-    fn armHeader(self: *Vm, b: *Builder, m: *Block, w: []const u8) Error!bool {
-        const other = std.mem.eql(u8, w, "else");
-        if (!other and !(w.len > 1 and w[0] == ':')) return false;
-
+    /// What follows the `|` of a `match`: `:variant ?`, `:variant name ?` or `_`.
+    fn armHeader(self: *Vm, b: *Builder, m: *Block) Error!void {
+        const form = "match: an arm is `| :variant ? ...`, `| :variant name ? ...` or `| _ ...`";
         const lx = self.lex.?;
-        const pos = lx.pos;
-        const tok_start = lx.tok_start;
+        const w = try self.nextWordToken();
+        const other = std.mem.eql(u8, w, "_");
+        if (!other and !(w.len > 1 and w[0] == ':')) return self.badBlock(form);
         var name: ?[]const u8 = null;
         var name_at: usize = 0;
-        const header = header: {
-            var t = (try lx.next(self.a)) orelse break :header false;
-            if (t != .word) break :header false;
-            if (std.mem.eql(u8, t.word, "=>")) break :header true;
-            name = t.word;
-            name_at = lx.tok_start;
-            t = (try lx.next(self.a)) orelse break :header false;
-            break :header t == .word and std.mem.eql(u8, t.word, "=>");
-        };
-        if (!header) {
-            lx.pos = pos;
-            lx.tok_start = tok_start;
-            return false;
+        if (!other) {
+            const next = try self.nextWordToken();
+            if (!std.mem.eql(u8, next, "?")) {
+                name = next;
+                name_at = lx.tok_start;
+                if (!std.mem.eql(u8, try self.nextWordToken(), "?")) return self.badBlock(form);
+            }
         }
 
-        if (m.arms.items.len == 0 and m.other == null) {
+        if (m.part == .start) {
             if (b.ops.items.len != m.at + 1) return self.badBlock("match: the first arm comes right after `match`");
+            m.part = .body;
         } else {
             try m.jumps.append(self.a, b.ops.items.len);
             try self.emit(.{ .jump = 0 });
         }
         const at: u32 = @intCast(b.ops.items.len - m.at - 1);
         if (other) {
-            if (m.other != null) return self.badBlock("match: two `else` arms");
+            if (m.other != null) return self.badBlock("match: two `_` arms");
             m.other = at;
         } else {
             const variant = try self.intern(w[1..]);
@@ -1357,7 +1489,6 @@ pub const Vm = struct {
             errdefer lx.tok_start = name_at;
             try self.bindLocal(n, name_at);
         }
-        return true;
     }
 
     fn closeBlock(self: *Vm, b: *Builder) Error!void {
@@ -1365,14 +1496,14 @@ pub const Vm = struct {
         const ops = &b.ops;
         switch (open.kind) {
             .match => {
-                if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `:variant => ...`");
+                if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `| :variant ? ...`");
                 open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other, .end = @intCast(ops.items.len - open.at - 1) };
             },
             .cond => {
-                if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: a case is `when test => ...`");
+                if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: an arm is `| test ? ...`");
             },
             .@"while" => {
-                if (open.part == .@"test") return self.badBlock("while: it is written `while test => ... end`");
+                if (open.part == .@"test") return self.badBlock("while: it is written `while test ? ... end`");
                 try self.emit(.{ .back = @intCast(ops.items.len - open.at) });
                 const branch = open.branches.items[0];
                 ops.items[open.at].loop_top = .{ .branch = @intCast(branch - open.at - 1), .end = @intCast(ops.items.len - open.at - 1) };
@@ -1381,6 +1512,20 @@ pub const Vm = struct {
                 const next = open.at + 1;
                 try self.emit(.{ .for_back = .{ .slot = open.slot, .back = @intCast(ops.items.len + 1 - next) } });
                 ops.items[next].for_next.exit = @intCast(ops.items.len - next - 1);
+            },
+            .loop => {
+                if (open.part != .body) return self.badBlock("loop: it is written `loop i 0 | test ? | step | body end`");
+                // body, step, the new values into their names, and round again
+                try ops.appendSlice(self.a, open.step_ops);
+                try b.lines.appendSlice(self.a, open.step_lines);
+                var i = open.names.items.len;
+                while (i > 0) {
+                    i -= 1;
+                    try self.emit(.{ .local_set = open.names.items[i] });
+                }
+                try self.emit(.{ .back = @intCast(ops.items.len - open.at) });
+                const branch = open.branches.items[0];
+                ops.items[open.at].loop_top = .{ .branch = @intCast(branch - open.at - 1), .end = @intCast(ops.items.len - open.at - 1) };
             },
             .@"if" => {},
         }
@@ -1944,11 +2089,13 @@ pub const Vm = struct {
     }
 
     fn feed(self: *Vm, tok: Token) Error!void {
-        if (self.data.open.items.len != 0) return data_lists.feed(self, tok);
-        switch (tok) {
+        if (self.data.open.items.len != 0) {
+            try data_lists.feed(self, tok);
+        } else switch (tok) {
             .string => |s| try self.emit(.{ .push = .{ .str = s } }),
-            .word => |w| try self.feedWord(w),
+            .word => |w| return self.feedWord(w),
         }
+        try self.settle();
     }
 
     pub fn nextWordToken(self: *Vm) Error![]const u8 {
@@ -1964,6 +2111,11 @@ pub const Vm = struct {
     /// now, while compiling, instead of being compiled as a call. Then come
     /// locals, ordinary words, and numbers.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
+        try self.readWord(w);
+        try self.settle();
+    }
+
+    fn readWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
         if (try self.blockWord(w)) return;
         if (try self.fieldWord(w)) return;
@@ -2198,7 +2350,7 @@ pub const Vm = struct {
         var b = self.builders.pop().?;
         // a bracket opened in a body is closed in it
         if (self.braces.items.len != b.braces) return error.Syntax;
-        if (b.blocks.items.len != 0) return self.badBlock("a block without its `end`");
+        if (b.blocks.getLastOrNull()) |open| return self.badBlock(if (open.given) |g| g.form() else "a block without its `end`");
         // a jump onto a jump goes straight on, so a call before it is seen to be the last
         var i = b.ops.items.len;
         while (i > 0) {
@@ -2326,7 +2478,7 @@ pub const Vm = struct {
     /// Words that end the search for the `=>` after a quotation's names: the quotation ends
     /// or nests, a comment starts, or a block does, whose `=>` is its own.
     fn isHeaderStop(w: []const u8) bool {
-        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for", ";", ":" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for", "loop", ";", ":" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
         return false;
     }
 

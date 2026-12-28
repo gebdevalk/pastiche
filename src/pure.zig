@@ -26,6 +26,8 @@ const clean: std.StaticStringMap(void) = .initComptime(blk: {
         "fail",   "catch",        "ok",            "split",       "join",    "trim",
         "str>num", "upper",       "lower",         "replace",     "index-of", "fixed",
         "pad-left", "pad-right",  "assert",        "assert=",     "skip",
+        // not `set`: it changes a buffer
+        "rem",      "index",
     };
     var out: [names.len]struct { []const u8 } = undefined;
     for (&out, names) |*o, n| o.* = .{n};
