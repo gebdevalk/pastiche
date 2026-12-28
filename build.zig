@@ -21,6 +21,8 @@ fn pasticheModule(b: *std.Build, target: std.Build.ResolvedTarget, coverage: boo
     };
     const mod = if (expose) b.addModule("pastiche", config) else b.createModule(config);
     mod.addOptions("build_options", options);
+    // gear_rt.zig is built here and into translated words, which name the slot so
+    mod.addImport("abi", b.createModule(.{ .root_source_file = b.path("src/native_abi.zig") }));
     // line editing for the REPL on a terminal (src/line.zig)
     if (readline) mod.linkSystemLibrary("readline", .{});
     // windows: gui/*.c, drawn by Nuklear on SDL2

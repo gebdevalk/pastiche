@@ -3,6 +3,8 @@
 //! what may be a map's key: numbers, bools, strings, keywords and vectors of these.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
+const prims = @import("prims.zig");
+const sorted = @import("sorted.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Map = vm_mod.Map;
@@ -13,13 +15,6 @@ pub fn value(vm: *Vm, m: Map) Error!Value {
     const p = try vm.a.create(Map);
     p.* = m;
     return .{ .set = p };
-}
-
-fn pop(vm: *Vm) Error!*const Map {
-    return switch (try vm.pop()) {
-        .set => |s| s,
-        else => error.TypeMismatch,
-    };
 }
 
 /// `s` with `x` in it
@@ -34,11 +29,17 @@ fn of(vm: *Vm, items: []const Value) Error!Value {
     return value(vm, s);
 }
 
-/// the members, to be freed by the caller
-fn entries(vm: *Vm, s: *const Map) Error![]Map.Entry {
-    const out = try vm.a.alloc(Map.Entry, s.count);
-    s.copyTo(out);
-    return out;
+/// the members of any set, to be freed by the caller; of a sorted one, in order
+fn membersOf(vm: *Vm, s: Value) Error![]sorted.Pair {
+    if (!sorted.isSet(s)) return error.TypeMismatch;
+    return (try sorted.pairs(vm, s)).?;
+}
+fn holds(s: Value, x: Value) Error!bool {
+    return switch (s) {
+        .set => |m| m.get(x) != null,
+        .sorted_set => |t| try sorted.find(t, x) != null,
+        else => error.TypeMismatch,
+    };
 }
 
 /// everything since the mark, as a set
@@ -52,33 +53,34 @@ fn markSet(vm: *Vm) Error!void {
 
 /// ( vec -- set )
 fn toSet(vm: *Vm) Error!void {
-    const v = switch (try vm.pop()) {
-        .vec => |v| v,
-        else => return error.TypeMismatch,
-    };
+    const v = try prims.popVec(vm);
     var s: Map = .empty;
     for (0..v.len) |i| s = try with(vm, s, v.get(i));
     try vm.push(try value(vm, s));
 }
 
-/// ( set -- vec )  in no particular order
+/// ( set -- vec )  in no particular order, but those of a sorted set in theirs
 fn members(vm: *Vm) Error!void {
-    const s = try pop(vm);
-    const es = try entries(vm, s);
+    const es = try membersOf(vm, try vm.pop());
     defer vm.a.free(es);
     const items = try vm.a.alloc(Value, es.len);
     for (items, es) |*item, e| item.* = e.key;
-    const v = try vm.a.create(Vec);
-    v.* = try Vec.fromSlice(vm.a, items);
-    try vm.push(.{ .vec = v });
+    try vm.push(try prims.vecValue(vm, try Vec.fromSlice(vm.a, items)));
 }
 
 /// those of `a` that are in `b`, or with `keep` false those that are not
-fn filtered(vm: *Vm, a: *const Map, b: *const Map, keep: bool) Error!Value {
-    var out = a.*;
-    const es = try entries(vm, a);
+fn filtered(vm: *Vm, a: Value, b: Value, keep: bool) Error!Value {
+    const es = try membersOf(vm, a);
     defer vm.a.free(es);
-    for (es) |e| if ((b.get(e.key) != null) != keep) {
+    if (a == .sorted_set) {
+        var out = a.sorted_set.*;
+        for (es) |e| if (try holds(b, e.key) != keep) {
+            out = try out.remove(vm.a, e.key);
+        };
+        return sorted.setValue(vm, out);
+    }
+    var out = a.set.*;
+    for (es) |e| if (try holds(b, e.key) != keep) {
         out = try out.remove(vm.a, e.key);
     };
     return value(vm, out);
@@ -86,34 +88,29 @@ fn filtered(vm: *Vm, a: *const Map, b: *const Map, keep: bool) Error!Value {
 
 /// ( a b -- set )  in both
 fn intersect(vm: *Vm) Error!void {
-    const b = try pop(vm);
-    const a = try pop(vm);
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (!sorted.isSet(b)) return error.TypeMismatch;
     try vm.push(try filtered(vm, a, b, true));
 }
 
 /// ( a b -- set )  in a and not in b
 fn difference(vm: *Vm) Error!void {
-    const b = try pop(vm);
-    const a = try pop(vm);
+    const b = try vm.pop();
+    const a = try vm.pop();
+    if (!sorted.isSet(b)) return error.TypeMismatch;
     try vm.push(try filtered(vm, a, b, false));
 }
 
 /// ( a b -- ? )  is every member of a in b
 fn subset(vm: *Vm) Error!void {
-    const b = try pop(vm);
-    const a = try pop(vm);
-    var all = a.count <= b.count;
-    if (all) {
-        const es = try entries(vm, a);
-        defer vm.a.free(es);
-        for (es) |e| {
-            if (b.get(e.key) == null) {
-                all = false;
-                break;
-            }
-        }
-    }
-    try vm.push(.{ .boolean = all });
+    const b = try vm.pop();
+    const es = try membersOf(vm, try vm.pop());
+    defer vm.a.free(es);
+    if (!sorted.isSet(b)) return error.TypeMismatch;
+    try vm.push(.{ .boolean = for (es) |e| {
+        if (!try holds(b, e.key)) break false;
+    } else true });
 }
 
 pub const Entry = struct { []const u8, *const fn (*Vm) Error!void };

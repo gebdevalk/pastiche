@@ -63,6 +63,14 @@ pub fn PVec(comptime T: type) type {
             return if (j >= in_tail) v.tail[j - in_tail] else v.leafFor(j)[j & mask];
         }
 
+        /// where item `i` is
+        pub fn ptrTo(v: *const Self, i: usize) *const T {
+            std.debug.assert(i < v.len);
+            const j = v.start + i;
+            const in_tail = v.tailStart();
+            return if (j >= in_tail) &v.tail[j - in_tail] else &v.leafFor(j)[j & mask];
+        }
+
         /// A version without the first `n` items, or empty if there are no more.
         pub fn skip(v: Self, a: Allocator, n: usize) Allocator.Error!Self {
             if (n >= v.len) return empty;
@@ -232,6 +240,22 @@ pub fn PVec(comptime T: type) type {
                 try v.newTail(a, items[i..][0..n]);
                 v.len += n;
                 i += n;
+            }
+            return v;
+        }
+
+        /// A vector of the `n` items `source.at` gives.
+        pub fn build(a: Allocator, n: usize, source: anytype) Allocator.Error!Self {
+            var v: Self = empty;
+            while (v.len < n) {
+                if (v.tail.len == width) try v.sinkTail(a);
+                try v.newTail(a, &.{});
+                const here = @min(width, n - v.len);
+                const block: *Leaf = @ptrCast(@constCast(v.tail.ptr));
+                for (block[0..here], v.len..) |*x, i| x.* = source.at(i);
+                v.tail = block[0..here];
+                v.used.?.* = here;
+                v.len += here;
             }
             return v;
         }

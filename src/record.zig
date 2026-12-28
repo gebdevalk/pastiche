@@ -13,6 +13,10 @@ pub fn typeName(tag: anytype) []const u8 {
     return switch (tag) {
         inline else => |t| comptime blk: {
             const n = @tagName(t);
+            if (std.mem.eql(u8, n, "list")) break :blk "List";
+            if (std.mem.eql(u8, n, "sorted_map")) break :blk "SortedMap";
+            if (std.mem.eql(u8, n, "sorted_set")) break :blk "SortedSet";
+            if (std.mem.eql(u8, n, "lazy")) break :blk "LazySeq";
             for ([_][]const u8{ "vec", "map", "set", "quot", "box", "array", "buffer" }) |c| {
                 if (std.mem.eql(u8, c, n)) break :blk &[_]u8{std.ascii.toUpper(n[0])} ++ n[1..];
             }
@@ -57,6 +61,12 @@ pub const FieldKind = enum {
     r64,
     /// any ratio: its parts have 64 bits each
     r128,
+    list,
+    sorted_map,
+    sorted_set,
+    lazy,
+    /// a ratio whose parts each fit in 16 bits
+    r32,
 
     pub fn check(k: FieldKind, v: Value) error{ TypeMismatch, OutOfRange }!void {
         const ok = switch (k) {
@@ -68,6 +78,10 @@ pub const FieldKind = enum {
             .map => v == .map,
             .set => v == .set,
             .quot => v == .quot,
+            .list => v == .list,
+            .sorted_map => v == .sorted_map,
+            .sorted_set => v == .sorted_set,
+            .lazy => v == .lazy,
             .box => v == .box,
             .array => v == .array,
             .buffer => v == .buffer,
@@ -75,9 +89,10 @@ pub const FieldKind = enum {
             .any => true,
             .none => false,
             .record => v == .record,
-            .r64 => blk: {
+            inline .r32, .r64 => |t| blk: {
                 if (v != .rat) break :blk false;
-                if (std.math.cast(i32, v.rat.num) == null or std.math.cast(i32, v.rat.den) == null) return error.OutOfRange;
+                const T = if (t == .r32) i16 else i32;
+                if (std.math.cast(T, v.rat.num) == null or std.math.cast(T, v.rat.den) == null) return error.OutOfRange;
                 break :blk true;
             },
             .r128 => v == .rat,

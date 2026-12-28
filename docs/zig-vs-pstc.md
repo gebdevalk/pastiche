@@ -59,7 +59,7 @@ figures are within a few nanoseconds of noise.
 | `struct` `union` | a primitive that makes a type |
 | `match` | a jump to another place in the body |
 
-The blocks (`if`, `cond`, `while`, `for`) are compiled into jumps, which only the compiler
+The blocks (`if`, `cond`, `while`, `for`, `loop`) are compiled into jumps, which only the compiler
 can make.
 
 ## Readability
@@ -67,7 +67,7 @@ can make.
 It goes both ways. `gcd` is better in Pastiche:
 
 ```forth
-: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
+: gcd* ( a b -- g )  dup 0 = if drop abs | swap over mod gcd* end ;
 ```
 
 `split` was the worst case. When this trial was first made a quotation could not see the
@@ -115,19 +115,19 @@ recommended, are done. They do not change the speed verdict.
 ```forth
 : over* ( a b -- a b a )  1 pick ;
 : cr*  ( -- )  10 emit ;
-: not* ( ? -- ? )  if false else true end ;
-: gcd* ( a b -- g )  dup 0 = if drop abs else swap over mod gcd* end ;
-: lcm* ( a b -- l )  a b =>  a b gcd* to g  a b * abs  g  g 0 = if drop else / end ;
+: not* ( ? -- ? )  if false | true end ;
+: gcd* ( a b -- g )  dup 0 = if drop abs | swap over mod gcd* end ;
+: lcm* ( a b -- l )  a b =>  a b gcd* to g  a b * abs  g  g 0 = if drop | / end ;
 : catch* ( x quot -- x' )
     over type-of dup :error =
-    if drop call else :ok = if 2drop else drop end end ;
+    if drop call | :ok = if 2drop | drop end end ;
 
 : blank? ( c -- ? )  dup " " = over "\t" = or swap "\n" = or ;
 : trim-left ( s -- s )
-    dup length 0 > if dup 0 1 substr blank? else false end
+    dup length 0 > if dup 0 1 substr blank? | false end
     if 1 over length 1- substr trim-left end ;
 : trim-right ( s -- s )
-    dup length 0 > if dup dup length 1- 1 substr blank? else false end
+    dup length 0 > if dup dup length 1- 1 substr blank? | false end
     if 0 over length 1- substr trim-right end ;
 : trim* ( s -- s )  trim-left trim-right ;
 
@@ -156,12 +156,11 @@ recommended, are done. They do not change the speed verdict.
     w ;
 : merge* ( a b -- c )  a b =>
     [ ] to out   0 to i   0 to j
-    while i a length <  j b length <  and =>
+    while i a length <  j b length <  and ?
         b j get  a i get  <
         if
             out b j get add to out   j 1+ to j
-        else
-            out a i get add to out   i 1+ to i
+            | out a i get add to out   i 1+ to i
         end
     end
     out  a i a length slice concat  b j b length slice concat ;

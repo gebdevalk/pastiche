@@ -36,16 +36,13 @@
 \ the value without its sign
 : abs dup 0 < if negate end ;
 \ the larger of two
-: max 2dup > if drop else nip end ;
+: max 2dup > if drop | nip end ;
 \ the smaller of two
-: min 2dup < if drop else nip end ;
+: min 2dup < if drop | nip end ;
 
 \ Boxes are the mutable cells. `0 <box> constant name` makes a named one,
 \ and `@` `!` read and write it. Boxes are shared by reference, so they
 \ are also how a quotation mutates state it closes over.
-\ print what a box holds
-: ?    ( Box -- )       @ . ;
-
 \ `parse-name` reads the next token and `define` makes a word from a name and
 \ a quotation, so a defining word is a few lines of the language.
 : constant  ( any "name" -- )  parse-name swap '() curry define ;
@@ -88,6 +85,16 @@
 : first   ( [a] -- a )             0 get ;
 \ the last item
 : last    ( [a] -- a )             dup length 1 - get ;
+\ the item `pop` would take: the last of a vector, the first of a list
+: peek    ( [a] -- a )             dup top-index get ;
+\ `add`: x at the end of a vector, at the front of a list, or in a set
+: append  add ;
+\ the stack word for `add`; `pop` takes it off again
+: push    add ;
+\ the queue word for `add`; `deq` takes from the front
+: enq     add ;
+\ `length`
+: len     length ;
 \ the lines of a text; a last newline ends the last line and starts no other
 : lines ( str -- [str] )  "\n" split dup last "" = if pop drop end ;
 \ an empty map
@@ -99,7 +106,7 @@
 \ s begins with prefix
 : starts-with? ( str str -- bool )
     over length over length <
-    if 2drop false else tuck 0 swap length substr = end ;
+    if 2drop false | tuck 0 swap length substr = end ;
 \ is it an error, `error.name`
 : error?  ( any -- bool )  type-of :error = ;
 
@@ -119,7 +126,7 @@
 : chars-at ( str str -- [num] )  s c =>                  \ where the character c is in s
     s length iota  '(i => s i 1 substr c =) filter ;
 \ a when the flag is true, else b
-: pick-one  ( bool a a -- a )   rot if drop else nip end ;
+: pick-one  ( bool a a -- a )   rot if drop | nip end ;
 
 \ Looking through and reshaping vectors. None of these changes the one it is given.
 
@@ -137,7 +144,7 @@
 : find-index  ( [a] '(a -- bool) -- num )  vec quot =>
     0 to k
     -1 to found
-    while found 0 <  k vec length <  and =>
+    while found 0 <  k vec length <  and ?
         vec k get quot call if k to found end
         k 1+ to k
     end
@@ -145,7 +152,7 @@
 \ the first item that quot says true of, or nil
 : find  ( [a] '(a -- bool) -- a )  vec quot =>
     vec quot find-index to at-index
-    at-index 0 < if nil else vec at-index get end ;
+    at-index 0 < if nil | vec at-index get end ;
 \ is quot true of some item
 : any?  ( [a] '(a -- bool) -- bool )  find-index 0 >= ;
 \ is quot true of every item
@@ -163,3 +170,42 @@
 \ the map with quot applied to the value under key, which is nil if there is none
 : update  ( {k v} k '(v -- v) -- {k v} )  map key quot =>
     map key  map key nil at-or  quot call  assoc ;
+
+\ Lazy sequences: items are worked out when they are asked for, so there may be no end to them.
+
+\ x, then quot applied to x, then quot applied to that, without end
+: iterate  ( a '(a -- a) -- [a] )  lazy-iterate ;
+\ x over and over, without end
+: repeat   ( a -- [a] )  x =>  '(x repeat) lazy-seq  x add ;
+\ the items of coll over and over, without end
+: cycle    ( [a] -- [a] )  coll =>
+    coll empty? if coll | coll '(coll cycle) lazy-seq concat end ;
+\ the first items, as long as quot says true of them
+: take-while  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    coll '(quot call not) find-index to n
+    n 0 < if coll | coll n take end ;
+<private
+: skip-past  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    while coll empty? if false | coll first quot call end ? coll tail to coll end
+    coll ;
+private>
+\ the items from the first that quot does not say true of
+: skip-while  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    coll is LazySeq if '(coll quot skip-past) lazy-seq | coll quot skip-past end ;
+
+<private
+\ What the words above do for a lazy sequence. The sequence is let go of on the way.
+: lazy-each  ( [a] '(a --) -- )  seq quot =>
+    while seq empty? not ?  seq first quot call  seq tail to seq end ;
+: lazy-fold  ( [a] b '(b a -- b) -- b )  seq acc quot =>
+    while seq empty? not ?  acc seq first quot call to acc  seq tail to seq end
+    acc ;
+: lazy-find-index  ( [a] '(a -- bool) -- num )  seq quot =>
+    0 to k
+    while seq empty? if false | seq first quot call not end ?
+        seq tail to seq
+        k 1+ to k
+    end
+    seq empty? if -1 | k end ;
+: lazy-reverse  >vec reverse ;
+private>

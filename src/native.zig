@@ -10,7 +10,7 @@ const Error = vm_mod.Error;
 const signature = @import("signature.zig");
 const arrays = @import("arrays.zig");
 const basics = @import("basics.zig");
-const abi = @import("native_abi.zig");
+const abi = @import("abi");
 const build_options = @import("build_options");
 
 const shim_src = @embedFile("native_shim.zig");
@@ -54,7 +54,7 @@ pub fn load(vm: *Vm, name: []const u8, file: basics.Source) Error!void {
 }
 
 /// the carried library as a file that exists only in memory
-fn inMemory(vm: *Vm, name: []const u8, bytes: []const u8) Error![:0]const u8 {
+pub fn inMemory(vm: *Vm, name: []const u8, bytes: []const u8) Error![:0]const u8 {
     const fd = std.c.memfd_create("pastiche", 0);
     if (fd < 0) return refuse(vm, "use: {s}: cannot hold its library", .{name});
     var rest = bytes;
@@ -90,7 +90,7 @@ fn hashSources(vm: *Vm, io: Io, h: *std.crypto.hash.sha2.Sha256, path: []const u
     }
 }
 
-fn cacheFolder(vm: *Vm) Error![]const u8 {
+pub fn cacheFolder(vm: *Vm) Error![]const u8 {
     if (std.c.getenv("XDG_CACHE_HOME")) |c| return std.fs.path.join(vm.a, &.{ std.mem.span(c), "pastiche/native" });
     const home = std.c.getenv("HOME") orelse return refuse(vm, "use: no HOME to keep built vocabularies in", .{});
     return std.fs.path.join(vm.a, &.{ std.mem.span(home), ".cache/pastiche/native" });

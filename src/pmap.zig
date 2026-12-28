@@ -5,7 +5,8 @@
 //!
 //! Nothing is freed here, as in pvec.zig: versions share nodes.
 //!
-//! `Context` gives `hash(key) u32` and `eql(a, b) bool`.
+//! `Context` gives `hash(key) u32` and `eql(a, b) bool`, and may give `mark(key, value) u16`:
+//! bits that say what was put in, kept together in `marks`.
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 
@@ -13,6 +14,8 @@ pub fn PMap(comptime K: type, comptime V: type, comptime Context: type) type {
     return struct {
         count: usize = 0,
         root: ?*const Node = null,
+        /// the marks of every entry there is, and of those there were
+        marks: u16 = 0,
 
         const Self = @This();
 
@@ -61,7 +64,8 @@ pub fn PMap(comptime K: type, comptime V: type, comptime Context: type) type {
             var added = false;
             const e: Entry = .{ .hash = Context.hash(key), .key = key, .value = value };
             const root = try putIn(a, m.root orelse &Node{}, 0, e, &added);
-            return .{ .root = root, .count = m.count + @intFromBool(added) };
+            const mark = if (@hasDecl(Context, "mark")) Context.mark(key, value) else 0;
+            return .{ .root = root, .count = m.count + @intFromBool(added), .marks = m.marks | mark };
         }
 
         fn make(a: Allocator, node: Node) Allocator.Error!*const Node {
@@ -144,7 +148,7 @@ pub fn PMap(comptime K: type, comptime V: type, comptime Context: type) type {
         pub fn remove(m: Self, a: Allocator, key: K) Allocator.Error!Self {
             const root = m.root orelse return m;
             const out = try removeIn(a, root, 0, Context.hash(key), key) orelse return m;
-            return if (m.count == 1) empty else .{ .root = out, .count = m.count - 1 };
+            return if (m.count == 1) empty else .{ .root = out, .count = m.count - 1, .marks = m.marks };
         }
 
         /// the node without `key`, or null if it was not below it

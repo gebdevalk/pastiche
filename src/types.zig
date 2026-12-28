@@ -53,6 +53,8 @@ const Item = struct {
     order: []const Value = &.{},
     /// what every item of a vector is, when that is known
     elem: ?Kind = null,
+    /// of a map whose values are `elem`: the kind of its keys
+    key: ?Kind = null,
     /// what a signature said it is
     decl: ?*const T = null,
 };
@@ -139,6 +141,8 @@ const Checker = struct {
     loose: bool = false,
     /// the stack holds all there is, as in a body checked against its signature
     closed: bool = false,
+    /// only a part of a program is looked at, whose locals may be declared around it
+    part: bool = false,
     /// what the letters stand for in the word being checked
     own: Bindings = @splat(null),
 
@@ -232,10 +236,15 @@ const Checker = struct {
         try c.state.stack.append(c.a, x);
     }
 
-    /// Below what the word has pushed lie its inputs, found as they are taken.
+    /// Below what the word has pushed lie its inputs, found as they are taken. What stands
+    /// before an open bracket is out of reach: the bracket would lose as many of its own.
     fn pop(c: *Checker) Stop!Item {
+        if (c.state.marks.getLastOrNull()) |mark| if (c.state.stack.items.len <= mark) {
+            if (c.loose) return c.giveUp("how many values are between the brackets is not known");
+            c.why = below_bracket;
+            return error.Clash;
+        };
         if (c.state.stack.pop()) |x| return x;
-        if (c.state.marks.items.len != 0) return c.giveUp("an array takes from below its `{`");
         if (c.closed) {
             c.why = "it takes more than its signature says";
             return error.Clash;
@@ -396,7 +405,17 @@ const Checker = struct {
             },
             .map => |kv| {
                 try c.need(x.ty, .map);
-                if (x.decl) |d| if (d.* == .map) for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
+                if (x.decl) |d| if (d.* == .map) {
+                    for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
+                    return;
+                };
+                // one written out may go on to hold other things, so it does not say what a
+                // letter stands for
+                for ([_]?Kind{ x.key, x.elem }, kv) |have, want| {
+                    const k = have orelse continue;
+                    if (want.* == .variable and b[want.variable - 'a'] == null) continue;
+                    try c.accept(try c.item(k), want, b);
+                }
             },
             .quot => |s| {
                 try c.need(x.ty, .quot);
@@ -412,6 +431,23 @@ const Checker = struct {
                 };
             },
         }
+    }
+
+    /// The kind that every `by`th of `given` has, from `from` on; null if they differ.
+    fn allOf(c: *Checker, given: []const Item, from: usize, by: usize) ?Kind {
+        if (from >= given.len) return null;
+        const k = c.kindOf(given[from].ty);
+        var i = from + by;
+        while (i < given.len) : (i += by) if (c.kindOf(given[i].ty) != k) return null;
+        return k;
+    }
+
+    /// May `x` be put in a collection whose signature says it holds `t`? A letter is the
+    /// caller's to choose, so only what came in under it will do.
+    fn putIn(c: *Checker, x: Item, t: *const T) Stop!void {
+        if (t.* == .variable) _ = try c.itemOf(t);
+        var b = c.own;
+        try c.accept(x, t, &b);
     }
 
     /// Run the quotation `q` on what `s` says it gets, and hold it to what it must leave.
@@ -606,8 +642,9 @@ const Checker = struct {
                 break :blk .{ .ty = try c.fresh(.vec), .elem = elem };
             },
             .box => c.item(.box),
-            .map => c.item(.map),
-            .set => c.item(.set),
+            .list, .lazy => c.item(.vec),
+            .map, .sorted_map => c.item(.map),
+            .set, .sorted_set => c.item(.set),
             .array => c.item(.array),
             .buffer => c.item(.buffer),
             .word => c.item(.word),
@@ -649,12 +686,13 @@ const Checker = struct {
                     if (c.kindOf(x.ty) != .ok) try c.push(x);
                 },
                 .local_get => |i| {
-                    if (i >= locals.len) return c.giveUp("a local from outside");
-                    try c.push(locals[i] orelse try c.item(null));
+                    if (i >= locals.len and !c.part) return c.giveUp("a local from outside");
+                    try c.push((if (i < locals.len) locals[i] else null) orelse try c.item(null));
                 },
                 .local_set => |i| {
-                    if (i >= locals.len) return c.giveUp("a local from outside");
-                    locals[i] = try c.pop();
+                    if (i >= locals.len and !c.part) return c.giveUp("a local from outside");
+                    const x = try c.pop();
+                    if (i < locals.len) locals[i] = x;
                 },
                 .call => |w| try c.callWord(w),
                 .match => |m| {
@@ -691,6 +729,14 @@ const Checker = struct {
                 },
             }
         }
+    }
+
+    fn partOf(c: *Checker, code: *const Code, room: ?usize) Stop!void {
+        if (room) |n| {
+            try c.state.marks.append(c.a, 0);
+            for (0..n) |_| try c.push(try c.item(null));
+        }
+        try c.runCode(code);
     }
 
     fn follow(c: *Checker, p: Path) Stop!void {
@@ -833,6 +879,8 @@ const Checker = struct {
         for (x.stack.items, y.stack.items) |*p, q| {
             const same = c.find(p.ty) == c.find(q.ty);
             if (p.elem != q.elem) p.elem = null;
+            if (p.key != q.key) p.key = null;
+            if (p.lit != q.lit) p.lit = null;
             if (same and sameQuot(p.*, q)) continue;
             const kp = kindIn(bound[0], p.ty);
             const kq = kindIn(bound[1], q.ty);
@@ -841,6 +889,7 @@ const Checker = struct {
                 .ty = if (same) p.ty else try c.fresh(if (kp == kq) kp else null),
                 .quot = if (sameQuot(p.*, q)) p.quot else null,
                 .elem = p.elem,
+                .key = p.key,
                 .decl = if (same) p.decl else null,
             };
         }
@@ -909,12 +958,15 @@ const Checker = struct {
         const n = @min(before.len, after.len);
         for (before[0..n], after[0..n], after_kinds[0..n]) |*p, q, k| {
             if (p.elem != q.elem) p.elem = null;
+            if (p.key != q.key) p.key = null;
+            if (p.lit != q.lit) p.lit = null;
             if (p.ty == q.ty) continue;
             const same = k != null and c.kindOf(p.ty) == k;
             p.* = .{
                 .ty = if (same) p.ty else try c.fresh(null),
                 .of = if (p.of == q.of) p.of else null,
                 .elem = p.elem,
+                .key = p.key,
             };
         }
     }
@@ -1087,7 +1139,30 @@ const Checker = struct {
                 // two of a kind
                 try c.unify(a.ty, b.ty);
                 try c.among(a.ty, &.{ .str, .vec, .array, .map, .set });
-                try c.push(.{ .ty = a.ty, .elem = if (a.elem == b.elem) a.elem else null, .decl = a.decl });
+                // an empty literal is what it is joined to
+                const vec = c.kindOf(a.ty) == .vec;
+                if (vec and a.lit == 0) return c.push(b);
+                if (vec and b.lit == 0) return c.push(a);
+                // what a signature says the first holds, the two joined still hold
+                if (a.decl) |d| {
+                    switch (d.*) {
+                        .vec, .set => |e| if (try c.elemOf(b)) |x| try c.putIn(x, e),
+                        .map => |kv| {
+                            for (kv) |t| if (t.* == .variable) {
+                                _ = try c.itemOf(t);
+                            };
+                            var own = c.own;
+                            try c.accept(b, d, &own);
+                        },
+                        else => {},
+                    }
+                    return c.push(.{ .ty = a.ty, .elem = a.elem, .key = a.key, .decl = d });
+                }
+                try c.push(.{
+                    .ty = a.ty,
+                    .elem = if (a.elem == b.elem) a.elem else null,
+                    .key = if (a.key == b.key) a.key else null,
+                });
             },
             .skip => {
                 _ = try c.popKind(.num);
@@ -1116,14 +1191,76 @@ const Checker = struct {
                         out.elem = k;
                     }
                 }
+                if (op == .close_set and !c.loose) out.elem = c.allOf(given, 0, 1);
+                if (op == .close_map and !c.loose) {
+                    out.key = c.allOf(given, 0, 2);
+                    out.elem = c.allOf(given, 1, 2);
+                }
                 c.state.stack.shrinkRetainingCapacity(mark);
                 try c.push(out);
             },
-            .assoc => {
-                const value = try c.pop();
+            .drop_at => {
                 const key = try c.pop();
                 const coll = try c.pop();
-                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record and k != .array) {
+                try c.among(coll.ty, &.{ .vec, .set, .map });
+                if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
+                try c.push(.{ .ty = coll.ty, .elem = coll.elem, .decl = coll.decl });
+            },
+            // of a quotation that leaves a collection, or of a collection
+            .lazy => {
+                const x = try c.pop();
+                if (c.kindOf(x.ty) == .quot) {
+                    if (x.quot != null) {
+                        const depth = c.state.stack.items.len;
+                        try c.apply(x);
+                        if (c.state.stack.items.len != depth + 1) {
+                            c.why = "the quotation of lazy-seq leaves one collection";
+                            return error.Clash;
+                        }
+                        const y = try c.pop();
+                        const k = c.kindOf(y.ty);
+                        if (k == .vec) return c.push(y);
+                        if (k) |other| if (other != .set and other != .array) {
+                            c.why = try std.fmt.allocPrint(c.a, "the quotation of lazy-seq leaves {s}", .{records.typeName(other)});
+                            return error.Clash;
+                        };
+                        return c.push(try c.item(.vec));
+                    }
+                } else if (c.kindOf(x.ty)) |k| switch (k) {
+                    .vec => return c.push(x),
+                    .set, .array => {},
+                    else => {
+                        c.why = try std.fmt.allocPrint(c.a, "lazy-seq is given {s}", .{records.typeName(k)});
+                        return error.Clash;
+                    },
+                };
+                try c.push(try c.item(.vec));
+            },
+            // part of a sorted map or set, or the key at one end
+            .within, .edge => {
+                const key = if (op == .within) try c.pop() else null;
+                const coll = try c.pop();
+                try c.among(coll.ty, &.{ .map, .set });
+                const held: ?*const T = if (coll.decl) |d| switch (d.*) {
+                    .set => |e| e,
+                    .map => |kv| kv[0],
+                    else => null,
+                } else null;
+                const kind = if (c.kindOf(coll.ty) == .map) coll.key else coll.elem;
+                const k = if (held) |t| try c.itemOf(t) else try c.item(kind);
+                if (key) |x| {
+                    try c.unify(x.ty, k.ty);
+                    try c.push(coll);
+                } else try c.push(k);
+            },
+            .assoc, .store => {
+                // `set` takes the value before the key, and buffers too
+                const top = try c.pop();
+                const under = try c.pop();
+                const key = if (op == .store) top else under;
+                const value = if (op == .store) under else top;
+                const coll = try c.pop();
+                if (c.kindOf(coll.ty)) |k| if (k != .vec and k != .map and k != .record and k != .array and !(op == .store and k == .buffer)) {
                     c.why = try std.fmt.allocPrint(c.a, "expected Vec, Map or a struct, found {s}", .{records.typeName(k)});
                     return error.Clash;
                 };
@@ -1131,9 +1268,33 @@ const Checker = struct {
                     const i = t.find(n) orelse return c.noField(t, n);
                     if (fieldKind(t.kinds[i])) |kind| try c.need(value.ty, kind);
                 };
-                if (c.kindOf(coll.ty) == .vec or c.kindOf(coll.ty) == .array) try c.need(key.ty, .num);
+                var elem: ?Kind = null;
+                if (c.kindOf(coll.ty)) |k| switch (k) {
+                    .vec => {
+                        try c.need(key.ty, .num);
+                        // a value of another kind leaves a vector of mixed items
+                        if (coll.elem == c.kindOf(value.ty)) elem = coll.elem;
+                    },
+                    .array, .buffer => {
+                        try c.need(key.ty, .num);
+                        try c.need(value.ty, .num);
+                    },
+                    else => {},
+                };
+                // what a signature says it holds, it still holds
+                if (coll.decl) |d| switch (d.*) {
+                    .vec => |e| {
+                        try c.putIn(value, e);
+                        elem = coll.elem;
+                    },
+                    .map => |kv| {
+                        try c.putIn(key, kv[0]);
+                        try c.putIn(value, kv[1]);
+                    },
+                    else => {},
+                };
                 // the same kind as the one it was made from
-                try c.push(.{ .ty = coll.ty, .of = coll.of, .decl = coll.decl });
+                try c.push(.{ .ty = coll.ty, .elem = elem, .of = coll.of, .decl = coll.decl });
             },
             .make => {
                 const template = try c.pop();
@@ -1191,8 +1352,7 @@ const Checker = struct {
                 try c.oneOf(v.ty, .vec, .set);
                 if (v.decl) |d| switch (d.*) {
                     .vec, .set => |e| {
-                        var b = c.own;
-                        try c.accept(x, e, &b);
+                        try c.putIn(x, e);
                         return c.push(v);
                     },
                     else => {},
@@ -1239,9 +1399,9 @@ fn valueKind(v: Value) ?Kind {
         .boolean => .bool,
         .str => .str,
         .kw => .kw,
-        .vec => .vec,
-        .map => .map,
-        .set => .set,
+        .vec, .list, .lazy => .vec,
+        .map, .sorted_map => .map,
+        .set, .sorted_set => .set,
         .array => .array,
         .buffer => .buffer,
         .@"error" => .@"error",
@@ -1251,13 +1411,13 @@ fn valueKind(v: Value) ?Kind {
 
 fn fieldKind(k: records.FieldKind) ?Kind {
     return switch (k) {
-        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .r64, .r128 => .num,
+        .num, .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .r32, .r64, .r128 => .num,
         .bool => .bool,
         .str => .str,
         .kw => .kw,
-        .vec => .vec,
-        .map => .map,
-        .set => .set,
+        .vec, .list, .lazy => .vec,
+        .map, .sorted_map => .map,
+        .set, .sorted_set => .set,
         .array => .array,
         .buffer => .buffer,
         .quot => .quot,
@@ -1299,7 +1459,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant, store, drop_at, within, edge, lazy };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -1317,9 +1477,14 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark>struct", .make }, .{ "mark>one", .one }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "pop", .pop_last },  .{ "variant", .variant },
+    .{ "mark>list", .close },  .{ "mark>sorted-map", .close_map }, .{ "mark>sorted-set", .close_set },
+    .{ "lazy-seq", .lazy },
+    .{ "from", .within },      .{ "after", .within },        .{ "until", .within },
+    .{ "lowest", .edge },      .{ "highest", .edge },
+    .{ "set", .store },        .{ "rem", .drop_at },
 });
 
-const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "depth", "-- n" },          .{ "+", "n n -- n" },       .{ "-", "n n -- n" },
     .{ "*", "n n -- n" },          .{ "/", "n n -- n" },       .{ "mod", "n n -- n" },
     .{ "gcd", "n n -- n" },        .{ "lcm", "n n -- n" },     .{ "ratio", "n n -- n" },
@@ -1327,6 +1492,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "denominator", "n -- n" },  .{ "sort", "v -- v" },      .{ "sort-by", "v v -- v" },
     .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
     .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "length", ". -- n" },
+    .{ "top-index", ". -- n" },
     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
     .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
     .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
@@ -1341,6 +1507,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "subset?", "e e -- b" },    .{ "has?", ". . -- b" },       .{ "is-type?", ". k -- b" },       .{ ">map", "v -- m" },
     .{ "at-or", "m . . -- ." },  .{ "keys", "m -- v" },
  .{ "words", "--" },         .{ "vocabs", "--" },
+    .{ "auto-zig", "b --" },     .{ "zig-words", "--" },        .{ "zig-wait", "--" },
     .{ "gc", "--" },               .{ "mem", "-- n" },         .{ "read-file", "s -- ." },
     .{ "write-file", "s s -- o" },   .{ "append-file", "s s -- o" },   .{ "sleep", "n --" },       .{ "clock-start", "--" },
     .{ "sleep-until", "n --" },    .{ "yield", "--" },
@@ -1354,6 +1521,11 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "compile-literal", ". --" }, .{ "compile-word", ". --" }, .{ "date-time", "-- m" },
     .{ "delete-file", "s -- ." },  .{ "make-dir", "s -- ." },    .{ "list-dir", "s -- ." },
     .{ "env", "s -- ." },          .{ "exists?", "s -- b" },     .{ "fixed", "n n -- s" },
+    .{ "index", ". . -- ." },      .{ ">list", ". -- v" },
+    .{ "empty?", ". -- b" },       .{ "lazy-map", "v q -- v" },   .{ "lazy-filter", "v q -- v" },
+    .{ "lazy-take-while", "v q -- v" }, .{ "lazy-take", "v n -- v" }, .{ "lazy-zip", "v v -- v" },
+    .{ "lazy-iterate", ". q -- v" },
+    .{ ">sorted-map", "m -- m" },  .{ ">sorted-set", ". -- e" },
     .{ "index-of", ". . -- n" },   .{ "load", "s --" },          .{ "require", "s --" },
     .{ "poll", "-- . b" },         .{ "self", "-- n" },          .{ "parent", "-- n" },
     .{ "send", "n . --" },         .{ "receive", "-- ." },       .{ "wait", "n --" },
@@ -1361,7 +1533,7 @@ const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
 });
 
 /// those of `math` that are not `n -- n`
-const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
+pub const math_sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "pow", "n n -- n" },      .{ "atan2", "n n -- n" }, .{ "hypot", "n n -- n" },
     .{ "log-base", "n n -- n" }, .{ "pi", "-- n" },        .{ "tau", "-- n" },
     .{ "e", "-- n" },
@@ -1381,6 +1553,103 @@ fn holdsAny(t: T) bool {
         .quot => |s| hasAny(s),
         .variable, .kind, .record => false,
     };
+}
+
+const below_bracket = "a word between brackets takes a value from before them";
+
+/// Why `code`, which is in no definition, cannot work: a word between brackets takes what
+/// stands before them. Null if it does not, or if that cannot be seen. `room` is how many
+/// values there are since the bracket `code` stands in, if it stands in one.
+pub fn takesBelow(vm: *Vm, arena: std.mem.Allocator, code: *const Code, room: ?usize) error{OutOfMemory}!?[]const u8 {
+    var c: Checker = .{ .vm = vm, .a = arena, .part = true };
+    c.partOf(code, room) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Clash => return if (c.why.ptr == below_bracket.ptr) c.why else null,
+        error.Unknown, error.Diverge => {},
+    };
+    return null;
+}
+
+pub const Arity = struct { in: usize, out: usize };
+
+/// How many values `w` takes and leaves, where that is written down: by its signature, or
+/// for a built-in in the tables here. A bracket's own words count as taking none.
+pub fn arity(vm: *Vm, w: *const Word) ?Arity {
+    if (w.sig) |s| return .{ .in = s.in.len, .out = s.out.len };
+    if (w.impl != .prim) return null;
+    if (vm.kernel.words.get(w.name) != w) {
+        const m = vm.vocabs.get("math") orelse return null;
+        if (m.words.get(w.name) != w) return null;
+        return counted(math_sigs.get(w.name) orelse "n -- n");
+    }
+    if (sigs.get(w.name)) |s| return counted(s);
+    return switch (ops.get(w.name) orelse return null) {
+        .dup => .{ .in = 1, .out = 2 },
+        .drop => .{ .in = 1, .out = 0 },
+        .swap => .{ .in = 2, .out = 2 },
+        .over => .{ .in = 2, .out = 3 },
+        .compare, .logic => .{ .in = 2, .out = 1 },
+        .same_type => .{ .in = 1, .out = 1 },
+        .open, .one, .make, .close, .close_map, .close_set, .close_array, .close_buffer => .{ .in = 0, .out = 0 },
+        else => null,
+    };
+}
+
+fn counted(sig: []const u8) Arity {
+    var n: Arity = .{ .in = 0, .out = 0 };
+    var out = false;
+    var parts = std.mem.tokenizeScalar(u8, sig, ' ');
+    while (parts.next()) |p| {
+        if (std.mem.eql(u8, p, "--")) {
+            out = true;
+        } else if (out) n.out += 1 else n.in += 1;
+    }
+    return n;
+}
+
+/// Does counting alone show that no word in `code` takes from before a bracket? False
+/// where it cannot tell: a branch, a loop, a word whose arity is not written down, or one
+/// that does reach too far. `takesBelow` looks properly then.
+pub fn countsRight(vm: *Vm, code: *const Code, room: ?usize) bool {
+    var depth: usize = room orelse 0;
+    var floors: [16]usize = undefined;
+    var open: usize = 0;
+    var inside = room != null;
+    var floor: usize = 0;
+    for (code.ops) |op| switch (op) {
+        .push, .local_get => depth += 1,
+        .local_set => {
+            if (inside and depth <= floor) return false;
+            depth -|= 1;
+        },
+        .call => |w| {
+            const n = arity(vm, w) orelse return false;
+            if (vm.kernel.words.get(w.name) == w) if (ops.get(w.name)) |o| switch (o) {
+                .open => {
+                    if (open == floors.len) return false;
+                    floors[open] = if (inside) floor else std.math.maxInt(usize);
+                    open += 1;
+                    floor = depth;
+                    inside = true;
+                    continue;
+                },
+                .close, .close_map, .close_set, .close_array, .close_buffer, .make => {
+                    // the bracket `code` stands in may close here
+                    if (open == 0) return op.call == code.ops[code.ops.len - 1].call;
+                    open -= 1;
+                    depth = floor + 1;
+                    inside = floors[open] != std.math.maxInt(usize);
+                    floor = if (inside) floors[open] else 0;
+                    continue;
+                },
+                else => {},
+            };
+            if (inside and depth - floor < n.in) return false;
+            depth = (depth -| n.in) + n.out;
+        },
+        else => return false,
+    };
+    return true;
 }
 
 /// Infer what `word` does to the stack. What the result points to lives in `arena`.

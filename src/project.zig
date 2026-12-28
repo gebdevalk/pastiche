@@ -58,6 +58,7 @@ pub const Machine = struct {
     }
 
     pub fn destroy(m: *Machine) void {
+        m.vm.deinit();
         m.heap.deinit();
     }
 };

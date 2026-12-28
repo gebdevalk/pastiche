@@ -28,8 +28,9 @@ Stack words, `: name ... ;` with named inputs (`: name a b => ... ;`) and locals
 the locals around it, with the value they had when it was made, and cannot set them; `curry` puts
 a value in front of what it takes. `words` lists what is visible.
 
-`if … else … end`, `cond … end`, `while test => … end` and `start limit for i => … end` are
-blocks. What is in one is part of the word around it, so it can set that word's locals.
+`if … | … end`, `cond | test ? … end`, `while test ? … end`, `start limit for i => … end` and
+`loop i 0 | test ? | step | body end` are blocks. What is in one is part of the word around it, so it can set that word's locals.
+`if'`, `when'` and `while'` take quotations after them instead, for what is short: `x 0 > if' '("yes") '("no")`.
 
 ### Literals
 
@@ -43,22 +44,25 @@ blocks. What is in one is part of the word around it, so it can set that word's 
 | `'(dup *)` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
+| `#sorted-map{ 2 :b 1 :a }` `#sorted-set{ 3 1 }` | a map and a set in the order of their keys |
+| `( 1 2 3 )` | list, added to at the front; without a `--` in it |
+| `0 '1+ iterate` `'( ... ) lazy-seq` | lazy sequences, which may have no end |
 | `:name` | keyword |
-| `( a -- b )` | stack effect comment (`\` comments to the end of the line) |
+| `( a -- b )` | signature or comment: there is a `--` in it (`\` comments to the end of the line) |
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`.
 
 **Values never change.** `add`, `assoc`, `remove` and `pop` give a new vector or map that
-shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`). The one thing that does
+shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`, `src/ptree.zig`, `src/plist.zig`). The one thing that does
 change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( vec i x -- vec' )`,
 `( map key -- val ? )`. A map's entries are in no particular order; `<map>` is the empty one and
 `>map` makes one from a vector. `'[ ]` also takes `nil`, `true`, `false`, `./.` (the value before
-again) and inner lists, as `'[ ]` or `( )`.
+again), inner vectors as `[ ]` and lists as `( )`.
 
 Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 
 **Tagged unions** are one of several variants: `union Shape circle num none ;`,
-`2 Shape.circle`, and `match :circle r => ... end` runs the arm for the variant.
+`2 Shape.circle`, and `match | :circle r ? ... end` runs the arm for the variant.
 
 **Structs** have named fields of a declared kind (`num bool str kw Vec Map Set Array error any`). `.pitch` reads a
 field and `:pitch 62 assoc` gives a changed copy. A literal may name its fields
@@ -106,7 +110,8 @@ exact where it can be (`9 sqrt` is 3, `2 -3 pow` is 1/8); otherwise it is a deci
 holds the text. A definition is documented by its own comments: the `\` lines right above it, a
 comment on its first line and the `( a -- b )` there. Primitives are described in `src/help.zig`.
 
-Memory is collected as it grows; `gc` collects at once and `mem` gives the bytes in use.
+Memory is collected as it grows, in short turns between the program's own work; `gc` collects at once
+and `mem` gives the bytes in use.
 
 ## Projects
 
@@ -151,6 +156,7 @@ cannot follow, unless its signature says `any`.
     src/types.zig                         type inference
     src/pvec.zig, pmap.zig                vectors and maps
     src/heap.zig, help.zig                the collector; the primitives' descriptions
+    src/system.zig                        what the collector needs from the system and processor
     src/math.zig                          the `math` vocabulary
     src/line.zig, no_line.zig             readline, and the build without it
     docs/                                 the reference and the word list

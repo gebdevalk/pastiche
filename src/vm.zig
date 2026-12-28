@@ -20,7 +20,10 @@ const tasks_mod = @import("tasks.zig");
 const basics = @import("basics.zig");
 const types = @import("types.zig");
 const signature = @import("signature.zig");
+const gear = @import("gear.zig");
+const auto = @import("auto.zig");
 const jit = @import("jit.zig");
+const fibers = @import("fibers.zig");
 pub const records = @import("record.zig");
 const arrays = @import("arrays.zig");
 
@@ -47,10 +50,15 @@ const max_depth = 50_000;
 
 /// Fixed capacities, allocated once in `Vm.init`; none of these ever grows
 /// (overflow is `error.StackOverflow`).
-const stack_size = 16384; // data stack, values
+/// The data stack: one plain array of any values. It is not on the heap, so it is never
+/// collected; the collector only looks at the cells in use.
+pub const Cells = [16384]Value;
 const marks_size = 1024; // open `{` marks
 /// the heap may grow to this before the first collection, and never collects below it
-const gc_floor = 128 << 20;
+/// how long the collector goes on at a time, and what it is given for the rest of its work
+/// when it has a gap to do it in
+const gc_turn = 200 * std.time.ns_per_us;
+const gc_gap = std.time.ns_per_ms;
 const locals_size = 131072; // locals frames, values (all live frames together)
 /// files loading files; deeper is a file that loads itself
 const max_loading = 64;
@@ -110,7 +118,22 @@ pub const Value = union(enum) {
     ok,
     word: *Word,
     nil,
+    /// these never change either (plist.zig, ptree.zig)
+    list: *const List,
+    sorted_map: *const Tree,
+    /// the members are the keys
+    sorted_set: *const Tree,
+    /// an item is worked out when it is asked for (lazy.zig)
+    lazy: *lazies.Lazy,
 };
+
+const lazies = @import("lazy.zig");
+pub const List = @import("plist.zig").PList(Value);
+/// keys in the order of `<`
+pub const Tree = @import("ptree.zig").PTree(Value, Value, struct {
+    pub const Error = @import("vm.zig").Error;
+    pub const order = @import("prims.zig").order;
+});
 
 pub const Vec = @import("pvec.zig").PVec(Value);
 
@@ -123,6 +146,20 @@ fn hashInt(i: i64) u32 {
 /// one as its int, any other as its decimal. A keyword hashes by its name, so the order
 /// of a map's entries is the same from one run to the next.
 pub const KeyContext = struct {
+    /// a bit for the type of the key, and one for that of the value
+    pub fn mark(k: Value, v: Value) u16 {
+        return markOf(k) | markOf(v) << 8;
+    }
+    pub fn markOf(v: Value) u16 {
+        return switch (v) {
+            .int => 1,
+            .float => 2,
+            .boolean => 4,
+            .str => 8,
+            .rat => 16,
+            else => 32,
+        };
+    }
     pub fn hash(k: Value) u32 {
         return switch (k) {
             .int => |i| hashInt(i),
@@ -196,6 +233,29 @@ pub fn orderIntFloat(i: i64, f: f64) ?std.math.Order {
     return if (f > below) .lt else .eq;
 }
 
+fn sameItems(x: anytype, y: anytype) bool {
+    if (x.len != y.len) return false;
+    for (0..x.len) |i| if (!valuesEqual(x.get(i), y.get(i))) return false;
+    return true;
+}
+fn sameSorted(x: *const Tree, y: *const Tree) bool {
+    if (x.count() != y.count()) return false;
+    for (0..x.count()) |i| {
+        const p = x.nth(i);
+        const q = y.nth(i);
+        if (!valuesEqual(p.key, q.key) or !valuesEqual(p.value, q.value)) return false;
+    }
+    return true;
+}
+fn sameAsHashed(x: *const Tree, y: *const Map) bool {
+    if (x.count() != y.count) return false;
+    for (0..x.count()) |i| {
+        const e = x.nth(i);
+        if (!valuesEqual(e.value, y.get(e.key) orelse return false)) return false;
+    }
+    return true;
+}
+
 pub fn valuesEqual(a: Value, b: Value) bool {
     if (!descend()) return false;
     defer ascend();
@@ -230,12 +290,15 @@ pub fn valuesEqual(a: Value, b: Value) bool {
         .quot => |x| b == .quot and b.quot == x,
         .box => |x| b == .box and b.box == x,
         .map => |x| blk: {
+            if (b == .sorted_map) break :blk sameAsHashed(b.sorted_map, x);
             if (b != .map) break :blk false;
             if (x == b.map) break :blk true;
             if (x.count != b.map.count) break :blk false;
             break :blk x.within(b.map.*, valuesEqual);
         },
         .vec => |x| blk: {
+            if (b == .list) break :blk sameItems(x, b.list);
+            if (b == .lazy) break :blk lazies.equal(b.lazy, a);
             if (b != .vec) break :blk false;
             if (x == b.vec) break :blk true;
             if (x.len != b.vec.len) break :blk false;
@@ -247,7 +310,29 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
-        .set => |x| b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
+        .set => |x| if (b == .sorted_set)
+            sameAsHashed(b.sorted_set, x)
+        else
+            b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
+        // a list is equal to a vector of the same items, and a sorted map or set to one that
+        // is not, as in Clojure
+        .list => |x| switch (b) {
+            .list => |y| x == y or sameItems(x, y),
+            .vec => |y| sameItems(x, y),
+            .lazy => |y| lazies.equal(y, a),
+            else => false,
+        },
+        .lazy => |x| lazies.equal(x, b),
+        .sorted_map => |x| switch (b) {
+            .sorted_map => |y| x == y or sameSorted(x, y),
+            .map => |y| sameAsHashed(x, y),
+            else => false,
+        },
+        .sorted_set => |x| switch (b) {
+            .sorted_set => |y| x == y or sameSorted(x, y),
+            .set => |y| sameAsHashed(x, y),
+            else => false,
+        },
         .array => |x| b == .array and x.same(b.array.*),
         .buffer => |x| b == .buffer and b.buffer == x,
         .nil => b == .nil,
@@ -325,14 +410,15 @@ pub const Match = struct {
 /// kinds are the loop words `times` and `while`, kept as state so that they
 /// need no native recursion either.
 pub const Frame = struct {
-    kind: enum(u8) { code, pause, timed } = .code,
+    /// `native`: machine code that stopped part of the way (fibers.zig)
+    kind: enum(u8) { code, pause, timed, native } = .code,
     /// Set when entering reserved `ls` slots, so popping releases them.
     locals: bool = false,
     /// code: the next op; counted: a pass has run.
     ip: u32 = 0,
     base: u32 = 0,
     saved_fp: u32 = 0,
-    /// code: the body being run; loops: the condition / body closure.
+    /// code, native: the body being run; loops: the condition / body closure.
     a: extern union { code: *const Code, q: *Closure } = undefined,
     /// times: remaining count; while: the body closure; counted: the index.
     b: extern union { n: i64, body: *Closure } = undefined,
@@ -386,6 +472,12 @@ pub const Word = struct {
     sig: ?*const signature.Sig = null,
     /// its machine code, made when it is first called (jit.zig)
     jit: jit.State = .untried,
+    /// its translation to Zig, good for as long as `impl` is what was translated (gear.zig)
+    gear: ?*const gear.Gear = null,
+    /// what does this for a lazy sequence
+    lazy: ?*const lazies.Instead = null,
+    /// how busy it is, while busy words are looked for (auto.zig)
+    heat: auto.Heat = .{},
     impl: union(enum) {
         undefined,
         prim: Prim,
@@ -422,14 +514,21 @@ const Scope = struct {
 
 const Capture = struct { from: u32, to: u32 };
 
-/// A `match`, `if`, `cond`, `while` or `for` that has not reached its `end`.
+/// A `match`, `if`, `cond`, `while`, `for` or `loop` that has not reached its `end`.
 const Block = struct {
-    kind: enum { match, @"if", cond, @"while", @"for" },
+    kind: enum { match, @"if", cond, @"while", @"for", loop },
     /// where its first op is in the body
     at: usize,
     braces: usize,
-    /// what comes next: a test before `=>`, what runs, or what runs after `else`
-    part: enum { @"test", body, other } = .body,
+    /// what comes next: the first `|`, a test before `?`, what runs, what runs after the
+    /// last divider; in a `loop`, the `|` after its test and then its step
+    part: enum { start, @"test", body, other, tested, step } = .body,
+    /// of a `loop`: where its step starts, the step set aside until the body is in, and
+    /// the slots of the names it steps
+    step_at: usize = 0,
+    step_ops: []const Op = &.{},
+    step_lines: []const u32 = &.{},
+    names: std.ArrayList(u32) = .empty,
     /// where the test being read starts
     test_at: usize = 0,
     /// branches to be told where their other side and their end are
@@ -443,6 +542,25 @@ const Block = struct {
     /// of a `for`
     slot: u32 = 0,
     index: []const u8 = "",
+    /// of `if'` and its kin, whose parts are quotations and which need no `end`
+    given: ?Given = null,
+};
+
+/// How far `if'`, `when'` or `while'` has got with the quotations after it.
+const Given = struct {
+    word: enum { @"if", when, @"while" },
+    /// where the quotation being read starts
+    from: usize,
+    /// how many have been read
+    count: usize = 0,
+
+    fn form(g: Given) []const u8 {
+        return switch (g.word) {
+            .@"if" => "if': it is written `flag if' '(yes) '(no)`",
+            .when => "when': it is written `flag when' '(body)`",
+            .@"while" => "while': it is written `x while' '(test) '(step)`",
+        };
+    }
 };
 
 const Builder = struct {
@@ -461,7 +579,7 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
-pub const Brace = union(enum) { vec, array: records.FieldKind, buffer: records.FieldKind, map, set, record: *OpenRecord };
+pub const Brace = union(enum) { vec, list, array: records.FieldKind, buffer: records.FieldKind, map, set, sorted_map, sorted_set, record: *OpenRecord };
 
 /// A struct literal not yet closed.
 pub const OpenRecord = struct {
@@ -494,6 +612,9 @@ pub const Vm = struct {
     aliases: std.StringHashMapUnmanaged(*Vocab) = .empty,
     /// `use:` vocabularies, front first.
     order: std.ArrayList(*Vocab) = .empty,
+    cells: *Cells = undefined,
+    /// The part of `cells` in use by what is running. A task's begins above what the
+    /// caller of `run-tasks` has there.
     stack: std.ArrayList(Value) = .empty,
     /// Stack depths recorded by `mark`, consumed by `mark>vec` and its kin.
     marks: std.ArrayList(usize) = .empty,
@@ -507,10 +628,22 @@ pub const Vm = struct {
     running: ?*tasks_mod.Task = null,
     /// compile what can be to machine code; `PASTICHE_JIT=0` leaves it all interpreted
     native: bool = true,
+    /// even words so small that the interpreter is quicker, which is what the tests want;
+    /// `PASTICHE_JIT=all` asks for it
+    native_small: bool = @import("builtin").is_test,
     /// the slots native code works on
     jit_stack: []i64 = &.{},
     jit_quotes: jit.Quotes = .empty,
     jit_code: std.ArrayList([]align(std.heap.page_size_min) u8) = .empty,
+    /// stacks for native code in tasks, and the one now in use
+    fibers: std.ArrayList(*fibers.Fiber) = .empty,
+    fiber: ?*fibers.Fiber = null,
+    /// compiled code is running that must not be left half done, whatever stack it is on
+    whole: bool = false,
+    /// passes native code may make before it looks at the clock
+    ticks: i64 = 0,
+    /// the frame the innermost `execute` runs down to: a task stops only at 0
+    floor: usize = 0,
     /// counts the times a task has stopped, to keep them in order
     turns: u64 = 0,
     /// what the program was started with, and how it is to end
@@ -564,6 +697,25 @@ pub const Vm = struct {
     foreign: std.ArrayList(*const @import("ffi.zig").Foreign) = .empty,
     /// the words made from Zig functions (native.zig)
     natives: std.ArrayList(*const @import("native.zig").Native) = .empty,
+    /// where the last string made may be added to (strings.zig)
+    tail: @import("strings.zig").Tail = .{},
+    /// strings as native code holds them, still to be given out (jit.zig)
+    heads: []jit.Head = &.{},
+    /// the same for unions, and the struct and union types it has met
+    carried: []jit.Carried = &.{},
+    known: [jit.max_known]jit.Known = undefined,
+    nknown: usize = 0,
+    /// and what the items were of the vectors
+    rows: [jit.max_rows]jit.Ty = undefined,
+    nrows: usize = 0,
+    /// those a block now running has written in it
+    jit_kept: []const *const jit.Head = &.{},
+    /// how deep translated code and what it calls are on the machine stack
+    gear_depth: u32 = 0,
+    /// busy words are looked for, to translate (auto.zig)
+    auto: ?*auto.Auto = null,
+    /// going round a loop has more to see to: a task running, or `auto`
+    rounds: bool = false,
     /// read the source without running it: what a language server does (lsp.zig)
     dry: bool = false,
     /// the last string at the top of a source only read, for `require` and `load`
@@ -575,8 +727,8 @@ pub const Vm = struct {
     /// where the last error happened, for the report
     trace_note: []const u8 = "",
 
-    /// bytes in use at which to collect
-    gc_limit: usize = gc_floor,
+    /// how long the last collection in one go took
+    gc_whole: i128 = 0,
 
     /// when the running task is to be interrupted
     slice_end: i128 = 0,
@@ -652,40 +804,117 @@ pub const Vm = struct {
         vm.kernel = kernel;
         vm.current = kernel;
         vm.home = kernel;
-        try vm.stack.ensureTotalCapacityPrecise(a, stack_size);
+        vm.cells = try std.heap.page_allocator.create(Cells);
+        errdefer vm.deinit();
+        vm.stack = .initBuffer(vm.cells);
         try vm.marks.ensureTotalCapacityPrecise(a, marks_size);
         try vm.ls.ensureTotalCapacityPrecise(a, locals_size);
         try vm.frames.ensureTotalCapacityPrecise(a, max_depth);
-        if (std.c.getenv("PASTICHE_JIT")) |v| vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
+        if (std.c.getenv("PASTICHE_JIT")) |v| {
+            vm.native = !std.mem.eql(u8, std.mem.span(v), "0");
+            if (std.mem.eql(u8, std.mem.span(v), "all")) vm.native_small = true;
+        }
         try @import("prims.zig").register(&vm);
         return vm;
     }
 
-    // ---- memory ----
-
-    /// Free what nothing can reach any more. The unused ends of the stacks are cleared
-    /// first, so what was popped is not kept by them.
-    pub fn collect(self: *Vm) Error!void {
-        const heap = self.heap orelse return error.Failed;
-        inline for (.{ &self.stack, &self.marks, &self.ls, &self.frames }) |s| {
-            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
-        }
-        for (self.tasks.items) |t| inline for (.{ &t.stack, &t.marks, &t.ls, &t.frames }) |s| {
-            @memset(std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]), 0);
-        };
-        try heap.collect(&.{std.mem.asBytes(self)});
+    /// Give back what is not on the heap. The rest goes with the heap.
+    pub fn deinit(self: *Vm) void {
+        std.heap.page_allocator.destroy(self.cells);
     }
 
-    /// Collect once the heap has doubled since the last time. Called only between two
-    /// operations, where every live value is on a stack or in a frame.
-    inline fn maybeCollect(self: *Vm) Error!void {
-        if (self.heap) |heap| if (heap.used >= self.gc_limit) {
-            const began = prims.nowNs();
-            try self.collect();
-            // the pause is not the running task's doing, so its turn is that much longer
-            if (self.running != null) self.slice_end += prims.nowNs() - began;
-            self.gc_limit = @max(gc_floor, heap.used *| 2);
-        };
+    // ---- memory ----
+
+    /// Free what nothing can reach any more, in one go.
+    pub fn collect(self: *Vm) Error!void {
+        const heap = self.heap orelse return error.Failed;
+        const began = prims.nowNs();
+        try self.collectPart(heap, .collect);
+        self.gc_whole = prims.nowNs() - began;
+    }
+
+    /// Let the collector have a turn, if there is something for it to do. Called only
+    /// between two operations, where every live value is on a stack or in a frame.
+    pub inline fn maybeCollect(self: *Vm) Error!void {
+        if (self.heap) |heap| if (heap.used >= heap.due) try self.collectNow(heap);
+    }
+
+    /// Apart from `maybeCollect`, which is part of the inner loop.
+    noinline fn collectNow(self: *Vm, heap: *Heap) Error!void {
+        const what = heap.next(false);
+        if (what == .nothing) return;
+        const began = prims.nowNs();
+        try self.collectPart(heap, what);
+        const took = prims.nowNs() - began;
+        // a pause is not the running task's doing, so its turn is that much longer. The short
+        // turns are part of it: there can be many, and the others would wait for them all
+        if (what != .turn and self.running != null) self.slice_end += took;
+        auto.collected(self, took);
+    }
+
+    /// There is nothing to run until `until`: let the collector use that time, as far as
+    /// it will be done by then.
+    pub fn idle(self: *Vm, until: i128) Error!void {
+        const heap = self.heap orelse return;
+        while (true) {
+            const need: i128 = switch (heap.next(true)) {
+                .nothing => return,
+                .turn => 2 * gc_turn,
+                .begin, .finish => gc_gap,
+                .collect => @max(gc_gap, 2 * self.gc_whole),
+            };
+            if (until - prims.nowNs() < need) return;
+            const what = heap.next(true);
+            if (what == .collect) try self.collect() else try self.collectPart(heap, what);
+        }
+    }
+
+    /// The unused ends of the stacks are cleared first, so what was popped is not kept by
+    /// them.
+    noinline fn collectPart(self: *Vm, heap: *Heap, what: Heap.Next) Error!void {
+        switch (what) {
+            .nothing => return,
+            .turn => return heap.turn(prims.nowNs() + gc_turn, prims.nowNs),
+            .begin, .collect => {
+                clearEnds(self);
+                for (self.tasks.items) |t| {
+                    clearEnds(t);
+                    @memset(t.set_aside.unusedCapacitySlice(), .nil);
+                }
+            },
+            // that would have all of them looked at again; what is popped now is kept
+            // until the next time
+            .finish => {},
+        }
+        var roots: std.ArrayList([]const u8) = .empty;
+        defer roots.deinit(std.heap.page_allocator);
+        try roots.append(std.heap.page_allocator, std.mem.asBytes(self));
+        const used = self.stack.items.ptr + self.stack.items.len - @as([*]Value, self.cells);
+        try roots.append(std.heap.page_allocator, std.mem.sliceAsBytes(self.cells[0..used]));
+        try fibers.roots(self, &roots);
+        const at = fibers.here(self);
+        const other: ?@import("heap.zig").Other = if (at) |x| .{ x[0], x[1] } else null;
+        switch (what) {
+            .begin => heap.begin(roots.items, other),
+            .finish => heap.finish(roots.items, other),
+            else => heap.collect(roots.items, other),
+        }
+    }
+
+    /// Clear what was popped from the stacks of a VM or a task.
+    fn clearEnds(of: anytype) void {
+        inline for (.{ &of.marks, &of.ls, &of.frames }) |s| {
+            const ends = std.mem.sliceAsBytes(s.items.ptr[s.items.len..s.capacity]);
+            // they are large and hardly used: past this much that is clear all of it is
+            const enough = 64 << 10;
+            var at: usize = 0;
+            while (at < ends.len) {
+                const part = ends[at..@min(ends.len, at + enough)];
+                at += part.len;
+                if (std.mem.allEqual(u8, part, 0)) break;
+                @memset(part, 0);
+            }
+        }
     }
 
     // ---- stack helpers ----
@@ -977,7 +1206,7 @@ pub const Vm = struct {
 
     /// Take the union `match` is given, push what its arm starts with, and say how far on
     /// that arm is. Every variant needs an arm unless `else` takes the rest.
-    fn pickArm(self: *Vm, m: *const Match) Error!u32 {
+    pub fn pickArm(self: *Vm, m: *const Match) Error!u32 {
         const x = try self.pop();
         const r = switch (x) {
             .record => |r| if (r.type.is_union) r else return error.TypeMismatch,
@@ -1021,7 +1250,7 @@ pub const Vm = struct {
         self.ls.items[at + 2] = .{ .int = step };
     }
 
-    // ---- blocks: match, if, cond, while and for, up to `end` ----
+    // ---- blocks: match, if, cond, while, for and loop, up to `end` ----
 
     /// The body a block goes into. Outside any, one is kept until the block ends. At the
     /// prompt it shares the locals there; in a file it has its own, as a definition does.
@@ -1051,7 +1280,7 @@ pub const Vm = struct {
     pub fn openMatch(self: *Vm) Error!void {
         const table = try self.a.create(Match);
         table.* = .{ .arms = &.{}, .other = null };
-        try self.openBlock(.{ .kind = .match, .at = 0, .braces = 0, .table = table }, .{ .match = table });
+        try self.openBlock(.{ .kind = .match, .at = 0, .braces = 0, .table = table, .part = .start }, .{ .match = table });
     }
 
     pub fn openIf(self: *Vm) Error!void {
@@ -1063,11 +1292,85 @@ pub const Vm = struct {
 
     pub fn openCond(self: *Vm) Error!void {
         // nothing of its own to emit: a jump that goes nowhere holds its place
-        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0 }, .{ .jump = 0 });
+        try self.openBlock(.{ .kind = .cond, .at = 0, .braces = 0, .part = .start }, .{ .jump = 0 });
     }
 
     pub fn openWhile(self: *Vm) Error!void {
         try self.openBlock(.{ .kind = .@"while", .at = 0, .braces = 0, .part = .@"test" }, .{ .loop_top = .{ .branch = 0, .end = 0 } });
+    }
+
+    /// `if'`, `when'` and `while'`: the block of that name, whose parts are the
+    /// quotations that follow. `settle` puts in a `call` and the divider after each.
+    pub fn openGiven(self: *Vm, word: @FieldType(Given, "word")) Error!void {
+        switch (word) {
+            .@"if", .when => try self.openIf(),
+            .@"while" => {
+                try self.openWhile();
+                try self.emitKernel("dup");
+            },
+        }
+        const b = &self.builders.items[self.builders.items.len - 1];
+        b.blocks.items[b.blocks.items.len - 1].given = .{ .word = word, .from = b.ops.items.len };
+    }
+
+    fn emitKernel(self: *Vm, name: []const u8) Error!void {
+        try self.emit(.{ .call = self.kernel.words.get(name).? });
+    }
+
+    /// The innermost block, if it is one of those and nothing in it is half read.
+    fn givenBlock(self: *Vm) ?*Block {
+        if (self.builders.items.len == 0 or self.data.open.items.len != 0) return null;
+        const b = &self.builders.items[self.builders.items.len - 1];
+        if (b.blocks.items.len == 0) return null;
+        const open = &b.blocks.items[b.blocks.items.len - 1];
+        return if (open.given != null and open.braces == self.braces.items.len) open else null;
+    }
+
+    /// After each piece of source: has a quotation that `if'` or its kin waits for been read?
+    /// The one that ends a block may itself be what a block around it waits for.
+    fn settle(self: *Vm) Error!void {
+        while (self.givenBlock()) |open| {
+            const b = &self.builders.items[self.builders.items.len - 1];
+            const g = &open.given.?;
+            if (b.ops.items.len == g.from) return;
+            try self.emitKernel("call");
+            g.count += 1;
+            // closing the block ends it, and may run it: nothing of it is read after that
+            if (g.word == .when or g.count == 2) {
+                try self.divide("end");
+                continue;
+            }
+            try self.divide(if (g.word == .@"if") "|" else "?");
+            g.from = b.ops.items.len;
+        }
+    }
+
+    /// A word that stands directly in `if'` or its kin, where a quotation is wanted.
+    fn givenWord(self: *Vm, g: Given, w: []const u8) Error!bool {
+        for ([_][]const u8{ "end", "|", "?", "]", "}", "to" }) |no| if (std.mem.eql(u8, w, no)) return self.badBlock(g.form());
+        return false;
+    }
+
+    /// `loop name value ... | test ? | step | body end`: each value is one word, and the
+    /// step leaves a new one for each name, in order
+    pub fn openLoop(self: *Vm) Error!void {
+        const form = "loop: it is written `loop i 0 | test ? | step | body end`";
+        const lx = self.lex orelse return error.Syntax;
+        _ = try self.blockBody();
+        var names: std.ArrayList(u32) = .empty;
+        while (true) {
+            const name = try self.nextWordToken();
+            if (std.mem.eql(u8, name, "|")) break;
+            const name_at = lx.tok_start;
+            const value = (try lx.next(self.a)) orelse return self.badBlock(form);
+            if (value == .word and std.mem.eql(u8, value.word, "|")) return self.badBlock("loop: each name takes one starting value");
+            try self.feed(value);
+            errdefer lx.tok_start = name_at;
+            try self.bindLocal(name, name_at);
+            try names.append(self.a, self.currentScope().find(name).?);
+        }
+        if (names.items.len == 0) return self.badBlock(form);
+        try self.openBlock(.{ .kind = .loop, .at = 0, .braces = 0, .part = .@"test", .names = names }, .{ .loop_top = .{ .branch = 0, .end = 0 } });
     }
 
     /// `for name =>`, or `+for name =>` with a step
@@ -1116,99 +1419,131 @@ pub const Vm = struct {
         if (b.blocks.items.len == 0) return false;
         const open = &b.blocks.items[b.blocks.items.len - 1];
         if (self.braces.items.len != open.braces) return false;
+        if (open.given) |g| return self.givenWord(g, w);
+        return self.divideBlock(b, open, w);
+    }
+
+    /// The divider `w` in the innermost block, put there by the compiler.
+    fn divide(self: *Vm, w: []const u8) Error!void {
+        const b = &self.builders.items[self.builders.items.len - 1];
+        _ = try self.divideBlock(b, &b.blocks.items[b.blocks.items.len - 1], w);
+    }
+
+    fn divideBlock(self: *Vm, b: *Builder, open: *Block, w: []const u8) Error!bool {
         if (std.mem.eql(u8, w, "end")) {
             try self.closeBlock(b);
             return true;
         }
+        const bar = std.mem.eql(u8, w, "|");
+        const ask = std.mem.eql(u8, w, "?");
+        // the dividers these blocks had before
+        if (open.kind != .@"for" and open.kind != .loop) {
+            if (std.mem.eql(u8, w, "else")) return self.badBlock("`else` is now `|` in `if`, and `| _` in `cond` and `match`");
+            if (std.mem.eql(u8, w, "when")) return self.badBlock("cond: an arm is now `| test ? ...`");
+            if (std.mem.eql(u8, w, "=>")) return self.badBlock("a test or an arm now ends with `?`");
+        }
+        // `_` right after the `|` of a `cond`: the arm for everything else
+        if (open.kind == .cond and open.part == .@"test" and b.ops.items.len == open.test_at and std.mem.eql(u8, w, "_")) {
+            open.part = .other;
+            return true;
+        }
+        if (!bar and !ask) return false;
+        const tested = open.part == .@"test" and b.ops.items.len > open.test_at;
         switch (open.kind) {
-            .match => return self.armHeader(b, open, w),
+            .match => {
+                if (ask) return self.badBlock("match: an arm is `| :variant ? ...` or `| _ ...`");
+                try self.armHeader(b, open);
+            },
             .@"if" => {
-                if (!std.mem.eql(u8, w, "else")) return false;
-                if (open.part == .other) return self.badBlock("if: two `else`");
+                if (ask) return self.badBlock("if: it is written `flag if ... | ... end`");
+                if (open.part == .other) return self.badBlock("if: two `|`");
                 try open.jumps.append(self.a, b.ops.items.len);
                 try self.emit(.{ .jump = 0 });
                 b.ops.items[open.at].branch.to = @intCast(b.ops.items.len - open.at - 1);
                 open.part = .other;
-                return true;
             },
             .cond => {
-                const other = std.mem.eql(u8, w, "else");
-                if (std.mem.eql(u8, w, "=>")) {
-                    if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("cond: a case is `when test => ...`");
+                const form = "cond: an arm is `| test ? ...`";
+                if (ask) {
+                    if (!tested) return self.badBlock(form);
                     try open.branches.append(self.a, b.ops.items.len);
                     try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
                     open.part = .body;
-                } else if (other or std.mem.eql(u8, w, "when")) {
-                    if (open.part == .@"test") return self.badBlock("cond: a case is `when test => ...`");
-                    if (open.part == .other) return self.badBlock("cond: `else => ...` comes last");
-                    if (open.branches.items.len == 0) {
-                        if (other or b.ops.items.len != open.at + 1) return self.badBlock("cond: the first case, `when test => ...`, comes right after `cond`");
-                    } else {
-                        // the case before this one goes on at the end
+                    return true;
+                }
+                switch (open.part) {
+                    .@"test" => return self.badBlock(form),
+                    .other => return self.badBlock("cond: `| _` comes last"),
+                    .start => if (b.ops.items.len != open.at + 1) return self.badBlock("cond: `| test ? ...` comes right after `cond`"),
+                    else => {
+                        // the arm before this one goes on at the end
                         try open.jumps.append(self.a, b.ops.items.len);
                         try self.emit(.{ .jump = 0 });
                         const last = open.branches.getLast();
                         b.ops.items[last].branch.to = @intCast(b.ops.items.len - last - 1);
-                    }
-                    if (other) {
-                        if (!std.mem.eql(u8, try self.nextWordToken(), "=>")) return self.badBlock("cond: it is written `else => ...`");
-                        open.part = .other;
-                    } else {
-                        open.part = .@"test";
-                        open.test_at = b.ops.items.len;
-                    }
-                } else if (std.mem.eql(u8, w, "|")) {
-                    return self.badBlock("cond: a case starts with `when`");
-                } else return false;
-                return true;
+                    },
+                }
+                open.part = .@"test";
+                open.test_at = b.ops.items.len;
             },
             .@"while" => {
-                if (!std.mem.eql(u8, w, "=>")) return false;
-                if (open.part != .@"test" or b.ops.items.len == open.test_at) return self.badBlock("while: it is written `while test => ... end`");
+                if (!ask or !tested) return self.badBlock("while: it is written `while test ? ... end`");
                 try open.branches.append(self.a, b.ops.items.len);
                 try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
                 open.part = .body;
-                return true;
             },
-            .@"for" => return false,
+            .loop => {
+                const form = "loop: it is written `loop i 0 | test ? | step | body end`";
+                if (ask) {
+                    if (!tested) return self.badBlock(form);
+                    try open.branches.append(self.a, b.ops.items.len);
+                    try self.emit(.{ .branch = .{ .to = 0, .end = 0 } });
+                    open.part = .tested;
+                } else if (open.part == .tested and b.ops.items.len == open.branches.items[0] + 1) {
+                    open.part = .step;
+                    open.step_at = b.ops.items.len;
+                } else if (open.part == .step) {
+                    // the step runs after the body, so it is set aside until the `end`
+                    open.step_ops = try self.a.dupe(Op, b.ops.items[open.step_at..]);
+                    open.step_lines = try self.a.dupe(u32, b.lines.items[open.step_at..]);
+                    b.ops.shrinkRetainingCapacity(open.step_at);
+                    b.lines.shrinkRetainingCapacity(open.step_at);
+                    open.part = .body;
+                } else return self.badBlock(form);
+            },
+            .@"for" => return self.badBlock("for: it is written `0 10 for i => ... end`"),
         }
+        return true;
     }
 
-    /// An arm of a `match` starts `:variant =>` or `:variant name =>`; a keyword alone is a
-    /// value.
-    fn armHeader(self: *Vm, b: *Builder, m: *Block, w: []const u8) Error!bool {
-        const other = std.mem.eql(u8, w, "else");
-        if (!other and !(w.len > 1 and w[0] == ':')) return false;
-
+    /// What follows the `|` of a `match`: `:variant ?`, `:variant name ?` or `_`.
+    fn armHeader(self: *Vm, b: *Builder, m: *Block) Error!void {
+        const form = "match: an arm is `| :variant ? ...`, `| :variant name ? ...` or `| _ ...`";
         const lx = self.lex.?;
-        const pos = lx.pos;
-        const tok_start = lx.tok_start;
+        const w = try self.nextWordToken();
+        const other = std.mem.eql(u8, w, "_");
+        if (!other and !(w.len > 1 and w[0] == ':')) return self.badBlock(form);
         var name: ?[]const u8 = null;
         var name_at: usize = 0;
-        const header = header: {
-            var t = (try lx.next(self.a)) orelse break :header false;
-            if (t != .word) break :header false;
-            if (std.mem.eql(u8, t.word, "=>")) break :header true;
-            name = t.word;
-            name_at = lx.tok_start;
-            t = (try lx.next(self.a)) orelse break :header false;
-            break :header t == .word and std.mem.eql(u8, t.word, "=>");
-        };
-        if (!header) {
-            lx.pos = pos;
-            lx.tok_start = tok_start;
-            return false;
+        if (!other) {
+            const next = try self.nextWordToken();
+            if (!std.mem.eql(u8, next, "?")) {
+                name = next;
+                name_at = lx.tok_start;
+                if (!std.mem.eql(u8, try self.nextWordToken(), "?")) return self.badBlock(form);
+            }
         }
 
-        if (m.arms.items.len == 0 and m.other == null) {
+        if (m.part == .start) {
             if (b.ops.items.len != m.at + 1) return self.badBlock("match: the first arm comes right after `match`");
+            m.part = .body;
         } else {
             try m.jumps.append(self.a, b.ops.items.len);
             try self.emit(.{ .jump = 0 });
         }
         const at: u32 = @intCast(b.ops.items.len - m.at - 1);
         if (other) {
-            if (m.other != null) return self.badBlock("match: two `else` arms");
+            if (m.other != null) return self.badBlock("match: two `_` arms");
             m.other = at;
         } else {
             const variant = try self.intern(w[1..]);
@@ -1219,7 +1554,6 @@ pub const Vm = struct {
             errdefer lx.tok_start = name_at;
             try self.bindLocal(n, name_at);
         }
-        return true;
     }
 
     fn closeBlock(self: *Vm, b: *Builder) Error!void {
@@ -1227,14 +1561,14 @@ pub const Vm = struct {
         const ops = &b.ops;
         switch (open.kind) {
             .match => {
-                if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `:variant => ...`");
+                if (open.arms.items.len == 0 and open.other == null) return self.badBlock("match without an arm: `| :variant ? ...`");
                 open.table.?.* = .{ .arms = try open.arms.toOwnedSlice(self.a), .other = open.other, .end = @intCast(ops.items.len - open.at - 1) };
             },
             .cond => {
-                if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: a case is `when test => ...`");
+                if (open.part == .@"test" or open.branches.items.len == 0) return self.badBlock("cond: an arm is `| test ? ...`");
             },
             .@"while" => {
-                if (open.part == .@"test") return self.badBlock("while: it is written `while test => ... end`");
+                if (open.part == .@"test") return self.badBlock("while: it is written `while test ? ... end`");
                 try self.emit(.{ .back = @intCast(ops.items.len - open.at) });
                 const branch = open.branches.items[0];
                 ops.items[open.at].loop_top = .{ .branch = @intCast(branch - open.at - 1), .end = @intCast(ops.items.len - open.at - 1) };
@@ -1243,6 +1577,20 @@ pub const Vm = struct {
                 const next = open.at + 1;
                 try self.emit(.{ .for_back = .{ .slot = open.slot, .back = @intCast(ops.items.len + 1 - next) } });
                 ops.items[next].for_next.exit = @intCast(ops.items.len - next - 1);
+            },
+            .loop => {
+                if (open.part != .body) return self.badBlock("loop: it is written `loop i 0 | test ? | step | body end`");
+                // body, step, the new values into their names, and round again
+                try ops.appendSlice(self.a, open.step_ops);
+                try b.lines.appendSlice(self.a, open.step_lines);
+                var i = open.names.items.len;
+                while (i > 0) {
+                    i -= 1;
+                    try self.emit(.{ .local_set = open.names.items[i] });
+                }
+                try self.emit(.{ .back = @intCast(ops.items.len - open.at) });
+                const branch = open.branches.items[0];
+                ops.items[open.at].loop_top = .{ .branch = @intCast(branch - open.at - 1), .end = @intCast(ops.items.len - open.at - 1) };
             },
             .@"if" => {},
         }
@@ -1258,7 +1606,10 @@ pub const Vm = struct {
             code.* = .{ .ops = ops.items, .nslots = if (b.scope == self.top) 0 else @intCast(b.scope.names.items.len) };
             _ = self.builders.pop();
             // only read, so nothing of it runs
-            if (!self.dry and !jit.block(self, code)) try self.runCode(code);
+            if (self.dry) return;
+            try self.checkBrackets("end", code);
+            if (self.auto != null) auto.start(self);
+            if ((self.auto != null and auto.wanted(self, code)) or !jit.block(self, code)) try self.runCode(code) else if (self.auto != null) auto.ranBlock(self, code);
         }
     }
 
@@ -1334,9 +1685,48 @@ pub const Vm = struct {
         return std.mem.trimEnd(u8, aw.written(), " ");
     }
 
-    /// The inner loop. All call state lives in `self.frames`, so nothing here
-    /// recurses: calling a word pushes a frame, finishing one pops it.
+    /// Run the frames above `floor`.
     fn execute(self: *Vm, floor: usize) Error!void {
+        const outside = self.floor;
+        self.floor = floor;
+        defer self.floor = outside;
+        return self.loop(floor);
+    }
+
+    /// Go on with the native code a task had stopped in, or if it gives up with `code`.
+    noinline fn goOn(self: *Vm, code: *const Code) Error!void {
+        self.popFrame();
+        const f = self.running.?.fiber.?;
+        const ran = if (f.gear != null) gear.proceed(self) catch |e| return self.failure(f.word, null, e) else jit.proceed(self);
+        switch (ran) {
+            .done => {
+                try self.maybeCollect();
+                _ = try tasks_mod.interrupt(self);
+            },
+            .stopped => try tasks_mod.stopNative(self, code),
+            .no => try self.enter(code),
+        }
+    }
+
+    noinline fn timeUp(self: *Vm, f: *const Frame) Error!void {
+        // a call timed for `auto-zig`
+        if (f.ip == 1) auto.ended(self) else {
+            const ns: f64 = @floatFromInt(@as(i64, @truncate(prims.nowNs())) - f.b.n);
+            self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
+        }
+        self.popFrame();
+    }
+
+    /// Once round a loop: true if the task is to stop here.
+    noinline fn goneRound(self: *Vm) Error!bool {
+        if (self.auto != null) auto.look(self, null);
+        return self.running != null and try tasks_mod.interrupt(self);
+    }
+
+    /// The inner loop. What is seldom needed is kept out of it, in functions of its own:
+    /// it is sensitive to how much there is to keep in registers. All call state lives in `self.frames`, so nothing here
+    /// recurses: calling a word pushes a frame, finishing one pops it.
+    noinline fn loop(self: *Vm, floor: usize) align(64) Error!void {
         const frames = &self.frames;
         outer: while (frames.items.len > floor) {
             const f = &frames.items[frames.items.len - 1];
@@ -1419,7 +1809,7 @@ pub const Vm = struct {
                                 }
                                 f.ip = ip;
                                 try self.maybeCollect();
-                                if (self.running != null and try tasks_mod.interrupt(self)) continue :outer;
+                                if (self.rounds and try self.goneRound()) continue :outer;
                             },
                             .match => |m| ip += self.pickArm(m) catch |e| {
                                 f.ip = ip;
@@ -1430,11 +1820,8 @@ pub const Vm = struct {
                     self.popFrame();
                 },
                 // `time`: what it timed has come to its end
-                .timed => {
-                    const ns: f64 = @floatFromInt(@as(i64, @truncate(prims.nowNs())) - f.b.n);
-                    self.out.print("{d:.3} ms\n", .{ns / std.time.ns_per_ms}) catch return error.Failed;
-                    self.popFrame();
-                },
+                .timed => try self.timeUp(f),
+                .native => try self.goOn(f.a.code),
                 // `yield` or `sleep`: the task stops here, to be resumed (tasks.zig)
                 .pause => {
                     self.popFrame();
@@ -1468,7 +1855,7 @@ pub const Vm = struct {
         try self.execute(0);
     }
 
-    inline fn pushFrame(self: *Vm, f: Frame) Error!void {
+    pub inline fn pushFrame(self: *Vm, f: Frame) Error!void {
         if (self.frames.items.len == self.frames.capacity) return error.CallDepth;
         self.frames.appendAssumeCapacity(f);
     }
@@ -1482,7 +1869,8 @@ pub const Vm = struct {
         self.frames.items.len -= 1;
     }
 
-    fn callWord(self: *Vm, w: *Word) Error!void {
+    /// Never taken into `loop`, which it would slow down.
+    pub noinline fn callWord(self: *Vm, w: *Word) align(64) Error!void {
         if (coverage.enabled) w.hits.* += 1;
         switch (w.impl) {
             .undefined => {
@@ -1498,12 +1886,40 @@ pub const Vm = struct {
                 return error.Syntax;
             },
             .code => |c| {
-                // a debugger, coverage and tasks all need to see each op go by
-                if (self.native and !coverage.enabled and self.watch == null and self.running == null and jit.call(self, w)) return;
+                if (self.auto != null) return self.callCharged(w, c);
+                if (w.gear) |g| switch (try gear.run(self, w, g)) {
+                    .done => return,
+                    .stopped => return tasks_mod.stopNative(self, c),
+                    .no => {},
+                };
+                // a debugger and coverage need to see each op go by
+                if (self.native and !coverage.enabled and self.watch == null) switch (jit.call(self, w)) {
+                    .done => return,
+                    .stopped => return tasks_mod.stopNative(self, c),
+                    .no => {},
+                };
+                if (w.lazy) |x| if (lazies.other(self, x, c)) |o| return self.callWord(o);
                 try self.enter(c);
             },
             .closure => |c| try self.callClosure(c),
         }
+    }
+
+    /// `callWord` while busy words are looked for: the same, with the time it takes noted.
+    noinline fn callCharged(self: *Vm, w: *Word, c: *const Code) Error!void {
+        auto.before(self, w);
+        if (w.gear) |g| if (auto.side(self, w) == .any) switch (try gear.run(self, w, g)) {
+            .done => return auto.look(self, null),
+            .stopped => return tasks_mod.stopNative(self, c),
+            .no => {},
+        };
+        if (self.native and !coverage.enabled and self.watch == null) switch (jit.call(self, w)) {
+            .done => return auto.look(self, w),
+            .stopped => return tasks_mod.stopNative(self, c),
+            .no => {},
+        };
+        if (w.lazy) |x| if (lazies.other(self, x, c)) |o| return self.callWord(o);
+        try self.enter(c);
     }
 
     /// Schedule a closure: its frame runs next, before the caller resumes.
@@ -1704,7 +2120,16 @@ pub const Vm = struct {
     }
 
     pub fn emit(self: *Vm, op: Op) Error!void {
-        if (self.builders.items.len == 0) return if (self.dry) self.readTop(op) else self.run(&.{op});
+        if (self.builders.items.len == 0) {
+            if (self.dry) return self.readTop(op);
+            if (op == .call) if (self.marks.getLastOrNull()) |mark| if (self.mayTakeBelow(op.call, self.stack.items.len -| mark)) {
+                try self.checkBrackets(op.call.name, &.{ .ops = &.{op}, .nslots = 0 });
+            };
+            try self.run(&.{op});
+            // where that could not be seen before it ran
+            if (self.marks.getLastOrNull()) |mark| if (self.stack.items.len < mark) return error.StackUnderflow;
+            return;
+        }
         const b = &self.builders.items[self.builders.items.len - 1];
         try b.ops.append(self.a, op);
         try b.lines.append(self.a, self.line());
@@ -1741,11 +2166,13 @@ pub const Vm = struct {
     }
 
     fn feed(self: *Vm, tok: Token) Error!void {
-        if (self.data.open.items.len != 0) return data_lists.feed(self, tok);
-        switch (tok) {
+        if (self.data.open.items.len != 0) {
+            try data_lists.feed(self, tok);
+        } else switch (tok) {
             .string => |s| try self.emit(.{ .push = .{ .str = s } }),
-            .word => |w| try self.feedWord(w),
+            .word => |w| return self.feedWord(w),
         }
+        try self.settle();
     }
 
     pub fn nextWordToken(self: *Vm) Error![]const u8 {
@@ -1761,10 +2188,17 @@ pub const Vm = struct {
     /// now, while compiling, instead of being compiled as a call. Then come
     /// locals, ordinary words, and numbers.
     fn feedWord(self: *Vm, w: []const u8) Error!void {
+        try self.readWord(w);
+        try self.settle();
+    }
+
+    fn readWord(self: *Vm, w: []const u8) Error!void {
         self.err_token = w;
         if (try self.blockWord(w)) return;
         if (try self.fieldWord(w)) return;
         // `#note{` opens a struct
+        if (std.mem.eql(u8, w, "#sorted-map{")) return self.openBrace(.sorted_map);
+        if (std.mem.eql(u8, w, "#sorted-set{")) return self.openBrace(.sorted_set);
         // `#u8[` opens an array, `*u8[` a buffer
         if (w.len > 2 and (w[0] == '#' or w[0] == '*') and w[w.len - 1] == '[') {
             const elem = arrays.elementKind(w[1 .. w.len - 1]) orelse return error.UnknownWord;
@@ -1938,17 +2372,31 @@ pub const Vm = struct {
         try self.emit(.@"try");
     }
 
-    /// `]` closes a vector; `}` a map or a struct
-    pub fn closeBrace(self: *Vm, comptime curly: bool) Error!void {
+    /// Is a list the innermost thing open? Then `)` closes it, and not a quotation.
+    pub fn inList(self: *Vm) bool {
+        const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
+        return self.braces.items.len > floor and self.braces.getLast() == .list;
+    }
+
+    /// `]` closes a vector or array, `)` a list, `}` a map, a set or a struct
+    pub fn closeBrace(self: *Vm, comptime closer: u8) Error!void {
         // a body cannot close a bracket opened outside it
         const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
         if (self.braces.items.len <= floor) return error.Syntax;
         const b = self.braces.pop().?;
-        if ((b == .vec or b == .array or b == .buffer) == curly) return error.Syntax;
+        const closes: u8 = switch (b) {
+            .vec, .array, .buffer => ']',
+            .list => ')',
+            .map, .set, .sorted_map, .sorted_set, .record => '}',
+        };
+        if (closes != closer) return error.Syntax;
         const name = switch (b) {
             .vec => "mark>vec",
             .map => "mark>map",
             .set => "mark>set",
+            .list => "mark>list",
+            .sorted_map => "mark>sorted-map",
+            .sorted_set => "mark>sorted-set",
             inline .array, .buffer => |elem, tag| name: {
                 try self.emit(.{ .push = .{ .kw = try self.intern(@tagName(elem)) } });
                 break :name "mark>" ++ @tagName(tag);
@@ -1995,7 +2443,7 @@ pub const Vm = struct {
         var b = self.builders.pop().?;
         // a bracket opened in a body is closed in it
         if (self.braces.items.len != b.braces) return error.Syntax;
-        if (b.blocks.items.len != 0) return self.badBlock("a block without its `end`");
+        if (b.blocks.getLastOrNull()) |open| return self.badBlock(if (open.given) |g| g.form() else "a block without its `end`");
         // a jump onto a jump goes straight on, so a call before it is seen to be the last
         var i = b.ops.items.len;
         while (i > 0) {
@@ -2123,7 +2571,7 @@ pub const Vm = struct {
     /// Words that end the search for the `=>` after a quotation's names: the quotation ends
     /// or nests, a comment starts, or a block does, whose `=>` is its own.
     fn isHeaderStop(w: []const u8) bool {
-        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for", ";", ":" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
+        for ([_][]const u8{ "(", "\\", ")", "'(", "'[", "if", "cond", "match", "while", "for", "+for", "loop", ";", ":" }) |stop| if (std.mem.eql(u8, w, stop)) return true;
         return false;
     }
 
@@ -2182,6 +2630,7 @@ pub const Vm = struct {
             try body.lines.insert(self.a, 0, if (body.lines.items.len > 0) body.lines.items[0] else self.line());
         }
         const code = try self.finishBody();
+        try self.checkBrackets("'( )", code);
         // the code is a constant; the values are those of the moment it is made
         const cl = try self.a.create(Closure);
         cl.* = .{ .code = code, .curried = &.{} };
@@ -2221,7 +2670,7 @@ pub const Vm = struct {
                 self.def_sig = kept;
             },
             .comment => |c| if (c.meant and c.word.len > 0)
-                try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` is no type{s}, so {s} is only a comment", .{ c.word, if (std.mem.eql(u8, c.word, "ratio")) " (say r64 or r128)" else "", d.text })),
+                try self.warn(d.offset, try std.fmt.allocPrint(self.a, "`{s}` is no type{s}, so {s} is only a comment", .{ c.word, if (std.mem.eql(u8, c.word, "ratio")) " (say r32, r64 or r128)" else "", d.text })),
         };
         try self.defHeader();
     }
@@ -2239,7 +2688,7 @@ pub const Vm = struct {
             if (i >= src.len or src[i] != '\\') break;
             i = std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
         }
-        if (i + 1 >= src.len or src[i] != '(' or !std.ascii.isWhitespace(src[i + 1])) return null;
+        if (i + 1 >= src.len or src[i] != '(' or !Lexer.isComment(src, i + 1)) return null;
         const end = Lexer.commentEnd(src, i + 1) orelse return null;
         var d: Declared = .{ .offset = i, .text = src[i .. end + 1], .in = 0, .out = 0 };
         var after = false;
@@ -2265,7 +2714,7 @@ pub const Vm = struct {
         while (true) {
             const at = lx.pos;
             const t = (try lx.next(self.a)) orelse break;
-            if (t == .word and std.mem.eql(u8, t.word, "(")) {
+            if (t == .word and std.mem.eql(u8, t.word, "(") and Lexer.isComment(lx.src, lx.pos)) {
                 lx.skipComment();
             } else if (t == .word and std.mem.eql(u8, t.word, "\\")) {
                 lx.skipLine();
@@ -2311,6 +2760,34 @@ pub const Vm = struct {
         if (self.def_old.new) _ = self.def_old.vocab.words.remove(word.name);
     }
 
+    /// Could `w` take more than `room` values? Where what it takes is not written down,
+    /// only with few there: what still reaches too far is seen when it runs.
+    fn mayTakeBelow(self: *Vm, w: *const Word, room: usize) bool {
+        if (types.arity(self, w)) |n| return n.in > room;
+        return room < 10;
+    }
+
+    /// Refuse code outside a definition, or a quotation, in which a word between brackets
+    /// takes what stands before them (types.zig). `name` is what the error calls it.
+    fn checkBrackets(self: *Vm, name: []const u8, code: *const Code) Error!void {
+        // a quotation runs somewhere else, so what is open here is not around it
+        const mark = if (code.quote) null else self.marks.getLastOrNull();
+        // more than any word takes is as good as all of them
+        const room: ?usize = if (mark) |m| @min(self.stack.items.len -| m, 64) else null;
+        if (room == null) for (code.ops) |op| {
+            if (op == .call and std.mem.eql(u8, op.call.name, "mark")) break;
+        } else return;
+        if (types.countsRight(self, code, room)) return;
+        // most of it is small: no pages asked for each word
+        var small = std.heap.stackFallback(16 << 10, std.heap.page_allocator);
+        var arena: std.heap.ArenaAllocator = .init(small.get());
+        defer arena.deinit();
+        const why = try types.takesBelow(self, arena.allocator(), code, room) orelse return;
+        self.err_token = name;
+        self.type_note = try self.a.dupe(u8, why);
+        return error.TypeMismatch;
+    }
+
     /// Refuse a definition that can never work (types.zig).
     fn checkTypes(self: *Vm, word: *Word) Error!void {
         var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
@@ -2349,7 +2826,7 @@ pub fn writeValue(w: *Io.Writer, v: Value, repr: bool) Io.Writer.Error!void {
     return writeValueDepth(w, v, repr, 0);
 }
 
-fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Error!void {
+pub fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Error!void {
     if (depth > 6) return w.writeAll("...");
     switch (v) {
         .int => |i| try w.print("{d}", .{i}),
@@ -2409,6 +2886,27 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeAll("#{");
             var first = true;
             try writeSet(w, s.root, depth, &first);
+            try w.writeByte('}');
+        },
+        .list => |l| {
+            try w.writeByte('(');
+            for (0..l.len) |i| {
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, l.get(i), true, depth + 1);
+            }
+            try w.writeByte(')');
+        },
+        .lazy => |s| try lazies.write(w, s, depth),
+        .sorted_map, .sorted_set => |t| {
+            try w.writeAll(if (v == .sorted_map) "#sorted-map{" else "#sorted-set{");
+            for (0..t.count()) |i| {
+                const e = t.nth(i);
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, e.key, true, depth + 1);
+                if (v != .sorted_map) continue;
+                try w.writeByte(' ');
+                try writeValueDepth(w, e.value, true, depth + 1);
+            }
             try w.writeByte('}');
         },
         .@"error" => |n| try w.print("error.{s}", .{n}),

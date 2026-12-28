@@ -10,6 +10,9 @@ const threads = @import("threads.zig");
 const sets = @import("sets.zig");
 const arrays = @import("arrays.zig");
 const collections = @import("collections.zig");
+const words_at = @import("words_at.zig");
+const sorted = @import("sorted.zig");
+const lazy = @import("lazy.zig");
 const tasks = @import("tasks.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
@@ -55,6 +58,7 @@ const table = [_]Entry{
     .{ "curry", curry },
     // strings
     .{ "length", length },
+    .{ "top-index", topIndex },
     .{ "substr", substr },
     .{ ">str", toStr },
     .{ "str>int", strToInt },
@@ -150,8 +154,12 @@ const immediates = [_]Entry{
     .{ "cond", condP },
     .{ "while", whileP },
     .{ "for", forP },
+    .{ "loop", loopP },
+    .{ "if'", givenIfP },
+    .{ "when'", givenWhenP },
+    .{ "while'", givenWhileP },
     .{ "+for", stepForP },
-    .{ "(", commentP },
+    .{ "(", parenP },
     .{ "\\", lineCommentP },
     .{ ":", colonP },
     .{ ";", semicolonP },
@@ -175,7 +183,7 @@ fn openVec(vm: *Vm) Error!void {
     try vm.openBrace(.vec);
 }
 fn closeVec(vm: *Vm) Error!void {
-    try vm.closeBrace(false);
+    try vm.closeBrace(']');
 }
 fn openMap(vm: *Vm) Error!void {
     try vm.openBrace(.map);
@@ -184,7 +192,7 @@ fn openSet(vm: *Vm) Error!void {
     try vm.openBrace(.set);
 }
 fn closeCurly(vm: *Vm) Error!void {
-    try vm.closeBrace(true);
+    try vm.closeBrace('}');
 }
 /// the `:Name` after `struct` or `union`, without its colon
 fn typeWritten(vm: *Vm) Error![]const u8 {
@@ -193,12 +201,17 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
         vm.err_token = "a type of your own has a capital, as in struct Note";
         return error.Syntax;
     }
-    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer" }) |taken| {
+    for ([_][]const u8{ "Vec", "Map", "Set", "Quot", "Box", "Array", "Buffer", "Stack", "Queue", "List", "SortedMap", "SortedSet", "LazySeq" }) |taken| {
         if (std.mem.eql(u8, taken, written)) return error.Syntax;
     }
     return vm.a.dupe(u8, written);
 }
-fn kindWritten(written: []const u8) ?vm_mod.records.FieldKind {
+/// `Stack` and `Queue` are other names for `Vec`
+fn isVecAlias(name: []const u8) bool {
+    return std.mem.eql(u8, name, "Stack") or std.mem.eql(u8, name, "Queue");
+}
+fn kindWritten(name: []const u8) ?vm_mod.records.FieldKind {
+    const written = if (isVecAlias(name)) "Vec" else name;
     return for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k != .none and k != .record and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;
     } else null;
@@ -261,7 +274,7 @@ fn kindLike(vm: *Vm, word: []const u8) ?[]const u8 {
         } else return "a number's size, as in i64, u8 or f32";
     }
     // what the two sizes of ratio were called
-    if (std.mem.eql(u8, word, "ratio")) return "r64 or r128";
+    if (std.mem.eql(u8, word, "ratio")) return "r32, r64 or r128";
     const low = std.ascii.lowerString(&buf, word);
     for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k == .none or k == .record) continue;
@@ -431,6 +444,18 @@ fn condP(vm: *Vm) Error!void {
 fn whileP(vm: *Vm) Error!void {
     try vm.openWhile();
 }
+fn loopP(vm: *Vm) Error!void {
+    try vm.openLoop();
+}
+fn givenIfP(vm: *Vm) Error!void {
+    try vm.openGiven(.@"if");
+}
+fn givenWhenP(vm: *Vm) Error!void {
+    try vm.openGiven(.when);
+}
+fn givenWhileP(vm: *Vm) Error!void {
+    try vm.openGiven(.@"while");
+}
 fn forP(vm: *Vm) Error!void {
     try vm.openFor(false);
 }
@@ -442,8 +467,11 @@ fn tryP(vm: *Vm) Error!void {
     try vm.compileTry();
 }
 
-fn commentP(vm: *Vm) Error!void {
-    (vm.lex orelse return error.Syntax).skipComment();
+/// `( a -- b )` is a comment, anything without a `--` a list
+fn parenP(vm: *Vm) Error!void {
+    const lx = vm.lex orelse return error.Syntax;
+    if (!@import("lexer.zig").Lexer.isComment(lx.src, lx.pos)) return vm.openBrace(.list);
+    lx.skipComment();
 }
 fn lineCommentP(vm: *Vm) Error!void {
     (vm.lex orelse return error.Syntax).skipLine();
@@ -461,6 +489,7 @@ fn openQuoteP(vm: *Vm) Error!void {
     try vm.openQuote();
 }
 fn closeQuoteP(vm: *Vm) Error!void {
+    if (vm.inList()) return vm.closeBrace(')');
     try vm.endQuote();
 }
 fn openDataP(vm: *Vm) Error!void {
@@ -515,9 +544,16 @@ pub fn register(vm: *Vm) !void {
     for (sets.words) |e| try vm.defPrim(e[0], e[1]);
     for (arrays.words) |e| try vm.defPrim(e[0], e[1]);
     for (collections.words) |e| try vm.defPrim(e[0], e[1]);
+    for (words_at.words) |e| try vm.defPrim(e[0], e[1]);
+    for (sorted.words) |e| try vm.defPrim(e[0], e[1]);
+    for (lazy.words ++ lazy.own) |e| try vm.defPrim(e[0], e[1]);
+    for (lazy.own) |e| vm.kernel.words.get(e[0]).?.private = true;
     const ffi = @import("ffi.zig");
     for (ffi.words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("auto.zig").words) |e| try vm.defPrim(e[0], e[1]);
     for (@import("native.zig").words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("gear.zig").words) |e| try vm.defPrim(e[0], e[1]);
+    for (@import("gear.zig").immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (ffi.immediates) |e| try vm.defImmediate(e[0], e[1]);
     for (debug.words) |e| try vm.defPrim(e[0], e[1]);
     for (debug.immediates) |e| try vm.defImmediate(e[0], e[1]);
@@ -561,7 +597,7 @@ const rational = vm_mod.rational;
 const debug = @import("debug.zig");
 
 /// An int or a fraction as a fraction; anything else is a type error.
-fn frac(v: Value) Error!rational.Frac {
+pub fn frac(v: Value) Error!rational.Frac {
     return switch (v) {
         .int => |i| .{ .num = i, .den = 1 },
         .rat => |r| .{ .num = r.num, .den = r.den },
@@ -682,7 +718,7 @@ const valuesEqual = vm_mod.valuesEqual;
 fn eq(vm: *Vm) Error!void {
     const b = try vm.pop();
     const a = try vm.pop();
-    try vm.push(.{ .boolean = valuesEqual(a, b) });
+    try vm.push(.{ .boolean = try lazy.same(vm, a, b) });
 }
 /// The order `<` and `sort` use: numbers by value, strings and keywords
 /// alphabetically (two of the same kind only).
@@ -711,6 +747,12 @@ fn lessThan(a: Value, b: Value) Error!bool {
         return x < y;
     }
     return rational.less(try frac(a), try frac(b));
+}
+/// where `a` stands to `b` in that order
+pub fn order(a: Value, b: Value) Error!std.math.Order {
+    if (a == .int and b == .int) return std.math.order(a.int, b.int);
+    if (try lessThan(a, b)) return .lt;
+    return if (try lessThan(b, a)) .gt else .eq;
 }
 /// ( a b -- ? )
 fn lt(vm: *Vm) Error!void {
@@ -816,15 +858,27 @@ fn curry(vm: *Vm) Error!void {
 // --------------------------------------------------------------- strings --
 
 /// ( seq -- n )  string, vector, map or set
-fn length(vm: *Vm) Error!void {
+pub fn length(vm: *Vm) Error!void {
     const n: usize = switch (try vm.pop()) {
         .str => |s| s.len,
         .vec => |v| v.len,
         .map, .set => |m| m.count,
+        .list => |l| l.len,
+        .lazy => |s| try lazy.len(vm, s),
+        .sorted_map, .sorted_set => |t| t.count(),
         inline .array, .buffer => |x| x.len,
         else => return error.TypeMismatch,
     };
     try vm.push(.{ .int = @intCast(n) });
+}
+/// ( coll -- i )  where the item `pop` would take is; -1 if there is none
+fn topIndex(vm: *Vm) Error!void {
+    if (vm.stack.getLastOrNull()) |top| if ((top == .list and top.list.len > 0) or top == .lazy) {
+        _ = try vm.pop();
+        return vm.push(.{ .int = 0 });
+    };
+    try length(vm);
+    try vm.push(.{ .int = try vm.popInt() - 1 });
 }
 /// ( s start len -- sub )
 fn substr(vm: *Vm) Error!void {
@@ -838,9 +892,9 @@ fn substr(vm: *Vm) Error!void {
     try vm.push(.{ .str = s[lo .. lo + cnt] });
 }
 fn toStr(vm: *Vm) Error!void {
-    var aw: std.Io.Writer.Allocating = .init(vm.a);
-    try vm_mod.writeValue(&aw.writer, try vm.pop(), false);
-    try vm.push(.{ .str = aw.written() });
+    const v = try vm.pop();
+    try lazy.show(vm, v);
+    try vm.push(.{ .str = try @import("strings.zig").of(vm, v) });
 }
 fn strToInt(vm: *Vm) Error!void {
     const s = try vm.popStr();
@@ -925,11 +979,15 @@ fn loadP(vm: *Vm) Error!void {
 // ---------------------------------------------------------------- output --
 
 fn dot(vm: *Vm) Error!void {
-    try vm_mod.writeValue(vm.out, try vm.pop(), false);
+    const v = try vm.pop();
+    try lazy.show(vm, v);
+    try vm_mod.writeValue(vm.out, v, false);
     try vm.out.writeByte(' ');
 }
 fn print(vm: *Vm) Error!void {
-    try vm_mod.writeValue(vm.out, try vm.pop(), false);
+    const v = try vm.pop();
+    try lazy.show(vm, v);
+    try vm_mod.writeValue(vm.out, v, false);
 }
 fn cr(vm: *Vm) Error!void {
     try vm.out.writeByte('\n');
@@ -960,6 +1018,8 @@ pub fn vecValue(vm: *Vm, v: Vec) Error!Value {
 pub fn popVec(vm: *Vm) Error!*const Vec {
     return switch (try vm.pop()) {
         .vec => |v| v,
+        .list => |l| sorted.vecOf(vm, l),
+        .lazy => |s| lazy.vecOf(vm, s),
         else => error.TypeMismatch,
     };
 }
@@ -989,10 +1049,12 @@ fn markVec(vm: *Vm) Error!void {
 /// ( seq i -- x )  an item of a vector, array or buffer
 /// ( seq n -- seq' )  without the first n of a vector or array, sharing the storage
 fn skipP(vm: *Vm) Error!void {
+    if (lazy.below(vm, 1)) return lazy.skips(vm);
     const n = try vm.popInt();
     const from: usize = if (n < 0) 0 else @intCast(n);
     switch (try vm.pop()) {
         .vec => |v| try vm.push(try vecValue(vm, try v.skip(vm.a, from))),
+        .list => |l| try vm.push(try sorted.listValue(vm, try l.skip(vm.a, from))),
         .array => |x| {
             const rest = try vm.a.create(arrays.Array);
             const gone = @min(from, x.len);
@@ -1003,8 +1065,21 @@ fn skipP(vm: *Vm) Error!void {
     }
 }
 /// ( vec x -- vec' )
-/// ( vec -- vec' x )
+/// ( vec -- vec' x )  the last of a vector, the first of a list
 fn popLast(vm: *Vm) Error!void {
+    if (vm.stack.getLastOrNull()) |top| if (top == .list) {
+        const l = top.list;
+        if (l.len == 0) return error.OutOfRange;
+        _ = try vm.pop();
+        try vm.push(try sorted.listValue(vm, try l.skip(vm.a, 1)));
+        return vm.push(l.get(0));
+    };
+    if (vm.stack.getLastOrNull()) |top| if (top == .lazy) {
+        const e = try lazy.at(vm, top.lazy) orelse return error.OutOfRange;
+        _ = try vm.pop();
+        try vm.push(.{ .lazy = e.next });
+        return vm.push(e.first);
+    };
     const v = try popVec(vm);
     if (v.len == 0) return error.OutOfRange;
     const x = v.get(v.len - 1);
@@ -1024,6 +1099,11 @@ fn assoc(vm: *Vm) Error!void {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             try vm.push(try mapValue(vm, try m.put(vm.a, key, x)));
         },
+        .list => |l| {
+            if (key != .int) return error.TypeMismatch;
+            try vm.push(try sorted.listValue(vm, try l.set(vm.a, try index(key.int, l.len), x)));
+        },
+        .sorted_map => |t| try vm.push(try sorted.mapValue(vm, try sorted.put(vm, t.*, key, x))),
         .array => |a| {
             if (key != .int) return error.TypeMismatch;
             const i = try index(key.int, a.len);
@@ -1168,7 +1248,7 @@ fn markOne(vm: *Vm) Error!void {
         return error.Failed;
     }
 }
-fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
+pub fn recordValue(vm: *Vm, t: *const vm_mod.records.Type, items: []const Value) Error!Value {
     const r = try vm.a.create(vm_mod.records.Record);
     r.* = .{ .type = t, .values = items };
     return .{ .record = r };
@@ -1197,11 +1277,23 @@ fn memP(vm: *Vm) Error!void {
 fn atOr(vm: *Vm) Error!void {
     const default = try vm.pop();
     const k = try popKey(vm);
-    try vm.push((try popMap(vm)).get(k) orelse default);
+    try vm.push(switch (try vm.pop()) {
+        .map => |m| m.get(k),
+        .sorted_map => |t| try sorted.find(t, k),
+        else => return error.TypeMismatch,
+    } orelse default);
 }
 /// ( map key -- map' )
 /// one side of every entry, as a vector
 fn side(vm: *Vm, comptime field: enum { key, value }) Error!void {
+    if (vm.stack.getLastOrNull()) |top| if (top == .sorted_map) {
+        _ = try vm.pop();
+        const es = (try sorted.pairs(vm, top)).?;
+        defer vm.a.free(es);
+        const all = try vm.a.alloc(Value, es.len);
+        for (all, es) |*x, e| x.* = if (field == .key) e.key else e.value;
+        return vm.push(try vecValue(vm, try Vec.fromSlice(vm.a, all)));
+    };
     const m = try popMap(vm);
     const entries = try vm.a.alloc(Map.Entry, m.count);
     m.copyTo(entries);
@@ -1370,7 +1462,7 @@ fn strLoose(vm: *Vm) Error!void {
     }
     try vm.push(.{ .str = out[0..n] });
 }
-/// ( x -- kw )  :i64 :r128 :f64 :bool :str :Quot :Vec :Set :Box :Array :Buffer :Map :kw :word :nil, or a struct's name
+/// ( x -- kw )  :i64 :r128 :f64 :bool :str :Quot :Vec :Set :List :SortedMap :SortedSet :LazySeq :Box :Array :Buffer :Map :kw :word :nil, or a struct's name
 fn typeOf(vm: *Vm) Error!void {
     const v = try vm.pop();
     try vm.push(.{ .kw = try vm.intern(typeOfName(v)) });
@@ -1448,11 +1540,10 @@ fn sleep(vm: *Vm) Error!void {
     // in a task, only the task waits
     if (try tasks.sleep(vm, @as(i128, ms) * std.time.ns_per_ms)) return;
     try vm.out.flush();
-    var ts: std.c.timespec = .{
-        .sec = @intCast(@divTrunc(ms, 1000)),
-        .nsec = @intCast(@rem(ms, 1000) * std.time.ns_per_ms),
-    };
-    _ = std.c.nanosleep(&ts, null);
+    const until = nowNs() + @as(i128, ms) * std.time.ns_per_ms;
+    try vm.idle(until);
+    waitNs(until);
+    if (vm.auto != null) @import("auto.zig").start(vm);
 }
 
 threadlocal var clock_origin: i128 = 0;
@@ -1492,7 +1583,9 @@ fn sleepUntil(vm: *Vm) Error!void {
     const at_ns = clock_origin + @as(i128, ms) * std.time.ns_per_ms;
     if (try tasks.sleepUntil(vm, at_ns)) return;
     try vm.out.flush();
+    try vm.idle(at_ns);
     waitNs(at_ns);
+    if (vm.auto != null) @import("auto.zig").start(vm);
 }
 /// ( quot -- )  a new task
 fn spawnP(vm: *Vm) Error!void {

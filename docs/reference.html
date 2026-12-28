@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-26 09:36</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 11:39</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -65,18 +65,20 @@ it.</p>
 <tr class="odd">
 <td><code>42</code> <code>-7</code></td>
 <td><code>:i64</code></td>
-<td>whole number</td>
+<td>whole number; also <code>i8</code> <code>i16</code>
+<code>i32</code>, <code>u4</code> <code>u7</code> <code>u8</code>
+<code>u16</code> <code>u32</code> <code>u64</code></td>
 </tr>
 <tr class="even">
 <td><code>1/4</code></td>
 <td><code>:r128</code></td>
-<td>exact fraction</td>
+<td>exact fraction; also <code>r32</code> <code>r64</code></td>
 </tr>
 <tr class="odd">
 <td><code>0.5</code></td>
 <td><code>:f64</code></td>
-<td>decimal; arithmetic with one gives one, <code>exact</code> makes a
-fraction</td>
+<td>decimal; also <code>f32</code>. Arithmetic with one gives one,
+<code>exact</code> makes a fraction</td>
 </tr>
 <tr class="even">
 <td><code>true</code> <code>false</code></td>
@@ -109,9 +111,30 @@ fraction</td>
 <td>each value once, in no order</td>
 </tr>
 <tr class="even">
+<td><code>( 1 2 3 )</code></td>
+<td><code>:List</code></td>
+<td>list, added to at the front</td>
+</tr>
+<tr class="odd">
+<td><code>'( ... ) lazy-seq</code></td>
+<td><code>:LazySeq</code></td>
+<td>lazy sequence, whose items are worked out when asked for</td>
+</tr>
+<tr class="even">
+<td><code>#sorted-map{ 4 :b 0 :a }</code></td>
+<td><code>:SortedMap</code></td>
+<td>a map in the order of its keys</td>
+</tr>
+<tr class="odd">
+<td><code>#sorted-set{ 3 1 2 }</code></td>
+<td><code>:SortedSet</code></td>
+<td>a set in order</td>
+</tr>
+<tr class="even">
 <td><code>#u8[ 144 60 100 ]</code></td>
 <td><code>:Array</code></td>
-<td>sized numbers, packed</td>
+<td>sized numbers, packed: <code>u8</code>, any other whole or decimal
+type, or <code>r32</code></td>
 </tr>
 <tr class="odd">
 <td><code>*u8[ 0 0 ]</code></td>
@@ -124,26 +147,91 @@ fraction</td>
 <td>quotation</td>
 </tr>
 <tr class="odd">
+<td><code>0 &lt;box&gt;</code></td>
+<td><code>:Box</code></td>
+<td>holds a value that can be replaced</td>
+</tr>
+<tr class="even">
+<td><code>#Note{ 60 1/4 }</code></td>
+<td><code>:Note</code></td>
+<td>a struct of your own</td>
+</tr>
+<tr class="odd">
+<td><code>2 Shape.circle</code></td>
+<td><code>:Shape</code></td>
+<td>a tagged union of your own</td>
+</tr>
+<tr class="even">
 <td><code>error.name</code></td>
 <td><code>:error</code></td>
 <td>an error</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>ok</code></td>
 <td><code>:ok</code></td>
 <td>done, with nothing to give</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>nil</code></td>
 <td><code>:nil</code></td>
 <td>no value</td>
 </tr>
 </tbody>
 </table>
+<p>The type is what <code>type-of</code> gives. A number by itself
+always has the largest: <code>i64</code>, <code>r128</code> or
+<code>f64</code>. The other number types say what a struct field or an
+array holds, and <code>is</code> asks whether a number fits one:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>i8</code> <code>i16</code> <code>i32</code>
+<code>i64</code></td>
+<td>a whole number of so many bits</td>
+</tr>
+<tr class="even">
+<td><code>u4</code> <code>u7</code> <code>u8</code> <code>u16</code>
+<code>u32</code> <code>u64</code></td>
+<td>one that is not negative; <code>u7</code> is 0 to 127, as in MIDI. A
+<code>u64</code> too goes only to the largest <code>i64</code></td>
+</tr>
+<tr class="odd">
+<td><code>r32</code></td>
+<td>a fraction whose numerator is -32768 to 32767 and whose denominator
+is at most 32767: enough for note lengths</td>
+</tr>
+<tr class="even">
+<td><code>r64</code></td>
+<td>a fraction whose numerator and denominator have 32 bits each</td>
+</tr>
+<tr class="odd">
+<td><code>r128</code></td>
+<td>a fraction whose numerator and denominator have 64 bits each</td>
+</tr>
+<tr class="even">
+<td><code>f32</code> <code>f64</code></td>
+<td>a decimal of so many bits</td>
+</tr>
+<tr class="odd">
+<td><code>num</code></td>
+<td>any of these</td>
+</tr>
+</tbody>
+</table>
+<pre><code>1/4 is r32 .  300 is u8 .              \ true false</code></pre>
+<p><code>r32</code> is the one fraction an array can hold.
+<code>any</code> is any value at all.</p>
 <p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
 <code>[ 1 2 + ]</code> is <code>[3]</code>. <code>'[ 1 :a "x" ]</code>
 is data, read and not run. Comments are <code>\</code> to the end of the
-line, and <code>( a b -- c )</code>.</p>
+line, and <code>( a b -- c )</code>: it is the <code>--</code> that
+makes it a comment, and without one it is a list.</p>
 <p>Values never change. <code>add</code>, <code>assoc</code>,
 <code>remove</code> and <code>pop</code> give a new vector or map that
 shares most of the old one. The exception is a box:
@@ -195,13 +283,135 @@ Like vectors and maps it never changes: each word gives a new one.</p>
 <p><code>map</code>, <code>filter</code> and <code>each</code> take
 vectors, so go through <code>members</code>:
 <code>s members sort '. each</code>.</p>
+<h3 id="sorted-maps-and-sets">Sorted maps and sets</h3>
+<p><code>#sorted-map{ ... }</code> and <code>#sorted-set{ ... }</code>
+keep their keys in the order of <code>&lt;</code>, and are shown and
+walked in it. All the words for maps and sets work on them, and these
+besides:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>from ( c key -- c' )</code></td>
+<td>what is at key or later</td>
+</tr>
+<tr class="even">
+<td><code>after ( c key -- c' )</code></td>
+<td>what is later than key</td>
+</tr>
+<tr class="odd">
+<td><code>until ( c key -- c' )</code></td>
+<td>what is before key</td>
+</tr>
+<tr class="even">
+<td><code>lowest</code>, <code>highest ( c -- key )</code></td>
+<td>the key at either end; an error if it is empty</td>
+</tr>
+<tr class="odd">
+<td><code>&gt;sorted-map</code>, <code>&gt;sorted-set</code></td>
+<td>from a map, and from a vector or set</td>
+</tr>
+</tbody>
+</table>
+<pre><code>#sorted-map{ 4 :d 0 :a 2 :b } to events
+events 1 from 4 until .                \ #sorted-map{2 :b}
+events 2 after lowest .                \ 4</code></pre>
+<p>None of them looks at every key, so they are quick in a large map.
+The keys are numbers, strings, keywords or vectors, and those of one map
+all of one kind, as others are in no order. Looking something up is
+about as quick as in a plain map.</p>
+<h3 id="lists">Lists</h3>
+<p>A list, <code>( 1 2 3 )</code>, is for adding at the front, which
+copies nothing: <code>add</code> and <code>push</code> put an item
+there, and <code>pop</code> and <code>peek</code> take from there. A
+vector does the same at its end, so a list is only needed when the last
+one added has to come first. The words for vectors read a list too;
+<code>get</code> is nearly as quick. <code>map</code>,
+<code>filter</code>, <code>sort</code> and <code>reverse</code> make a
+vector of it, <code>&gt;list</code> a list of a vector and
+<code>&gt;vec</code> a vector of a list. A list cannot be a map's
+key.</p>
+<p>Between brackets of any kind, words use only what stands there too:
+<code>5 6 ( + 1 2 )</code> is an error, not a list that took the 5 and
+the 6. Give such a value a name first: <code>5 to x ( x 1 )</code>.</p>
+<pre><code>( 2 3 ) 1 add dup . first .       \ (1 2 3) 1</code></pre>
+<p>As in Clojure, a list is equal to a vector of the same items, and a
+sorted map or set to a plain one.</p>
+<h3 id="lazy-sequences">Lazy sequences</h3>
+<p>As in Clojure, an item of a lazy sequence is worked out when it is
+first asked for, and then kept. So one may have no end.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>iterate ( x quot -- seq )</code></td>
+<td>x, quot of x, quot of that, and so on</td>
+</tr>
+<tr class="even">
+<td><code>repeat ( x -- seq )</code></td>
+<td>x over and over</td>
+</tr>
+<tr class="odd">
+<td><code>cycle ( coll -- seq )</code></td>
+<td>the items of coll over and over</td>
+</tr>
+<tr class="even">
+<td><code>lazy-seq ( quot -- seq )</code></td>
+<td>what quot leaves, a collection, which is run when the first item is
+asked for</td>
+</tr>
+<tr class="odd">
+<td><code>lazy-seq ( coll -- seq )</code></td>
+<td>the items of a vector, list, set or array</td>
+</tr>
+</tbody>
+</table>
+<pre><code>0 &#39;1+ iterate &#39;(dup *) map &#39;(2 mod 0=) filter 5 take .   \ (0 4 16 36 64)
+
+: fibs ( num num -- [num] ) a b =&gt; &#39;(b a b + fibs) lazy-seq a add ;
+0 1 fibs 8 take .                                        \ (0 1 1 2 3 5 8 13)</code></pre>
+<p><code>map</code>, <code>filter</code>, <code>take</code>,
+<code>take-while</code>, <code>skip</code>, <code>skip-while</code>,
+<code>tail</code>, <code>concat</code> and <code>zip</code> of a lazy
+sequence give another and work nothing out yet. Of a vector they give a
+vector, at once: <code>lazy-seq</code> in front of them makes the
+difference. <code>add</code> puts an item in front, and <code>pop</code>
+and <code>peek</code> take from there. <code>get</code>,
+<code>first</code>, <code>find</code>, <code>any?</code>,
+<code>has?</code> and <code>index</code> go as far as they must.
+<code>len</code>, <code>last</code>, <code>fold</code>,
+<code>sum</code>, <code>sort</code>, <code>reverse</code> and
+<code>&gt;vec</code> need all of it, and do not return if there is no
+end; nor does <code>each</code>, which goes through it item by item.
+<code>set</code> and <code>rem</code> do not work on one.</p>
+<p><code>.</code> and <code>&gt;str</code> work out and write the first
+100 items, and <code>...</code> if there are more. <code>.s</code> and
+the prompt work nothing out: <code>(0 1 ...)</code> is one of which two
+items are known.</p>
+<p>An item is kept as long as its sequence is. To go through a very long
+one in little memory, do not leave it in a local or on the stack. A
+quotation in one leaves one value, and <code>yield</code> and
+<code>sleep</code> in it do not let other tasks run. Sequences made of
+one another more than 1000 deep are an error, as is one that needs its
+own item. Only one that is all worked out can be sent to a thread, so
+send <code>&gt;vec</code> of it; a new thread may be given any.</p>
 <h3 id="arrays-and-buffers">Arrays and buffers</h3>
 <p>Both hold numbers of one size, side by side:
-<code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64</code>. A
-<code>u8</code> takes one byte, where a vector spends sixteen or more on
-each item. An <strong>array</strong> never changes; a
-<strong>buffer</strong> is changed in place, like a box, so fill one and
-<code>freeze</code> it.</p>
+<code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64 r32</code>. A
+<code>u8</code> takes one byte and an <code>r32</code> four, where a
+vector spends sixteen or more on each item. An <strong>array</strong>
+never changes; a <strong>buffer</strong> is changed in place, like a
+box, so fill one and <code>freeze</code> it.</p>
 <table>
 <thead>
 <tr class="header">
@@ -252,11 +462,16 @@ each item. An <strong>array</strong> never changes; a
 nothing is converted: <code>#f32[ 1.0 ]</code>, not
 <code>#f32[ 1 ]</code>. Sums and products that do not fit are
 <code>out of range</code> too. <code>array*</code> takes a whole number
-for whole-number arrays. An <code>f32</code> item keeps only 32 bits, so
-<code>0.1</code> comes back as <code>0.10000000149011612</code>.
-<code>map</code>, <code>filter</code> and <code>each</code> take
-vectors: go through <code>&gt;vec</code>. Arrays can be sent to threads;
-buffers, like boxes, cannot.</p>
+for whole-number arrays, and that or a fraction for <code>r32</code>. A
+whole number in an <code>r32</code> array is written <code>1/1</code>.
+An <code>f32</code> item keeps only 32 bits, so <code>0.1</code> comes
+back as <code>0.10000000149011612</code>. <code>map</code>,
+<code>filter</code> and <code>each</code> take vectors: go through
+<code>&gt;vec</code>. Arrays can be sent to threads; buffers, like
+boxes, cannot.</p>
+<pre><code>#r32[ 1/4 1/8 1/8 1/2 ] to durs
+durs 1 get .                           \ 1/8
+durs 2/3 array* .                      \ #r32[1/6 1/12 1/12 1/3]</code></pre>
 <h3 id="words-for-every-collection">Words for every collection</h3>
 <p>Five words do what fits the collection they are given. The collection
 lies deepest.</p>
@@ -321,7 +536,96 @@ lies deepest.</p>
 strings of a vector.</p>
 <p><code>at-or</code> gives a default when the key is missing,
 <code>assoc</code> replaces an item, and for sets <code>concat</code>
-goes with <code>intersect</code> and <code>difference</code>.</p>
+goes with <code>intersect</code> and <code>difference</code>. A sorted
+map or set does as <code>Map</code> and <code>Set</code>, and a list as
+<code>Vec</code>, but that <code>add</code> puts x at its front. What
+<code>concat</code> makes is as the first of the two: sorted if that
+is.</p>
+<h3 id="short-words">Short words</h3>
+<p>One set of words for every collection. The collection lies deepest,
+and a value comes before the index or key it goes to.</p>
+<table>
+<thead>
+<tr class="header">
+<th>Word</th>
+<th></th>
+<th>Works on</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>get ( c k -- x )</code></td>
+<td>read</td>
+<td>vector, map, struct, array, buffer</td>
+</tr>
+<tr class="even">
+<td><code>set ( c x k -- c' )</code></td>
+<td>store</td>
+<td>vector, map, struct, array, buffer</td>
+</tr>
+<tr class="odd">
+<td><code>append ( c x -- c' )</code></td>
+<td>add, as <code>add</code></td>
+<td>vector, set</td>
+</tr>
+<tr class="even">
+<td><code>push ( v x -- v' )</code></td>
+<td>onto a stack, as <code>add</code>; <code>peek</code> and
+<code>pop</code> take from the end</td>
+<td>vector</td>
+</tr>
+<tr class="odd">
+<td><code>enq ( v x -- v' )</code></td>
+<td>into a queue, as <code>add</code>; <code>deq</code> takes from the
+front</td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>pop ( v -- v' x )</code></td>
+<td>take the last item</td>
+<td>vector</td>
+</tr>
+<tr class="odd">
+<td><code>peek ( v -- x )</code></td>
+<td>the item <code>pop</code> would take</td>
+<td>vector</td>
+</tr>
+<tr class="even">
+<td><code>rem ( c k -- c' )</code></td>
+<td>remove at an index or key, or a member</td>
+<td>vector, map, set</td>
+</tr>
+<tr class="odd">
+<td><code>has? ( c x -- ? )</code></td>
+<td>is it there</td>
+<td>vector, map (a key), set, array, buffer, string</td>
+</tr>
+<tr class="even">
+<td><code>index ( c x -- k )</code></td>
+<td>index or key of x, or <code>nil</code></td>
+<td>vector, map, array, buffer, string</td>
+</tr>
+<tr class="odd">
+<td><code>len ( c -- n )</code></td>
+<td>how many, as <code>length</code></td>
+<td>all of them, and strings</td>
+</tr>
+<tr class="even">
+<td><code>first</code>, <code>last</code></td>
+<td>the ends</td>
+<td>vector, array, buffer</td>
+</tr>
+</tbody>
+</table>
+<pre><code>[ 10 20 30 ] -1 get .                  \ 30
+[ 10 20 30 ] 99 0 set .                \ [99 20 30]
+{ :a 1 :b 2 } 2 index .                \ :b</code></pre>
+<p>An index below 0 counts from the end. <code>rem</code> removes a
+vector's item by its index, where <code>remove</code> removes every item
+equal to a value. Only <code>set</code> on a buffer changes what it is
+given, and it leaves the buffer on the stack; so <code>set</code> is not
+allowed in a <code>pure</code> word. When several keys of a map hold x,
+<code>index</code> gives one of them.</p>
 <h2 id="words-and-locals">Words and locals</h2>
 <pre><code>: square ( num -- num )  dup * ;
 : between ( num num num -- bool )  x lo hi =&gt;  x lo &gt;=  x hi &lt;=  and ;
@@ -349,27 +653,89 @@ takes:</p>
 <pre><code>: scale ( [num] num -- [num] )  v k =&gt;  v &#39;(k *) map ;
 [ 1 2 3 ] &#39;(x =&gt; x x *) map .
 
-5 0 &gt; if &quot;yes&quot; else &quot;no&quot; end print
-cond when x 0 &gt; =&gt; &quot;+&quot; when x 0 &lt; =&gt; &quot;-&quot; else =&gt; &quot;0&quot; end
+5 0 &gt; if &quot;yes&quot; | &quot;no&quot; end print
+cond | x 0 &gt; ? &quot;+&quot; | x 0 &lt; ? &quot;-&quot; | _ &quot;0&quot; end
 0 3 for i =&gt; i . end                      \ 0 1 2
 5 0 -1 +for i =&gt; i . end                  \ 5 4 3 2 1
-1 while dup 100 &lt; =&gt; 2 * end
+1 while dup 100 &lt; ? 2 * end
 0 3 for _ =&gt; &quot;la &quot; print end
+loop i 6 j 9 | i j &lt; ? | i 1 +  j 1 - | i . j . end   \ 6 9 7 8
 [ 1 2 3 ] &#39;(2 *) map .              \ also filter, fold, each</code></pre>
-<p><code>if</code>, <code>cond</code>, <code>while</code> and
-<code>for</code> are blocks closed by <code>end</code>. What is in one
-is part of the code around it: it can set that code's locals and use
-<code>try</code>. A quotation is for code that is handed to something,
-as to <code>map</code>.</p>
+<p><code>if</code>, <code>cond</code>, <code>match</code>,
+<code>while</code>, <code>for</code> and <code>loop</code> are blocks
+closed by <code>end</code>. In them <code>|</code> separates the parts
+and leads each arm, <code>?</code> ends a test, and <code>_</code> is
+the arm for the rest:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Block</th>
+<th>Written</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>if</code></td>
+<td><code>flag if yes | no end</code>; the <code>| no</code> may be left
+out</td>
+</tr>
+<tr class="even">
+<td><code>cond</code></td>
+<td><code>cond | test ? code | test ? code | _ code end</code></td>
+</tr>
+<tr class="odd">
+<td><code>match</code></td>
+<td><code>match | :name x ? code | :name ? code | _ code end</code></td>
+</tr>
+<tr class="even">
+<td><code>while</code></td>
+<td><code>while test ? body end</code></td>
+</tr>
+<tr class="odd">
+<td><code>for</code></td>
+<td><code>start limit for i =&gt; body end</code></td>
+</tr>
+<tr class="even">
+<td><code>loop</code></td>
+<td><code>loop i 0 j 9 | test ? | step | body end</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>loop</code> names its values, each starting from a single
+number or name. While the test is true it runs the body, then the step,
+which leaves one new value for each name, in the order they were given.
+A step can carry from one name into another, as an odometer does, to
+walk a matrix. Locals first set in the body are not visible in the
+step.</p>
+<h3 id="with-quotations">With quotations</h3>
+<p><code>if'</code>, <code>when'</code> and <code>while'</code> do the
+same with quotations, which come after the word and need no
+<code>end</code>:</p>
+<pre><code>5 0 &gt; if&#39; &#39;(&quot;yes&quot;) &#39;(&quot;no&quot;) print
+5 0 &gt; when&#39; &#39;(&quot;more&quot; print)
+1 while&#39; &#39;(100 &lt;) &#39;(2 *) .             \ 128</code></pre>
+<p>The test of a <code>while'</code> is given a copy of the value, and
+the step the value itself. Where a quotation stands there may also be
+<code>'word</code>, or the name of something that holds one, so a word
+can be handed its branches.</p>
+<p>Use the blocks, unless the branches are handed to you or the whole
+fits on one line. A quotation cannot set the locals around it.</p>
+<p>What is in a block is part of the code around it: it can set that
+code's locals and use <code>try</code>. A quotation is for code that is
+handed to something, as to <code>map</code>.</p>
 <h2 id="types">Types</h2>
 <p>Built-in types of single values have lowercase names
 (<code>i64</code>, <code>r128</code>, <code>str</code>). Types that hold
 other things have a capital: <code>Vec</code>, <code>Map</code>,
-<code>Set</code>, <code>Quot</code>, <code>Box</code>,
-<code>Array</code>, <code>Buffer</code>, and your own
-(<code>Note</code>). <code>type-of</code> gives a value's type as a
-keyword (<code>:i64</code>, <code>:Note</code>), and
-<code>x is Map</code> tests one by name.</p>
+<code>Set</code>, <code>List</code>, <code>LazySeq</code>,
+<code>SortedMap</code>, <code>SortedSet</code>, <code>Quot</code>,
+<code>Box</code>, <code>Array</code>, <code>Buffer</code>, and your own
+(<code>Note</code>). <code>Stack</code> and <code>Queue</code> are other
+names for <code>Vec</code>, to say how a vector is used:
+<code>( Queue -- Queue )</code>, <code>x is Stack</code>.
+<code>type-of</code> gives a value's type as a keyword
+(<code>:i64</code>, <code>:Note</code>), and <code>x is Map</code> tests
+one by name.</p>
 <h3 id="structs">Structs</h3>
 <pre><code>struct Note  pitch num  dur num ;
 #Note{ 60 1/4 } .pitch .               \ 60
@@ -406,30 +772,34 @@ names are not mixed with positions.</p>
 <td>a decimal number</td>
 </tr>
 <tr class="even">
-<td><code>r64</code></td>
-<td>a fraction whose numerator and denominator each fit in 32 bits</td>
+<td><code>r32</code></td>
+<td>a fraction whose numerator and denominator each fit in 16 bits</td>
 </tr>
 <tr class="odd">
+<td><code>r64</code></td>
+<td>the same, in 32 bits</td>
+</tr>
+<tr class="even">
 <td><code>r128</code></td>
 <td>any fraction: 64 bits for each</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>num</code></td>
 <td>any of the above</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>bool str kw error</code></td>
 <td>a value of that type</td>
 </tr>
-<tr class="even">
-<td><code>Vec Map Set Quot Box Array Buffer</code></td>
+<tr class="odd">
+<td><code>Vec List LazySeq Map SortedMap Set SortedSet Quot Box Array Buffer</code></td>
 <td>the same; what holds other things has a capital</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>any</code></td>
 <td>anything</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
 <code>struct Cue at i64 note Note ;</code>; declaring the name again
@@ -458,19 +828,19 @@ makes one: <code>2 Shape.circle</code>, <code>Shape.none</code>.
 <code>match ... end</code> runs the arm for the value's variant:</p>
 <pre><code>: area ( Shape -- num )
     match
-        :circle r =&gt; r r * 3 *
-        :square   =&gt; dup *
-        :none     =&gt; 0
+        | :circle r ? r r * 3 *
+        | :square   ? dup *
+        | :none     ? 0
     end ;
 2 Shape.circle area .                  \ 12</code></pre>
-<p>An arm starts <code>:variant =&gt;</code>, with what the variant
-carries on the stack, or <code>:variant name =&gt;</code>, which puts it
-in a local. A keyword that no <code>=&gt;</code> follows is an ordinary
-value. An arm is part of the code around it, not a quotation: it can set
-that code's locals and use <code>try</code>.</p>
-<p>Every variant needs an arm, unless <code>else =&gt;</code> takes the
-rest; it gets the whole union. A missing arm, or one that names no
-variant, stops the program, whichever variant was matched.</p>
+<p>An arm starts <code>| :variant ?</code>, with what the variant
+carries on the stack, or <code>| :variant name ?</code>, which puts it
+in a local. A keyword anywhere else is an ordinary value. An arm is part
+of the code around it, not a quotation: it can set that code's locals
+and use <code>try</code>.</p>
+<p>Every variant needs an arm, unless <code>| _</code> takes the rest;
+it gets the whole union. A missing arm, or one that names no variant,
+stops the program, whichever variant was matched.</p>
 <h3 id="what-is-checked">What is checked</h3>
 <p>A definition's types are inferred as it is made;
 <code>type name</code> shows them:</p>
@@ -521,55 +891,136 @@ and every caller is checked against it:</p>
 <td>the same, contents not said</td>
 </tr>
 <tr class="even">
+<td><code>List</code> <code>LazySeq</code> <code>SortedMap</code>
+<code>SortedSet</code></td>
+<td>as <code>Vec</code>, <code>Vec</code>, <code>Map</code> and
+<code>Set</code>: see below</td>
+</tr>
+<tr class="odd">
 <td><code>'(a -- b)</code></td>
 <td>a quotation that takes and leaves those</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>Note</code></td>
 <td>that struct or union</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>a</code> ... <code>z</code></td>
 <td>any type, the same wherever the letter stands</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>any</code></td>
 <td>anything, checked while running</td>
 </tr>
 </tbody>
 </table>
+<p>The checker does not tell a list or lazy sequence from a vector, or a
+sorted map or set from a plain one: <code>[a]</code> is any of the
+three, and so is <code>List</code>. Giving a plain map to
+<code>from</code> is an error only when it runs. The fields of a struct
+are held to it: one declared <code>SortedMap</code> takes no other.</p>
 <p>A comment with other words in it, or with a letter only on the output
 side, stays a comment. Then only the numbers of values are compared,
-with a warning when they differ. Not yet checked: what a box or map
-holds unless a signature says it, so such a value is accepted wherever
-it goes, and code at the prompt or at the top of a file.</p>
+with a warning when they differ. Not yet checked: what a box holds
+unless a signature says it, a vector, set or map of mixed things or one
+said to be just <code>Vec</code>, <code>Set</code> or <code>Map</code>,
+so such a value is accepted wherever it goes, and code at the prompt or
+at the top of a file.</p>
 <h2 id="machine-code">Machine code</h2>
 <p>On x86-64 Linux, a word that only computes with whole numbers,
-decimals, ratios and flags is compiled to machine code the first time it
-is called: arithmetic, comparisons, <code>dup drop swap over</code>,
-locals, <code>@</code> and <code>!</code> on boxes of numbers or flags,
-<code>if</code>, <code>cond</code>, <code>while</code>,
-<code>for</code>, and calls of words that are the same. A
-<code>for</code> or <code>while</code> outside any definition is
-compiled too. It gives the same results and errors: when something is
-out of the ordinary, such as a number too large, the interpreter runs
-the code again from the start, and no box has been written to.</p>
-<p>A word is compiled for the kinds of the first values it is given.
-Given others later, such as decimals where it first had whole numbers,
-it is interpreted. A ratio is compiled while its numerator and
-denominator each fit in 32 bits. A larger one, or a result that grows
-larger, is left to the interpreter, which has 64 bits for each: the
-results are the same, only slower. So is a ratio mixed with a
-decimal.</p>
+decimals, ratios, flags, strings, vectors, maps, structs and unions is
+compiled to machine code the first time it is called: arithmetic,
+comparisons, <code>dup drop swap over</code>, locals, <code>@</code> and
+<code>!</code> on boxes of numbers, flags or strings, <code>if</code>,
+<code>cond</code>, <code>while</code>, <code>for</code>,
+<code>loop</code>, and calls of words that are the same. A
+<code>for</code>, <code>while</code> or <code>loop</code> outside any
+definition is compiled too. It gives the same results and errors: when
+something is out of the ordinary, such as a number too large, the
+interpreter runs the code again from the start, and no box has been
+written to.</p>
+<p>A word is compiled for the kinds of values it is given, and again
+when it is given others, such as decimals where it first had whole
+numbers: up to six ways, after which any new kind is interpreted. So is
+a call with something machine code does not hold, such as
+<code>nil</code> or a set. Constants that are numbers, flags or strings
+are compiled into the words that use them.</p>
+<p>In a task, compiled code stops when the task has had its share, as
+interpreted code does, and goes on from there later. Code that works on
+a box, a buffer or a vector it was given, or that makes a buffer, cannot
+stop part of the way: when it takes longer than a task's share of one
+millisecond, the interpreter does it instead, there and from then
+on.</p>
+<p>A word translated with <code>to-zig:</code> runs as Zig in a task
+too. It stops at the end of a pass of a loop, whatever it works on, as
+interpreted code does: another task may then see a box or a buffer it
+has not finished with. <code>yield</code> and <code>sleep</code> in it
+work as ever.</p>
+<p><code>true auto-zig</code> has Pastiche choose the words itself. It
+notes where the time goes, and a word that has taken 50 ms and is called
+again and again is translated in the background, at low priority, one
+word at a time; among tasks that starts while they sleep. The next call
+after that runs the Zig. A loop already running goes on as it was, so a
+word called only once gains nothing. Its first calls are timed, some as
+Zig and some as it was, and the faster is kept. A word that cannot be
+translated stays as it is, as does every word where there is no
+<code>zig</code>. The first build on a computer takes seconds, later
+ones about a tenth of one, and what was built is kept for the next run.
+The word needs no signature here: what it is given says what kinds of
+values the translation is for, and if it is later kept busy with other
+kinds, those get a translation of their own, up to four in all.
+<code>zig-words</code> lists the words that run as Zig,
+<code>false auto-zig</code> stops the search, and a program made with
+<code>pastiche build</code> does not search.</p>
+<p>A ratio is compiled while its numerator and denominator each fit in
+32 bits. A larger one, or a result that grows larger, is left to the
+interpreter, which has 64 bits for each: the results are the same, only
+slower. So is a ratio mixed with a decimal.</p>
+<p>Of strings, <code>concat</code>, <code>&gt;str</code>,
+<code>length</code>, <code>upper</code>, <code>lower</code>,
+<code>=</code> and <code>&lt;</code> are compiled. Adding to the end of
+the string made last copies only what is added, so text can be built up
+in a loop.</p>
+<p>Of maps, <code>&lt;map&gt;</code>, <code>{ ... }</code>,
+<code>assoc</code>, <code>get</code>, <code>at-or</code>,
+<code>has?</code> and <code>length</code> are compiled, for a map whose
+values are all whole numbers, all decimals or all strings. One that
+starts empty in a word and always goes back to the same name is changed
+in place, which nothing can notice, and becomes an ordinary map when the
+word returns it:</p>
+<pre><code>: count ( num -- Map )  n =&gt; &lt;map&gt; to m 0 n for i =&gt; m i 10 mod i assoc to m end m ;</code></pre>
+<p>Of vectors, <code>[ ... ]</code>, <code>add</code>, <code>get</code>,
+<code>first</code>, <code>last</code>, <code>tail</code>,
+<code>skip</code>, <code>pop</code>, <code>deq</code>,
+<code>assoc</code>, <code>concat</code>, <code>has?</code>,
+<code>length</code> and <code>=</code> are compiled, for one whose items
+are all of one kind: whole numbers, decimals, ratios, flags, strings,
+maps, vectors, or one type of struct or union. One with mixed items is
+interpreted. As with maps, one that starts as <code>[ ]</code> in a word
+and always goes back to the same name is added to in place, and is an
+ordinary vector when it is returned:</p>
+<pre><code>: squares ( num -- [num] )  n =&gt; [ ] to out 0 n for i =&gt; out i i * add to out end out ;</code></pre>
+<p>With <code>add</code>, <code>assoc</code>, <code>get</code>,
+<code>length</code> and a chain that is so; a word that also takes from
+it, with <code>pop</code> or <code>tail</code>, makes a new version each
+time, still in machine code.</p>
 <p>A struct that is built, read with <code>.field</code> and dropped is
 never made: its fields are held as locals are, and checked as the struct
 checks them.</p>
 <pre><code>struct P  x num  y num ;
 : work ( num -- num )  n =&gt; 0 to a 0 n for i =&gt; #P{ x: i y: 2 } to p a p .x + p .y + to a end a ;</code></pre>
-<p>This holds inside a definition, for fields that are numbers or flags.
-A struct that is returned, stored, printed or compared is built as ever,
-and the word that does it is interpreted. So is one that hands a struct
-to a word with names of its own.</p>
+<p>This holds inside a definition, for fields that are numbers, flags or
+strings. A struct that is returned, handed to a word with names of its
+own or put in a union is built then, still in machine code, and
+<code>.field</code> reads it there. A word that stores or prints one is
+interpreted.</p>
+<p>Unions are compiled too: making one, <code>match</code>, which is a
+jump on the variant like a <code>switch</code> in Zig, and
+<code>=</code>. What a field or a variant of kind <code>num</code>,
+<code>any</code> or <code>Map</code> holds the first time says what the
+code is made for; a word given one that holds something else is
+interpreted for that call. So it is for a variant with something machine
+code does not hold, such as a set.</p>
 <p>Buffers are compiled too: <code>get</code>, <code>set!</code>,
 <code>length</code> and <code>n buffer u8</code>, on a buffer made in
 the word or given to it, and <code>get</code> and <code>length</code> on
@@ -585,16 +1036,20 @@ however long it is and however it is split into words:</p>
 <p>It starts at <code>iota</code> or a vector argument, goes through any
 number of <code>map</code> and <code>filter</code>, and ends in
 <code>fold</code>, <code>sum</code> or <code>length</code>, inside a
-definition or a loop. The items must be whole numbers, decimals or
-flags, all of one kind, and the quotations ones that could be compiled.
-Words with names of their own (<code>v =&gt;</code>) or with blocks are
-not put into a chain. A vector that is kept, named, printed or returned
-is built step by step, each step a native loop, as is one outside a
-definition.</p>
-<p>Everything else is interpreted, as are tasks, the debugger and the
-profiler. So is a loop that hands a box to a word too large to be put in
-its place, and code where two names it uses hold one box.
+definition or a loop. The items must be all of one kind, and the
+quotations ones that could be compiled. Words with names of their own
+(<code>v =&gt;</code>) or with blocks are not put into a chain. Where
+the vector is given a name, returned or handed to such a word, the loop
+builds it. Outside a definition it is built step by step, each step a
+native loop.</p>
+<p>Everything else is interpreted, as is all code under the debugger and
+the profiler. So is a loop that hands a box to a word too large to be
+put in its place, and code where two names it uses hold one box.
 <code>PASTICHE_JIT=0</code> turns it off.</p>
+<p>A word of up to four operations and no loop is interpreted when
+interpreted code calls it, as that is quicker than going into machine
+code and back. In a compiled word it is compiled like any other.
+<code>PASTICHE_JIT=all</code> compiles the smallest too.</p>
 <h2 id="pure-words">Pure words</h2>
 <pre><code>: cube  dup dup * * ; pure</code></pre>
 <p><code>pure</code> refuses the word just defined if anything it runs
@@ -614,6 +1069,13 @@ keeping the stack as it is, and drops an <code>ok</code>. It stands
 directly in a definition, not in <code>'()</code> or <code>[ ]</code>.
 <code>catch</code> replaces an error by what its quotation gives, drops
 an <code>ok</code>, and leaves other values alone.</p>
+<p>The stack is one array of 16,384 cells, each of which holds any
+value. More is <code>stack overflow</code>. Tasks share it: what a
+waiting task has there is set aside until it goes on. The items of a
+literal such as <code>[ 1 2 3 ]</code> are on the stack until its end,
+so a literal has at most 16,384 of them, or 8,192 pairs in a map;
+<code>add</code>, <code>map</code> and <code>iota</code> make longer
+ones.</p>
 <p>Values nested more than 10000 deep cannot be compared, used as keys
 or sent, and files may <code>load</code> one another 64 deep: both end
 in an error.</p>
@@ -629,7 +1091,7 @@ it.</p>
 <code>str&gt;int</code> work on strings. <code>length</code> and
 <code>substr</code> count bytes. <code>read-line</code> gives a line of
 input, or <code>error.end-of-input</code>:</p>
-<pre><code>: echo ( -- )  read-line dup error? if drop else print cr echo end ;</code></pre>
+<pre><code>: echo ( -- )  read-line dup error? if drop | print cr echo end ;</code></pre>
 <p><code>str&gt;num</code> reads a number as it is written in a program
 (<code>42</code>, <code>-0.7</code>, <code>3/4</code>).
 <code>upper</code> and <code>lower</code> change case,
@@ -641,12 +1103,13 @@ gives that many decimals and <code>pad-left</code>,
 <h2 id="vectors-and-maps">Vectors and maps</h2>
 <p><code>reverse</code>, <code>take ( v n )</code>,
 <code>skip ( v n )</code>, <code>tail</code> (all but the first),
-<code>find ( v quot )</code> (or nil), <code>find-index</code> (or -1),
-<code>any?</code>, <code>all?</code>, <code>has?</code>,
-<code>index-of</code> and <code>zip</code> look through or reshape a
-vector; they make new ones. <code>merge ( a b )</code> joins maps, b
-winning, and <code>update ( m key quot )</code> applies quot to one
-value.</p>
+<code>take-while</code> and <code>skip-while ( v quot )</code>,
+<code>empty?</code>, <code>find ( v quot )</code> (or nil),
+<code>find-index</code> (or -1), <code>any?</code>, <code>all?</code>,
+<code>has?</code>, <code>index-of</code> and <code>zip</code> look
+through or reshape a vector; they make new ones.
+<code>merge ( a b )</code> joins maps, b winning, and
+<code>update ( m key quot )</code> applies quot to one value.</p>
 <h2 id="files-and-the-system">Files and the system</h2>
 <p><code>read-file</code>, <code>write-file</code>,
 <code>append-file</code>, <code>list-dir</code>, <code>exists?</code>,
@@ -871,5 +1334,19 @@ word.</p>
 <h2 id="memory">Memory</h2>
 <p>Memory is collected by itself as it grows. <code>gc</code> collects
 at once and <code>mem</code> gives the bytes in use.</p>
+<p>The collector takes turns with the program, as a task does: it works
+for a fraction of a millisecond and goes on later. While tasks sleep it
+uses their gaps, and it starts early when there is one. Among tasks that
+are always busy, and in a program without any, it has a turn now and
+then as more memory is asked for. At the end comes one pause for what
+changed meanwhile, mostly under a millisecond, however much data is
+alive. <code>gc</code> does all of it at once, which takes longer the
+more there is.</p>
+<p>This needs Linux 6.7 or later, which tells what was written to.
+Elsewhere, or where a container does not allow it, everything is done in
+one pause, in a gap between the tasks when one is long enough.
+<code>PASTICHE_GC=stop</code> asks for that, and
+<code>PASTICHE_GC=check</code> collects nearly all the time and stops
+the program if a collection in turns missed anything.</p>
 </body>
 </html>

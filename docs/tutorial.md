@@ -161,11 +161,11 @@ the middle of a word with `to`.
 These are blocks: they start with a word and close with `end`. What is inside is ordinary
 code of the word around it, so it can change that word's locals and use `try`.
 
-`if` takes a boolean and runs what follows it when that is true, or what follows `else`.
+`if` takes a boolean and runs what follows it when that is true, or what follows `|`.
 
 ```forth
 : sign ( num -- str )
-    dup 0 > if drop "positive" else 0 < if "negative" else "zero" end end ;
+    dup 0 > if drop "positive" | 0 < if "negative" | "zero" end end ;
 5 sign .  -2 sign .  0 sign .
 ```
 
@@ -173,16 +173,16 @@ code of the word around it, so it can change that word's locals and use `try`.
 positive negative zero
 ```
 
-`cond` is for more than two cases. Each is `when test => code`, and the first test that is true
-decides. `else =>` takes the rest.
+`cond` is for more than two cases. Each is `| test ? code`, and the first test that is true
+decides. `| _` takes the rest.
 
 ```forth
 : size ( num -- str )
     to n
     cond
-        when n 10 <  => "small"
-        when n 100 < => "middling"
-        else         => "large"
+        | n 10 <  ? "small"
+        | n 100 < ? "middling"
+        | _         "large"
     end ;
 3 size .  30 size .  300 size .
 ```
@@ -217,13 +217,39 @@ One loop can go inside another, each with its own name.
 2 4
 ```
 
-`while` has a test before `=>`, and goes round for as long as it leaves true.
+`while` has a test before `?`, and goes round for as long as it leaves true.
 
 ```forth
-1 while dup 100 < => 2 * end .
+1 while dup 100 < ? 2 * end .
 ```
 
 ```text
+128
+```
+
+`loop` is for when you choose the next value yourself. After `loop` come names with their
+starting values, then the test, the step and the body, separated by `|`. The step leaves the
+next value of each name, in order.
+
+```forth
+loop i 6 j 9 | i j < ? | i 1 +  j 1 - | i . j . end
+```
+
+```text
+6 9 7 8
+```
+
+`if` and `while` also have a form with a `'` that takes quotations after the word, and no
+`end`. `when'` is an `if'` with nothing to do otherwise. Use them for something short, or for
+quotations a word is handed; the blocks are for everything else.
+
+```forth
+5 0 > if' '("yes") '("no") print cr
+1 while' '(100 <) '(2 *) . cr
+```
+
+```text
+yes
 128
 ```
 
@@ -245,7 +271,7 @@ A word may also call itself. When that is the last thing it does, it takes no ex
 it can go on as long as you like.
 
 ```forth
-: countdown ( num -- )  dup 0 = if drop "go" print else dup . 1- countdown end ;
+: countdown ( num -- )  dup 0 = if drop "go" print | dup . 1- countdown end ;
 3 countdown
 ```
 
@@ -418,6 +444,82 @@ true
 [0 7] [0 3 4 7] [4]
 ```
 
+## Sorted maps and lists
+
+A map is in no particular order. `#sorted-map{ }` keeps its keys in order, so you can ask for
+what lies between two of them, or for the next one. Here the keys are beats:
+
+```forth
+#sorted-map{ 4 :snare 0 :kick 6 :hat 2 :hat } to beats
+beats . cr
+beats 2 from 5 until . cr
+beats 4 after lowest . cr
+beats 3 :clap assoc keys .
+```
+
+```text
+#sorted-map{0 :kick 2 :hat 4 :snare 6 :hat}
+#sorted-map{2 :hat 4 :snare}
+6
+[0 2 3 4 6]
+```
+
+`#sorted-set{ }` is a set in order. The other words for maps and sets work on these as well.
+
+A list is added to at the front, where a vector is added to at the end.
+
+```forth
+( 2 3 ) 1 add dup . first . cr
+( 1 2 3 ) '(10 *) map .
+```
+
+```text
+(1 2 3) 1
+[10 20 30]
+```
+
+## Lazy sequences
+
+A lazy sequence works an item out when you ask for it. So it can go on for ever, as long as you
+take only some of it. `iterate` starts with a value and keeps applying a quotation:
+
+```forth
+1 '(2 *) iterate to powers
+powers 8 take . cr
+powers '(1000 >) find . cr
+[ :kick :hat :snare :hat ] cycle 6 take .
+```
+
+```text
+(1 2 4 8 16 32 64 128)
+1024
+(:kick :hat :snare :hat :kick :hat)
+```
+
+`map`, `filter` and `zip` of a lazy sequence are lazy too:
+
+```forth
+[ :a :b :c ] 0 '1+ iterate zip . cr
+0 '1+ iterate '(dup *) map '(2 mod 0=) filter 4 take .
+```
+
+```text
+([:a 0] [:b 1] [:c 2])
+(0 4 16 36)
+```
+
+To say yourself how one goes on, give `lazy-seq` a quotation. It is run when the next item is
+wanted:
+
+```forth
+: fibs ( num num -- [num] ) a b => '(b a b + fibs) lazy-seq a add ;
+0 1 fibs 10 take .
+```
+
+```text
+(0 1 1 2 3 5 8 13 21 34)
+```
+
 ## Arrays and buffers
 
 An array holds numbers of one size, packed side by side: `#u8[ ]` takes a byte for each. It
@@ -542,16 +644,16 @@ struct Key  pitch u7  vel u7 ;
 ## Tagged unions and match
 
 A union is one of several variants, each with a value or with none. `match ... end` runs
-the arm for the variant. An arm starts `:variant =>` and has the variant's value on the
-stack, or `:variant name =>` to name it. Every variant needs an arm, or give `else =>`.
+the arm for the variant. An arm starts `| :variant ?` and has the variant's value on the
+stack, or `| :variant name ?` to name it. Every variant needs an arm, or give `| _`.
 
 ```forth
 union Event  note num  chord Vec  rest ;
 : describe ( event -- )
     match
-        :note n  => "note " print n .
-        :chord   => "chord " print .
-        :rest    => "rest " print
+        | :note n  ? "note " print n .
+        | :chord   ? "chord " print .
+        | :rest    ? "rest " print
     end cr ;
 60 Event.note describe
 [ 60 64 67 ] Event.chord describe

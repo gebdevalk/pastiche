@@ -96,6 +96,7 @@ pub fn main(init: std.process.Init) !void {
     var heap: pastiche.Heap = .{};
     defer heap.deinit();
     var vm = try pastiche.Vm.init(heap.allocator(), out);
+    defer vm.deinit();
     vm.heap = &heap;
     vm.io = io;
     try pastiche.loadPrelude(&vm);
@@ -277,6 +278,7 @@ fn runTests(env: project.Env, named: []const [:0]const u8) !bool {
         var heap: pastiche.Heap = .{};
         defer heap.deinit();
         var vm = try pastiche.Vm.init(heap.allocator(), out);
+        defer vm.deinit();
         vm.heap = &heap;
         vm.io = io;
         vm.search = search;

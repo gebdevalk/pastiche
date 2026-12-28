@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-26 09:36</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-28 10:31</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -224,20 +224,20 @@ that.</p>
 <code>end</code>. What is inside is ordinary code of the word around it,
 so it can change that word's locals and use <code>try</code>.</p>
 <p><code>if</code> takes a boolean and runs what follows it when that is
-true, or what follows <code>else</code>.</p>
+true, or what follows <code>|</code>.</p>
 <pre class="forth"><code>: sign ( num -- str )
-    dup 0 &gt; if drop &quot;positive&quot; else 0 &lt; if &quot;negative&quot; else &quot;zero&quot; end end ;
+    dup 0 &gt; if drop &quot;positive&quot; | 0 &lt; if &quot;negative&quot; | &quot;zero&quot; end end ;
 5 sign .  -2 sign .  0 sign .</code></pre>
 <pre class="text"><code>positive negative zero</code></pre>
 <p><code>cond</code> is for more than two cases. Each is
-<code>when test =&gt; code</code>, and the first test that is true
-decides. <code>else =&gt;</code> takes the rest.</p>
+<code>| test ? code</code>, and the first test that is true decides.
+<code>| _</code> takes the rest.</p>
 <pre class="forth"><code>: size ( num -- str )
     to n
     cond
-        when n 10 &lt;  =&gt; &quot;small&quot;
-        when n 100 &lt; =&gt; &quot;middling&quot;
-        else         =&gt; &quot;large&quot;
+        | n 10 &lt;  ? &quot;small&quot;
+        | n 100 &lt; ? &quot;middling&quot;
+        | _         &quot;large&quot;
     end ;
 3 size .  30 size .  300 size .</code></pre>
 <pre class="text"><code>small middling large</code></pre>
@@ -254,10 +254,25 @@ which may be negative. <code>_</code> names a number nobody reads.</p>
 <pre class="forth"><code>1 3 for i =&gt; 1 3 for j =&gt; i j * . end cr end</code></pre>
 <pre class="text"><code>1 2
 2 4</code></pre>
-<p><code>while</code> has a test before <code>=&gt;</code>, and goes
-round for as long as it leaves true.</p>
-<pre class="forth"><code>1 while dup 100 &lt; =&gt; 2 * end .</code></pre>
+<p><code>while</code> has a test before <code>?</code>, and goes round
+for as long as it leaves true.</p>
+<pre class="forth"><code>1 while dup 100 &lt; ? 2 * end .</code></pre>
 <pre class="text"><code>128</code></pre>
+<p><code>loop</code> is for when you choose the next value yourself.
+After <code>loop</code> come names with their starting values, then the
+test, the step and the body, separated by <code>|</code>. The step
+leaves the next value of each name, in order.</p>
+<pre class="forth"><code>loop i 6 j 9 | i j &lt; ? | i 1 +  j 1 - | i . j . end</code></pre>
+<pre class="text"><code>6 9 7 8</code></pre>
+<p><code>if</code> and <code>while</code> also have a form with a
+<code>'</code> that takes quotations after the word, and no
+<code>end</code>. <code>when'</code> is an <code>if'</code> with nothing
+to do otherwise. Use them for something short, or for quotations a word
+is handed; the blocks are for everything else.</p>
+<pre class="forth"><code>5 0 &gt; if&#39; &#39;(&quot;yes&quot;) &#39;(&quot;no&quot;) print cr
+1 while&#39; &#39;(100 &lt;) &#39;(2 *) . cr</code></pre>
+<pre class="text"><code>yes
+128</code></pre>
 <p>Because a block is part of the code around it, adding up needs
 nothing but a local:</p>
 <pre class="forth"><code>: total ( [num] -- num )  v =&gt;
@@ -268,7 +283,7 @@ nothing but a local:</p>
 <pre class="text"><code>18</code></pre>
 <p>A word may also call itself. When that is the last thing it does, it
 takes no extra room, so it can go on as long as you like.</p>
-<pre class="forth"><code>: countdown ( num -- )  dup 0 = if drop &quot;go&quot; print else dup . 1- countdown end ;
+<pre class="forth"><code>: countdown ( num -- )  dup 0 = if drop &quot;go&quot; print | dup . 1- countdown end ;
 3 countdown</code></pre>
 <pre class="text"><code>3 2 1 go</code></pre>
 <h2 id="quotations">Quotations</h2>
@@ -364,6 +379,49 @@ major 4 has? .  major 3 has? . cr
 <pre class="text"><code>true false
 true
 [0 7] [0 3 4 7] [4]</code></pre>
+<h2 id="sorted-maps-and-lists">Sorted maps and lists</h2>
+<p>A map is in no particular order. <code>#sorted-map{ }</code> keeps
+its keys in order, so you can ask for what lies between two of them, or
+for the next one. Here the keys are beats:</p>
+<pre class="forth"><code>#sorted-map{ 4 :snare 0 :kick 6 :hat 2 :hat } to beats
+beats . cr
+beats 2 from 5 until . cr
+beats 4 after lowest . cr
+beats 3 :clap assoc keys .</code></pre>
+<pre class="text"><code>#sorted-map{0 :kick 2 :hat 4 :snare 6 :hat}
+#sorted-map{2 :hat 4 :snare}
+6
+[0 2 3 4 6]</code></pre>
+<p><code>#sorted-set{ }</code> is a set in order. The other words for
+maps and sets work on these as well.</p>
+<p>A list is added to at the front, where a vector is added to at the
+end.</p>
+<pre class="forth"><code>( 2 3 ) 1 add dup . first . cr
+( 1 2 3 ) &#39;(10 *) map .</code></pre>
+<pre class="text"><code>(1 2 3) 1
+[10 20 30]</code></pre>
+<h2 id="lazy-sequences">Lazy sequences</h2>
+<p>A lazy sequence works an item out when you ask for it. So it can go
+on for ever, as long as you take only some of it. <code>iterate</code>
+starts with a value and keeps applying a quotation:</p>
+<pre class="forth"><code>1 &#39;(2 *) iterate to powers
+powers 8 take . cr
+powers &#39;(1000 &gt;) find . cr
+[ :kick :hat :snare :hat ] cycle 6 take .</code></pre>
+<pre class="text"><code>(1 2 4 8 16 32 64 128)
+1024
+(:kick :hat :snare :hat :kick :hat)</code></pre>
+<p><code>map</code>, <code>filter</code> and <code>zip</code> of a lazy
+sequence are lazy too:</p>
+<pre class="forth"><code>[ :a :b :c ] 0 &#39;1+ iterate zip . cr
+0 &#39;1+ iterate &#39;(dup *) map &#39;(2 mod 0=) filter 4 take .</code></pre>
+<pre class="text"><code>([:a 0] [:b 1] [:c 2])
+(0 4 16 36)</code></pre>
+<p>To say yourself how one goes on, give <code>lazy-seq</code> a
+quotation. It is run when the next item is wanted:</p>
+<pre class="forth"><code>: fibs ( num num -- [num] ) a b =&gt; &#39;(b a b + fibs) lazy-seq a add ;
+0 1 fibs 10 take .</code></pre>
+<pre class="text"><code>(0 1 1 2 3 5 8 13 21 34)</code></pre>
 <h2 id="arrays-and-buffers">Arrays and buffers</h2>
 <p>An array holds numbers of one size, packed side by side:
 <code>#u8[ ]</code> takes a byte for each. It never changes. A buffer,
@@ -444,15 +502,15 @@ tests whether a value is of a type, or fits it.</p>
 <h2 id="tagged-unions-and-match">Tagged unions and match</h2>
 <p>A union is one of several variants, each with a value or with none.
 <code>match ... end</code> runs the arm for the variant. An arm starts
-<code>:variant =&gt;</code> and has the variant's value on the stack, or
-<code>:variant name =&gt;</code> to name it. Every variant needs an arm,
-or give <code>else =&gt;</code>.</p>
+<code>| :variant ?</code> and has the variant's value on the stack, or
+<code>| :variant name ?</code> to name it. Every variant needs an arm,
+or give <code>| _</code>.</p>
 <pre class="forth"><code>union Event  note num  chord Vec  rest ;
 : describe ( event -- )
     match
-        :note n  =&gt; &quot;note &quot; print n .
-        :chord   =&gt; &quot;chord &quot; print .
-        :rest    =&gt; &quot;rest &quot; print
+        | :note n  ? &quot;note &quot; print n .
+        | :chord   ? &quot;chord &quot; print .
+        | :rest    ? &quot;rest &quot; print
     end cr ;
 60 Event.note describe
 [ 60 64 67 ] Event.chord describe

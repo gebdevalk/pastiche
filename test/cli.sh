@@ -219,6 +219,10 @@ check 'a Zig vocabulary is checked' 0 '3 modules checked' "$pstc" check
 check 'and runs' 0 42 "$pstc" run
 check 'and is built in' 0 'built' "$pstc" build
 check 'and the program needs no Zig' 0 42 env -i ./build/native
+printf ': treble ( num -- num ) 3 * ;\nto-zig!: treble\n: main ( -- ) 14 treble . cr ;\n' >src/main.pstc
+check 'a translated word is built in' 0 'built' "$pstc" build
+check 'and that program needs no Zig' 0 42 env -i ./build/native
+printf 'use: trio\n: main ( -- ) 14 treble . cr ;\n' >src/main.pstc
 printf 'pub fn treble(x: i64) i64 { return x * ; }\n' >src/trio.zig
 check 'a Zig mistake is shown' 1 'zig could not build' "$pstc" run
 cd ..
