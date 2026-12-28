@@ -597,7 +597,7 @@ const rational = vm_mod.rational;
 const debug = @import("debug.zig");
 
 /// An int or a fraction as a fraction; anything else is a type error.
-fn frac(v: Value) Error!rational.Frac {
+pub fn frac(v: Value) Error!rational.Frac {
     return switch (v) {
         .int => |i| .{ .num = i, .den = 1 },
         .rat => |r| .{ .num = r.num, .den = r.den },

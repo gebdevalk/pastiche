@@ -3036,3 +3036,28 @@ test "going through a long lazy sequence keeps none of it" {
         "0 '1+ iterate '(dup look) map 200002 skip first . two @ one @ - 1000000 < .");
     try testing.expectEqualStrings("200001 true 200002 true ", aw.written());
 }
+
+test "arrays and buffers of r32 fractions, four bytes each" {
+    try expectOut("#r32[1/4 1/8 -3/2] 1/8 -3/2 3 [1/4 1/8 -3/2] ", "#r32[ 1/4 1/8 -3/2 ] to a a . a 1 get . a -1 get . a len . a >vec .");
+    // new ones are 0/1
+    try expectOut("*r32[0/1 0/1] *r32[1/3 0/1] #r32[1/3 0/1] *r32[1/16 1/16] ", "2 buffer r32 to b b . b 0 1/3 set! b . b freeze . b 1/16 fill! b .");
+    try expectOut("#r32[1/4 1/2] #r32[1/8 -3/2] #r32[7/8 1/8] true 1 ", "[ 1/4 40000/80000 ] >array r32 . #r32[ 1/4 1/8 -3/2 ] tail . #r32[ 1/4 1/8 ] to a a 0 7/8 assoc . a 1/8 has? . a 1/8 index .");
+    try expectOut("#r32[1/2 1/4] #r32[1/2 1/4] #r32[1/12 1/24] #r32[1/4 1/8 1/1] true (1/2 1/4) ", "#r32[ 1/4 1/8 ] to a a a array+ . a 2 array* . a 1/3 array* . a #r32[ 1/1 ] concat . a #r32[ 1/4 1/8 ] = . a lazy-seq '(2 *) map .");
+    // both ends of both parts
+    try expectOut("#r32[-32768/1 32767/1 1/32767 -32768/32767 0/1] ", "#r32[ -32768/1 32767/1 1/32767 -32768/32767 0/1 ] .");
+    try expectOut("#r32[1/4] ", "self to me '( parent #r32[ 1/4 ] send ) thread to t receive . t wait");
+    for ([_][]const u8{ "#r32[ 1/32768 ]", "#r32[ 20000/1 ] dup array+", "#r32[ 1/200 ] 1/200 array*", "2 buffer r32 0 32768/1 set!" }) |src| try expectErr(error.OutOfRange, src);
+    for ([_][]const u8{ "#r32[ 1 ]", "#r32[ 0.5 ]", "#r32[ 1/2 ] 0.5 array*", "#r32[ 1/2 ] #f32[ 0.5 ] array+" }) |src| try expectErr(error.TypeMismatch, src);
+    const put = ": put ( Buffer num num -- ) b n d => 0 b len for i => b i n d i + ratio set! end ; ";
+    try sameCompiled(put ++
+        \\: total ( Array -- num ) a => 0/1 to s 0 a len for i => s a i get + to s end s ;
+        \\: own ( num -- num ) n => 0/1 to s n buffer r32 to b 0 n for i => b i i 7 - 8 ratio set! end 0 n for i => s b i get + to s end s ;
+        \\#r32[ 1/4 1/8 1/8 1/2 ] total . 5 buffer r32 total . #r32[ -32768/1 1/32767 -1/3 ] total . 300 own .
+        \\200 buffer r32 to b b -32768 1 put b . b 7 32567 put b . b freeze 199 get .
+    );
+    for ([_][]const u8{ "200 buffer r32 7 32571 put", "200 buffer r32 -32769 1 put" }) |src| {
+        const text = try std.fmt.allocPrint(testing.allocator, "{s}{s}", .{ put, src });
+        defer testing.allocator.free(text);
+        try expectErr(error.OutOfRange, text);
+    }
+}

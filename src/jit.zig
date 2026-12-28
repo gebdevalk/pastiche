@@ -3100,9 +3100,16 @@ const Compiler = struct {
             .i64, .u64, .f64 => &.{ 0x48, 0x8b, 0x04, 0xc1 },
             // cvtss2sd xmm0; movq rax, xmm0
             .f32 => &.{ 0xf3, 0x0f, 0x5a, 0x04, 0x81, 0x66, 0x48, 0x0f, 0x7e, 0xc0 },
+            // mov ecx, [rcx+rax*4]; movsx eax, cx; shr ecx, 16; inc ecx; shl rcx, 32; or rax, rcx:
+            // 16 bits each, the denominator less one (arrays.zig), to 32 bits each (`pack`)
+            .r32 => &.{ 0x8b, 0x0c, 0x81, 0x0f, 0xbf, 0xc1, 0xc1, 0xe9, 16, 0xff, 0xc1, 0x48, 0xc1, 0xe1, 32, 0x48, 0x09, 0xc8 },
             else => return error.No,
         });
-        try c.store(try push(b, if (m.elem == .f32 or m.elem == .f64) .float else .num));
+        try c.store(try push(b, switch (m.elem) {
+            .f32, .f64 => .float,
+            .r32 => .ratio,
+            else => .num,
+        }));
     }
 
     fn setItem(c: *Compiler, b: *Body) Failed!void {
@@ -3141,6 +3148,8 @@ const Compiler = struct {
             try c.bail(&.{ 0x0f, 0x82 }); // jb
             c.patch(fits, c.out.items.len);
         } else try c.check(m.elem, x.ty);
+        // mov rcx, rax; shr rcx, 32; dec ecx; shl ecx, 16; movzx eax, ax; or eax, ecx
+        if (m.elem == .r32) try c.bytes(&.{ 0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe9, 32, 0xff, 0xc9, 0xc1, 0xe1, 16, 0x0f, 0xb7, 0xc0, 0x09, 0xc8 });
         try c.bytes(&.{ 0x48, 0x89, 0xc2 }); // mov rdx, rax
         try c.bounded(m, i);
         try c.slot(&.{ 0x48, 0x8b, 0x8c, 0x24 }, m.ptr);

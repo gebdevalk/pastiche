@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 10:54</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 11:02</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -133,8 +133,8 @@ it.</p>
 <tr class="even">
 <td><code>#u8[ 144 60 100 ]</code></td>
 <td><code>:Array</code></td>
-<td>sized numbers, packed: <code>u8</code> or any other whole or decimal
-type</td>
+<td>sized numbers, packed: <code>u8</code>, any other whole or decimal
+type, or <code>r32</code></td>
 </tr>
 <tr class="odd">
 <td><code>*u8[ 0 0 ]</code></td>
@@ -225,8 +225,8 @@ is at most 32767: enough for note lengths</td>
 </tbody>
 </table>
 <pre><code>1/4 is r32 .  300 is u8 .              \ true false</code></pre>
-<p>There are no arrays of fractions. <code>any</code> is any value at
-all.</p>
+<p><code>r32</code> is the one fraction an array can hold.
+<code>any</code> is any value at all.</p>
 <p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
 <code>[ 1 2 + ]</code> is <code>[3]</code>. <code>'[ 1 :a "x" ]</code>
 is data, read and not run. Comments are <code>\</code> to the end of the
@@ -404,11 +404,11 @@ own item. Only one that is all worked out can be sent to a thread, so
 send <code>&gt;vec</code> of it; a new thread may be given any.</p>
 <h3 id="arrays-and-buffers">Arrays and buffers</h3>
 <p>Both hold numbers of one size, side by side:
-<code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64</code>. A
-<code>u8</code> takes one byte, where a vector spends sixteen or more on
-each item. An <strong>array</strong> never changes; a
-<strong>buffer</strong> is changed in place, like a box, so fill one and
-<code>freeze</code> it.</p>
+<code>i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64 r32</code>. A
+<code>u8</code> takes one byte and an <code>r32</code> four, where a
+vector spends sixteen or more on each item. An <strong>array</strong>
+never changes; a <strong>buffer</strong> is changed in place, like a
+box, so fill one and <code>freeze</code> it.</p>
 <table>
 <thead>
 <tr class="header">
@@ -459,11 +459,16 @@ each item. An <strong>array</strong> never changes; a
 nothing is converted: <code>#f32[ 1.0 ]</code>, not
 <code>#f32[ 1 ]</code>. Sums and products that do not fit are
 <code>out of range</code> too. <code>array*</code> takes a whole number
-for whole-number arrays. An <code>f32</code> item keeps only 32 bits, so
-<code>0.1</code> comes back as <code>0.10000000149011612</code>.
-<code>map</code>, <code>filter</code> and <code>each</code> take
-vectors: go through <code>&gt;vec</code>. Arrays can be sent to threads;
-buffers, like boxes, cannot.</p>
+for whole-number arrays, and that or a fraction for <code>r32</code>. A
+whole number in an <code>r32</code> array is written <code>1/1</code>.
+An <code>f32</code> item keeps only 32 bits, so <code>0.1</code> comes
+back as <code>0.10000000149011612</code>. <code>map</code>,
+<code>filter</code> and <code>each</code> take vectors: go through
+<code>&gt;vec</code>. Arrays can be sent to threads; buffers, like
+boxes, cannot.</p>
+<pre><code>#r32[ 1/4 1/8 1/8 1/2 ] to durs
+durs 1 get .                           \ 1/8
+durs 2/3 array* .                      \ #r32[1/6 1/12 1/12 1/3]</code></pre>
 <h3 id="words-for-every-collection">Words for every collection</h3>
 <p>Five words do what fits the collection they are given. The collection
 lies deepest.</p>

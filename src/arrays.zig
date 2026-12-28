@@ -3,6 +3,8 @@
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const records = @import("record.zig");
+const rational = @import("rational.zig");
+const frac = @import("prims.zig").frac;
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Vec = vm_mod.Vec;
@@ -16,11 +18,15 @@ pub const Array = struct {
     start: usize,
     len: usize,
 
+    /// A fraction in four bytes. The denominator is kept less one, so that zero bytes, as new
+    /// memory is, are 0/1. Compiled code reads and writes it too (jit.zig).
+    const Fraction = packed struct(u32) { num: i16, under: u16 };
+
     pub fn width(k: Kind) usize {
         return switch (k) {
             .i8, .u4, .u7, .u8 => 1,
             .i16, .u16 => 2,
-            .i32, .u32, .f32 => 4,
+            .i32, .u32, .f32, .r32 => 4,
             else => 8,
         };
     }
@@ -47,6 +53,10 @@ pub const Array = struct {
             .i64, .u64 => .{ .int = x.at(i, i64).* },
             .f32 => .{ .float = x.at(i, f32).* },
             .f64 => .{ .float = x.at(i, f64).* },
+            .r32 => {
+                const r = x.at(i, Fraction).*;
+                return .{ .rat = .{ .num = r.num, .den = @as(i64, r.under) + 1 } };
+            },
             else => unreachable,
         };
     }
@@ -63,6 +73,7 @@ pub const Array = struct {
             .i64, .u64 => x.at(i, i64).* = v.int,
             .f32 => x.at(i, f32).* = @floatCast(v.float),
             .f64 => x.at(i, f64).* = v.float,
+            .r32 => x.at(i, Fraction).* = .{ .num = @intCast(v.rat.num), .under = @intCast(v.rat.den - 1) },
             else => unreachable,
         }
     }
@@ -78,7 +89,7 @@ pub const Array = struct {
 pub fn elementKind(name: []const u8) ?Kind {
     const k = std.meta.stringToEnum(Kind, name) orelse return null;
     return switch (k) {
-        .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64 => k,
+        .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64, .f32, .f64, .r32 => k,
         else => null,
     };
 }
@@ -221,6 +232,8 @@ fn add(vm: *Vm) Error!void {
     for (0..a.len) |i| {
         const v: Value = if (isFloat(a.elem))
             .{ .float = a.get(i).float + b.get(i).float }
+        else if (a.elem == .r32)
+            .{ .rat = try rational.add(try frac(a.get(i)), try frac(b.get(i))) }
         else
             .{ .int = std.math.add(i64, a.get(i).int, b.get(i).int) catch return error.OutOfRange };
         try out.set(i, v);
@@ -236,6 +249,10 @@ fn times(vm: *Vm) Error!void {
         if (x != .float and x != .int and x != .rat) return error.TypeMismatch;
         const by = vm_mod.number(x).?;
         for (0..a.len) |i| try out.set(i, .{ .float = a.get(i).float * by });
+    } else if (a.elem == .r32) {
+        if (x != .int and x != .rat) return error.TypeMismatch;
+        const by = try frac(x);
+        for (0..a.len) |i| try out.set(i, .{ .rat = try rational.mul(try frac(a.get(i)), by) });
     } else {
         if (x != .int) return error.TypeMismatch;
         for (0..a.len) |i| try out.set(i, .{ .int = std.math.mul(i64, a.get(i).int, x.int) catch return error.OutOfRange });

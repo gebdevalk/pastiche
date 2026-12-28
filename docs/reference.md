@@ -40,7 +40,7 @@ file's `use:` and `in:` end with it.
 | `'( ... ) lazy-seq` | `:LazySeq` | lazy sequence, whose items are worked out when asked for |
 | `#sorted-map{ 4 :b 0 :a }` | `:SortedMap` | a map in the order of its keys |
 | `#sorted-set{ 3 1 2 }` | `:SortedSet` | a set in order |
-| `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed: `u8` or any other whole or decimal type |
+| `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed: `u8`, any other whole or decimal type, or `r32` |
 | `*u8[ 0 0 ]` | `:Buffer` | the same, changed in place |
 | `'(dup *)` | `:Quot` | quotation |
 | `0 <box>` | `:Box` | holds a value that can be replaced |
@@ -66,7 +66,7 @@ number fits one:
 
     1/4 is r32 .  300 is u8 .              \ true false
 
-There are no arrays of fractions. `any` is any value at all.
+`r32` is the one fraction an array can hold. `any` is any value at all.
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
 read and not run. Comments are `\` to the end of the line, and `( a b -- c )`:
@@ -164,8 +164,8 @@ is one that needs its own item. Only one that is all worked out can be sent to a
 
 ### Arrays and buffers
 
-Both hold numbers of one size, side by side: `i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64`.
-A `u8` takes one byte, where a vector spends sixteen or more on each item. An **array** never
+Both hold numbers of one size, side by side: `i8 i16 i32 i64 u4 u7 u8 u16 u32 u64 f32 f64 r32`.
+A `u8` takes one byte and an `r32` four, where a vector spends sixteen or more on each item. An **array** never
 changes; a **buffer** is changed in place, like a box, so fill one and `freeze` it.
 
 | Word | |
@@ -182,9 +182,14 @@ changes; a **buffer** is changed in place, like a box, so fill one and `freeze` 
 
 A value that does not fit is refused, as in a struct field, and nothing is converted:
 `#f32[ 1.0 ]`, not `#f32[ 1 ]`. Sums and products that do not fit are `out of range` too.
-`array*` takes a whole number for whole-number arrays. An `f32` item keeps only 32 bits, so
+`array*` takes a whole number for whole-number arrays, and that or a fraction for `r32`. A whole
+number in an `r32` array is written `1/1`. An `f32` item keeps only 32 bits, so
 `0.1` comes back as `0.10000000149011612`. `map`, `filter` and `each` take vectors: go
 through `>vec`. Arrays can be sent to threads; buffers, like boxes, cannot.
+
+    #r32[ 1/4 1/8 1/8 1/2 ] to durs
+    durs 1 get .                           \ 1/8
+    durs 2/3 array* .                      \ #r32[1/6 1/12 1/12 1/3]
 
 ### Words for every collection
 
