@@ -11,7 +11,7 @@ const Error = std.mem.Allocator.Error;
 /// The block the last string made is in: `block` keeps it from being given to another.
 pub const Tail = struct { block: []u8 = &.{}, used: usize = 0 };
 
-pub fn concat(vm: *Vm, a: []const u8, b: []const u8) Error![]const u8 {
+pub fn concat(vm: *Vm, a: []const u8, b: []const u8) align(64) Error![]const u8 {
     if (b.len == 0) return a;
     if (a.len == 0) return b;
     const len = a.len + b.len;
@@ -33,9 +33,11 @@ pub fn concat(vm: *Vm, a: []const u8, b: []const u8) Error![]const u8 {
 }
 
 /// `v` as `>str` writes it
-pub fn of(vm: *Vm, v: Value) Error![]const u8 {
+pub fn of(vm: *Vm, v: Value) align(64) Error![]const u8 {
     // on the machine stack first: a block that grows as it is written stays too large
     var buf: [128]u8 = undefined;
+    // the usual one, without the way through everything that can be written
+    if (v == .int) return vm.a.dupe(u8, std.fmt.bufPrint(&buf, "{d}", .{v.int}) catch unreachable);
     var w: std.Io.Writer = .fixed(&buf);
     if (vm_mod.writeValue(&w, v, false)) |_| return vm.a.dupe(u8, w.buffered()) else |_| {}
     var aw: std.Io.Writer.Allocating = .init(vm.a);

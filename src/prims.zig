@@ -565,18 +565,20 @@ pub fn register(vm: *Vm) !void {
 
 // ----------------------------------------------------------------- stack --
 
-fn dup(vm: *Vm) Error!void {
+// The hottest words start on a 64-byte boundary, as the loop that calls them does. Without
+// it, how fast they are depends on where unrelated changes happen to leave them.
+fn dup(vm: *Vm) align(64) Error!void {
     try vm.push(try vm.peek());
 }
-fn drop(vm: *Vm) Error!void {
+fn drop(vm: *Vm) align(64) Error!void {
     _ = try vm.pop();
 }
-fn swap(vm: *Vm) Error!void {
+fn swap(vm: *Vm) align(64) Error!void {
     const items = vm.stack.items;
     if (items.len < 2) return error.StackUnderflow;
     std.mem.swap(Value, &items[items.len - 1], &items[items.len - 2]);
 }
-fn over(vm: *Vm) Error!void { // a b -- a b a
+fn over(vm: *Vm) align(64) Error!void { // a b -- a b a
     const items = vm.stack.items;
     if (items.len < 2) return error.StackUnderflow;
     try vm.push(items[items.len - 2]);
@@ -649,21 +651,21 @@ fn arith(vm: *Vm, comptime op: enum { add, sub, mul, div }) Error!void {
     }) catch |e| return ratErr(e);
     try vm.push(.{ .rat = r });
 }
-fn add(vm: *Vm) Error!void {
+fn add(vm: *Vm) align(64) Error!void {
     return arith(vm, .add);
 }
-fn sub(vm: *Vm) Error!void {
+fn sub(vm: *Vm) align(64) Error!void {
     return arith(vm, .sub);
 }
-fn mul(vm: *Vm) Error!void {
+fn mul(vm: *Vm) align(64) Error!void {
     return arith(vm, .mul);
 }
 /// Whole numbers divide truncating (`7 2 /` is 3); with a fraction on either
 /// side the quotient is exact (`7 2 ratio 2 /` is 7/4). `ratio` makes 7/2.
-fn div(vm: *Vm) Error!void {
+fn div(vm: *Vm) align(64) Error!void {
     return arith(vm, .div);
 }
-fn mod(vm: *Vm) Error!void {
+fn mod(vm: *Vm) align(64) Error!void {
     const b = try vm.popInt();
     const a = try vm.popInt();
     if (b == 0) return error.DivideByZero;
@@ -715,7 +717,7 @@ fn denominator(vm: *Vm) Error!void {
 }
 
 const valuesEqual = vm_mod.valuesEqual;
-fn eq(vm: *Vm) Error!void {
+fn eq(vm: *Vm) align(64) Error!void {
     const b = try vm.pop();
     const a = try vm.pop();
     try vm.push(.{ .boolean = try lazy.same(vm, a, b) });
@@ -755,7 +757,7 @@ pub fn order(a: Value, b: Value) Error!std.math.Order {
     return if (try lessThan(b, a)) .gt else .eq;
 }
 /// ( a b -- ? )
-fn lt(vm: *Vm) Error!void {
+fn lt(vm: *Vm) align(64) Error!void {
     const b = try vm.pop();
     const a = try vm.pop();
     if (a == .int and b == .int) return vm.push(.{ .boolean = a.int < b.int });
