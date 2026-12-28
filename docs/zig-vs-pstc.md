@@ -95,8 +95,8 @@ since, for the language as it now is.
 
 - **Type checking gets weaker.** The checker has a signature for each Zig word. It infers
   `join*` as `( a b -- c )` and `sort*` as `( a -- a )`, where it knows `vec` and `str` for
-  the originals, and it cannot infer `catch*` at all. Every definition that used `catch`
-  would go unchecked.
+  the originals, and it cannot follow `catch*` at all: it needs `any` in its signature, so
+  what it takes and gives is no longer checked.
 - **`pure` would refuse some.** `split` and `sort` as written build their result in a
   box, so they would need to be on the trusted list in `src/pure.zig`.
 - **Behaviour differs.** `not`, `and` and `or` also work on the bits of whole numbers; the
@@ -118,7 +118,7 @@ recommended, are done. They do not change the speed verdict.
 : not* ( ? -- ? )  if false | true end ;
 : gcd* ( a b -- g )  dup 0 = if drop abs | swap over mod gcd* end ;
 : lcm* ( a b -- l )  a b =>  a b gcd* to g  a b * abs  g  g 0 = if drop | / end ;
-: catch* ( x quot -- x' )
+: catch* ( any any -- any )
     over type-of dup :error =
     if drop call | :ok = if 2drop | drop end end ;
 

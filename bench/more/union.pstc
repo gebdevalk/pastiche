@@ -1,0 +1,4 @@
+union Shape  circle num square num none ;
+: area ( Shape -- num ) match | :circle r ? r r * 3 * | :square s ? s s * | :none ? 0 end ;
+: work ( num -- num ) n => 0 to t 0 n for i => i 3 mod 0 = if i 7 mod Shape.circle | i 5 mod Shape.square end area t + to t end t ;
+2000000 work .

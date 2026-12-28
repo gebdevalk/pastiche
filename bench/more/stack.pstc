@@ -1,0 +1,2 @@
+: go ( num -- num ) n => [ ] to s 0 to t 0 n for i => s i add i 1 + add to s s pop to x to s t x + to t end t s length + ;
+300000 go .

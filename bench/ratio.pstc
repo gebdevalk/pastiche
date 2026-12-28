@@ -1,0 +1,2 @@
+: work ( num -- r128 )  n => 0/1 to a 1 n for i => a 1 i 10 mod 1 + ratio + to a end a ;
+1000000 work .

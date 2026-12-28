@@ -1,0 +1,3 @@
+: work ( num -- num )  n => <map> to m 0 n for i => m i 1000 mod i assoc to m end 0 to a 0 n for i => a m i 1000 mod get + to a end a ;
+to-zig: work
+500000 work .

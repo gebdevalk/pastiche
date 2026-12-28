@@ -1,0 +1,2 @@
+: work ( num -- num )  n => 0.0 to a 0 n for i => a 1.5 + 0.999 * to a end a ;
+3000000 work .

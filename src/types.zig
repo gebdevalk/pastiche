@@ -55,12 +55,19 @@ const Item = struct {
     elem: ?Kind = null,
     /// of a map whose values are `elem`: the kind of its keys
     key: ?Kind = null,
+    /// its items, or a map's values, are seen to be of more than one kind: not the same as
+    /// not knowing what they are
+    mixed: bool = false,
+    mixed_keys: bool = false,
     /// what a signature said it is
     decl: ?*const T = null,
 };
 
 /// Part of a body: what one side of a branch or one pass of a loop runs.
-const Range = struct { code: *const Code, from: usize, to: usize, locals: []?Item, index: bool = false };
+const Range = struct { code: *const Code, from: usize, to: usize, locals: []?Item, index: bool = false, narrow: ?Narrow = null };
+
+/// In the branch that `name is str` leads to, the local `name` is a str.
+const Narrow = struct { slot: u32, kind: Kind, of: ?*const records.Type };
 
 /// What a branch or a loop may run.
 const Path = union(enum) { quot: Item, range: Range };
@@ -397,14 +404,18 @@ const Checker = struct {
                 const k = c.kindOf(x.ty);
                 if (k == .array or k == .buffer) return c.accept(try c.item(.num), e, b);
                 try c.need(x.ty, .vec);
+                try c.oneKind(x.mixed, e);
                 if (try c.elemOf(x)) |el| try c.accept(el, e, b);
             },
             .set, .box => |e| {
                 try c.need(x.ty, kindOfT(t).?);
+                try c.oneKind(x.mixed, e);
                 if (try c.elemOf(x)) |el| try c.accept(el, e, b);
             },
             .map => |kv| {
                 try c.need(x.ty, .map);
+                try c.oneKind(x.mixed_keys, kv[0]);
+                try c.oneKind(x.mixed, kv[1]);
                 if (x.decl) |d| if (d.* == .map) {
                     for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
                     return;
@@ -431,6 +442,26 @@ const Checker = struct {
                 };
             },
         }
+    }
+
+    /// A collection seen to hold more than one kind is not one of `t`, where that names a
+    /// type. `any` takes it, and a letter is left to the caller.
+    fn oneKind(c: *Checker, mixed: bool, t: *const T) Stop!void {
+        if (!mixed or (t.* != .kind and t.* != .record)) return;
+        c.why = "it holds values of more than one type";
+        return error.Clash;
+    }
+
+    /// Are two of every `by`th of `given`, from `from` on, known to differ in kind?
+    fn mixes(c: *Checker, given: []const Item, from: usize, by: usize) bool {
+        var first: ?Kind = null;
+        var i = from;
+        while (i < given.len) : (i += by) if (c.kindOf(given[i].ty)) |k| {
+            if (first) |f| {
+                if (f != k) return true;
+            } else first = k;
+        };
+        return false;
     }
 
     /// The kind that every `by`th of `given` has, from `from` on; null if they differ.
@@ -636,7 +667,7 @@ const Checker = struct {
                 var elem: ?Kind = null;
                 for (0..x.len) |i| {
                     const k = valueKind(x.get(i)) orelse break :blk try c.item(.vec);
-                    if (i != 0 and elem != k) break :blk try c.item(.vec);
+                    if (i != 0 and elem != k) break :blk .{ .ty = try c.fresh(.vec), .mixed = true };
                     elem = k;
                 }
                 break :blk .{ .ty = try c.fresh(.vec), .elem = elem };
@@ -704,7 +735,7 @@ const Checker = struct {
                 .branch => |x| {
                     _ = try c.popKind(.bool);
                     try c.branch(
-                        .{ .range = .{ .code = code, .from = at, .to = at + x.to, .locals = locals } },
+                        .{ .range = .{ .code = code, .from = at, .to = at + x.to, .locals = locals, .narrow = c.narrowing(r, at - 1) } },
                         .{ .range = .{ .code = code, .from = at + x.to, .to = at + x.end, .locals = locals } },
                     );
                     at += x.end;
@@ -739,13 +770,38 @@ const Checker = struct {
         try c.runCode(code);
     }
 
+    /// What the branch at `at` says about a local of which nothing is known: it follows
+    /// `name is Type`.
+    fn narrowing(c: *Checker, r: Range, at: usize) ?Narrow {
+        if (at < r.from + 3) return null;
+        const tested = r.code.ops[at - 3 .. at];
+        if (tested[0] != .local_get or tested[1] != .push or tested[1].push != .kw or tested[2] != .call) return null;
+        if (c.vm.kernel.words.get("is-type?") != tested[2].call) return null;
+        const slot = tested[0].local_get;
+        if (slot >= r.locals.len) return null;
+        const have = r.locals[slot] orelse return null;
+        if (c.kindOf(have.ty) != null) return null;
+        const name = tested[1].push.kw;
+        if (c.vm.structs.get(name)) |t| return .{ .slot = slot, .kind = .record, .of = t };
+        const written = @import("prims.zig").kindWritten(name) orelse return null;
+        return .{ .slot = slot, .kind = fieldKind(written) orelse return null, .of = null };
+    }
+
     fn follow(c: *Checker, p: Path) Stop!void {
         switch (p) {
             .quot => |q| try c.apply(q),
             .range => |r| {
                 // a `for` hands its body the index
                 if (r.index) try c.push(try c.item(.num));
+                const n = r.narrow orelse return c.runRange(r);
+                const before = r.locals[n.slot];
+                const own: Item = .{ .ty = try c.fresh(n.kind), .of = n.of };
+                r.locals[n.slot] = own;
                 try c.runRange(r);
+                // unless the branch gave the name something else
+                if (r.locals[n.slot]) |x| if (x.ty == own.ty) {
+                    r.locals[n.slot] = before;
+                };
             },
         }
     }
@@ -841,6 +897,8 @@ const Checker = struct {
                 bound[i] = try c.a.dupe(Var, c.vars.items);
             } else |e| switch (e) {
                 error.Clash => {
+                    // the test says what the value is: this is no branch never taken
+                    if (p == .range and p.range.narrow != null) return e;
                     failed = e;
                     why = c.why;
                 },
@@ -890,6 +948,8 @@ const Checker = struct {
                 .quot = if (sameQuot(p.*, q)) p.quot else null,
                 .elem = p.elem,
                 .key = p.key,
+                .mixed = p.mixed or q.mixed,
+                .mixed_keys = p.mixed_keys or q.mixed_keys,
                 .decl = if (same) p.decl else null,
             };
         }
@@ -1191,8 +1251,14 @@ const Checker = struct {
                         out.elem = k;
                     }
                 }
-                if (op == .close_set and !c.loose) out.elem = c.allOf(given, 0, 1);
+                if (op == .close and !c.loose) out.mixed = c.mixes(given, 0, 1);
+                if (op == .close_set and !c.loose) {
+                    out.elem = c.allOf(given, 0, 1);
+                    out.mixed = c.mixes(given, 0, 1);
+                }
                 if (op == .close_map and !c.loose) {
+                    out.mixed_keys = c.mixes(given, 0, 2);
+                    out.mixed = c.mixes(given, 1, 2);
                     out.key = c.allOf(given, 0, 2);
                     out.elem = c.allOf(given, 1, 2);
                 }
@@ -1357,10 +1423,11 @@ const Checker = struct {
                     },
                     else => {},
                 };
-                if (c.kindOf(v.ty) != .vec) return c.push(.{ .ty = v.ty });
-                // an empty literal takes the kind of what is put in it
                 const k = c.kindOf(x.ty);
-                var out: Item = .{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null };
+                const mixed = v.mixed or (v.elem != null and k != null and v.elem != k);
+                if (c.kindOf(v.ty) != .vec) return c.push(.{ .ty = v.ty, .mixed = mixed });
+                // an empty literal takes the kind of what is put in it
+                var out: Item = .{ .ty = v.ty, .elem = if (v.elem == k or v.lit == 0) k else null, .mixed = mixed };
                 if (v.lit == 0) if (x.decl) |d| {
                     const t = try c.a.create(T);
                     t.* = .{ .vec = d };

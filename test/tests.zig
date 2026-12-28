@@ -3080,3 +3080,21 @@ test "a word between brackets cannot take what stands before them" {
     try expectOut("(6 5 10 0 1 2) [1 5 20 {1 2}] ", "5 to x ( x 1 + x '( x 2 * ) call 0 3 for i => i end ) . [ 1 2 3 + ( 4 5 * ) sum { 1 2 } ] .");
     try expectOut("[0 3] (9 4) (2 1 2) (4) () ", "[ 0 3 for i => i end + ] . ( 1 2 0 5 for i => + i end ) . ( 1 2 swap over ) . ( 3 '(1 +) call ) . ( ) .");
 }
+
+test "after `is`, a local of which nothing was known is of that type in that branch" {
+    try expectErr(error.TypeMismatch, ": f ( any -- num ) x => x is str if x 1 + | 0 end ;");
+    try expectErr(error.TypeMismatch, ": f ( any -- num ) x => cond | x is str ? x 1 + | _ 0 end ;");
+    try expectOut("3 0 2 7 ", ": f ( any -- num ) x => cond | x is str ? x length | x is num ? x | _ 0 end ; \"abc\" f . true f . \"ab\" f . 7 f .");
+    try expectOut("3 0 ", "struct P a num ; : f ( any -- num ) x => x is P if x .a | 0 end ; #P{ 3 } f . 1 f .");
+    // a name given something else is what it was given
+    try expectOut("6 ", ": f ( any -- num ) x => x is str if 5 to x x 1 + | 0 end ; \"a\" f .");
+}
+
+test "a collection seen to hold more than one kind is refused where a signature names one" {
+    for ([_][]const u8{
+        ": f ( -- [num] ) [ 1 \"a\" ] ;",             ": f ( -- [num] ) [ 1 2 ] \"a\" add ;",
+        ": f ( -- #{num} ) #{ 1 \"a\" } ;",           ": f ( -- {str num} ) { \"a\" 1 \"b\" \"x\" } ;",
+        ": f ( -- {str num} ) { \"a\" 1 2 3 } ;",     ": f ( -- [num] ) [ ] 1 add \"a\" add ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    try expectOut("[1 \"a\"] [1 \"a\"] [1 2.5] ", ": f ( -- [any] ) [ 1 \"a\" ] ; f . [ 1 \"a\" ] . : g ( -- [num] ) [ 1 2.5 ] ; g .");
+}

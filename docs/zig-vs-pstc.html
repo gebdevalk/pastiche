@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html" aria-current="page">internals</a></nav>
-<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-28 09:20</p>
+<p class="stamp">Which Zig could be written in Pastiche? &middot; rendered 2026-12-28 12:57</p>
 <h1 id="which-zig-could-be-written-in-pastiche">Which Zig could be
 written in Pastiche?</h1>
 <p>A trial, not a change: the candidates were written in
@@ -249,9 +249,9 @@ it has been rewritten since, for the language as it now is.</p>
 signature for each Zig word. It infers <code>join*</code> as
 <code>( a b -- c )</code> and <code>sort*</code> as
 <code>( a -- a )</code>, where it knows <code>vec</code> and
-<code>str</code> for the originals, and it cannot infer
-<code>catch*</code> at all. Every definition that used
-<code>catch</code> would go unchecked.</li>
+<code>str</code> for the originals, and it cannot follow
+<code>catch*</code> at all: it needs <code>any</code> in its signature,
+so what it takes and gives is no longer checked.</li>
 <li><strong><code>pure</code> would refuse some.</strong>
 <code>split</code> and <code>sort</code> as written build their result
 in a box, so they would need to be on the trusted list in
@@ -276,7 +276,7 @@ verdict.</p>
 : not* ( ? -- ? )  if false | true end ;
 : gcd* ( a b -- g )  dup 0 = if drop abs | swap over mod gcd* end ;
 : lcm* ( a b -- l )  a b =&gt;  a b gcd* to g  a b * abs  g  g 0 = if drop | / end ;
-: catch* ( x quot -- x&#39; )
+: catch* ( any any -- any )
     over type-of dup :error =
     if drop call | :ok = if 2drop | drop end end ;
 

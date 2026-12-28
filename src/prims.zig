@@ -210,7 +210,7 @@ fn typeWritten(vm: *Vm) Error![]const u8 {
 fn isVecAlias(name: []const u8) bool {
     return std.mem.eql(u8, name, "Stack") or std.mem.eql(u8, name, "Queue");
 }
-fn kindWritten(name: []const u8) ?vm_mod.records.FieldKind {
+pub fn kindWritten(name: []const u8) ?vm_mod.records.FieldKind {
     const written = if (isVecAlias(name)) "Vec" else name;
     return for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k != .none and k != .record and std.mem.eql(u8, vm_mod.records.typeName(k), written)) break k;

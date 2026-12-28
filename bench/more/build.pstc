@@ -1,0 +1,4 @@
+: squares ( num -- [num] ) n => [ ] to out 0 n for i => out i i * add to out end out ;
+: total ( [num] -- num ) v => 0 to s 0 v length for i => s v i get + to s end s ;
+: go ( num -- num ) n => 0 to t 0 n for i => t 1000 squares total + to t end t ;
+1000 go .
