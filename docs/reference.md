@@ -123,6 +123,9 @@ needed when the last one added has to come first. The words for vectors read a l
 is nearly as quick. `map`, `filter`, `sort` and `reverse` make a vector of it, `>list` a list of a
 vector and `>vec` a vector of a list. A list cannot be a map's key.
 
+Between brackets of any kind, words use only what stands there too: `5 6 ( + 1 2 )` is an error,
+not a list that took the 5 and the 6. Give such a value a name first: `5 to x ( x 1 )`.
+
     ( 2 3 ) 1 add dup . first .       \ (1 2 3) 1
 
 As in Clojure, a list is equal to a vector of the same items, and a sorted map or set to a plain

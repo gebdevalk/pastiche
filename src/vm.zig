@@ -1607,6 +1607,7 @@ pub const Vm = struct {
             _ = self.builders.pop();
             // only read, so nothing of it runs
             if (self.dry) return;
+            try self.checkBrackets("end", code);
             if (self.auto != null) auto.start(self);
             if ((self.auto != null and auto.wanted(self, code)) or !jit.block(self, code)) try self.runCode(code) else if (self.auto != null) auto.ranBlock(self, code);
         }
@@ -2119,7 +2120,16 @@ pub const Vm = struct {
     }
 
     pub fn emit(self: *Vm, op: Op) Error!void {
-        if (self.builders.items.len == 0) return if (self.dry) self.readTop(op) else self.run(&.{op});
+        if (self.builders.items.len == 0) {
+            if (self.dry) return self.readTop(op);
+            if (op == .call) if (self.marks.getLastOrNull()) |mark| if (self.mayTakeBelow(op.call, self.stack.items.len -| mark)) {
+                try self.checkBrackets(op.call.name, &.{ .ops = &.{op}, .nslots = 0 });
+            };
+            try self.run(&.{op});
+            // where that could not be seen before it ran
+            if (self.marks.getLastOrNull()) |mark| if (self.stack.items.len < mark) return error.StackUnderflow;
+            return;
+        }
         const b = &self.builders.items[self.builders.items.len - 1];
         try b.ops.append(self.a, op);
         try b.lines.append(self.a, self.line());
@@ -2620,6 +2630,7 @@ pub const Vm = struct {
             try body.lines.insert(self.a, 0, if (body.lines.items.len > 0) body.lines.items[0] else self.line());
         }
         const code = try self.finishBody();
+        try self.checkBrackets("'( )", code);
         // the code is a constant; the values are those of the moment it is made
         const cl = try self.a.create(Closure);
         cl.* = .{ .code = code, .curried = &.{} };
@@ -2747,6 +2758,34 @@ pub const Vm = struct {
         word.imm = self.def_old.imm;
         // a new word that is refused leaves no name behind
         if (self.def_old.new) _ = self.def_old.vocab.words.remove(word.name);
+    }
+
+    /// Could `w` take more than `room` values? Where what it takes is not written down,
+    /// only with few there: what still reaches too far is seen when it runs.
+    fn mayTakeBelow(self: *Vm, w: *const Word, room: usize) bool {
+        if (types.arity(self, w)) |n| return n.in > room;
+        return room < 10;
+    }
+
+    /// Refuse code outside a definition, or a quotation, in which a word between brackets
+    /// takes what stands before them (types.zig). `name` is what the error calls it.
+    fn checkBrackets(self: *Vm, name: []const u8, code: *const Code) Error!void {
+        // a quotation runs somewhere else, so what is open here is not around it
+        const mark = if (code.quote) null else self.marks.getLastOrNull();
+        // more than any word takes is as good as all of them
+        const room: ?usize = if (mark) |m| @min(self.stack.items.len -| m, 64) else null;
+        if (room == null) for (code.ops) |op| {
+            if (op == .call and std.mem.eql(u8, op.call.name, "mark")) break;
+        } else return;
+        if (types.countsRight(self, code, room)) return;
+        // most of it is small: no pages asked for each word
+        var small = std.heap.stackFallback(16 << 10, std.heap.page_allocator);
+        var arena: std.heap.ArenaAllocator = .init(small.get());
+        defer arena.deinit();
+        const why = try types.takesBelow(self, arena.allocator(), code, room) orelse return;
+        self.err_token = name;
+        self.type_note = try self.a.dupe(u8, why);
+        return error.TypeMismatch;
     }
 
     /// Refuse a definition that can never work (types.zig).

@@ -3061,3 +3061,22 @@ test "arrays and buffers of r32 fractions, four bytes each" {
         try expectErr(error.OutOfRange, text);
     }
 }
+
+test "a word between brackets cannot take what stands before them" {
+    // each lost as many of its own values as were taken
+    for ([_][]const u8{
+        "5 6 ( + 1 2 3 )",                "5 6 [ + 1 2 3 ]",
+        "5 6 #{ + 1 2 3 }",               "5 6 { + 1 2 3 }",
+        "5 6 #u8[ + 1 2 3 ]",             "5 6 *u8[ + 1 2 3 ]",
+        "5 ( dup 1 )",                    "struct P x num y num ; 5 6 #P{ + 1 2 3 }",
+        // in a quotation, a loop, a word that takes it, and where the signature has `any`
+        "5 6 '( ( + 1 2 3 ) ) call",      "5 6 0 1 for i => ( + 1 2 3 ) . end",
+        "5 6 ( 0 1 for i => + end 1 2 )", ": g ( num num -- num num num ) + 1 2 ; 5 6 ( g )",
+        ": f ( any any -- any any any ) ( + 1 2 3 ) ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    // seen only when it runs
+    try expectErr(error.StackUnderflow, "5 6 '(+) to q ( q call 1 2 3 )");
+    // what they hold themselves is theirs
+    try expectOut("(6 5 10 0 1 2) [1 5 20 {1 2}] ", "5 to x ( x 1 + x '( x 2 * ) call 0 3 for i => i end ) . [ 1 2 3 + ( 4 5 * ) sum { 1 2 } ] .");
+    try expectOut("[0 3] (9 4) (2 1 2) (4) () ", "[ 0 3 for i => i end + ] . ( 1 2 0 5 for i => + i end ) . ( 1 2 swap over ) . ( 3 '(1 +) call ) . ( ) .");
+}

@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 11:02</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 11:39</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -336,6 +336,9 @@ one added has to come first. The words for vectors read a list too;
 vector of it, <code>&gt;list</code> a list of a vector and
 <code>&gt;vec</code> a vector of a list. A list cannot be a map's
 key.</p>
+<p>Between brackets of any kind, words use only what stands there too:
+<code>5 6 ( + 1 2 )</code> is an error, not a list that took the 5 and
+the 6. Give such a value a name first: <code>5 to x ( x 1 )</code>.</p>
 <pre><code>( 2 3 ) 1 add dup . first .       \ (1 2 3) 1</code></pre>
 <p>As in Clojure, a list is equal to a vector of the same items, and a
 sorted map or set to a plain one.</p>

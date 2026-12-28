@@ -141,6 +141,8 @@ const Checker = struct {
     loose: bool = false,
     /// the stack holds all there is, as in a body checked against its signature
     closed: bool = false,
+    /// only a part of a program is looked at, whose locals may be declared around it
+    part: bool = false,
     /// what the letters stand for in the word being checked
     own: Bindings = @splat(null),
 
@@ -234,10 +236,15 @@ const Checker = struct {
         try c.state.stack.append(c.a, x);
     }
 
-    /// Below what the word has pushed lie its inputs, found as they are taken.
+    /// Below what the word has pushed lie its inputs, found as they are taken. What stands
+    /// before an open bracket is out of reach: the bracket would lose as many of its own.
     fn pop(c: *Checker) Stop!Item {
+        if (c.state.marks.getLastOrNull()) |mark| if (c.state.stack.items.len <= mark) {
+            if (c.loose) return c.giveUp("how many values are between the brackets is not known");
+            c.why = below_bracket;
+            return error.Clash;
+        };
         if (c.state.stack.pop()) |x| return x;
-        if (c.state.marks.items.len != 0) return c.giveUp("an array takes from below its `{`");
         if (c.closed) {
             c.why = "it takes more than its signature says";
             return error.Clash;
@@ -679,12 +686,13 @@ const Checker = struct {
                     if (c.kindOf(x.ty) != .ok) try c.push(x);
                 },
                 .local_get => |i| {
-                    if (i >= locals.len) return c.giveUp("a local from outside");
-                    try c.push(locals[i] orelse try c.item(null));
+                    if (i >= locals.len and !c.part) return c.giveUp("a local from outside");
+                    try c.push((if (i < locals.len) locals[i] else null) orelse try c.item(null));
                 },
                 .local_set => |i| {
-                    if (i >= locals.len) return c.giveUp("a local from outside");
-                    locals[i] = try c.pop();
+                    if (i >= locals.len and !c.part) return c.giveUp("a local from outside");
+                    const x = try c.pop();
+                    if (i < locals.len) locals[i] = x;
                 },
                 .call => |w| try c.callWord(w),
                 .match => |m| {
@@ -721,6 +729,14 @@ const Checker = struct {
                 },
             }
         }
+    }
+
+    fn partOf(c: *Checker, code: *const Code, room: ?usize) Stop!void {
+        if (room) |n| {
+            try c.state.marks.append(c.a, 0);
+            for (0..n) |_| try c.push(try c.item(null));
+        }
+        try c.runCode(code);
     }
 
     fn follow(c: *Checker, p: Path) Stop!void {
@@ -1537,6 +1553,103 @@ fn holdsAny(t: T) bool {
         .quot => |s| hasAny(s),
         .variable, .kind, .record => false,
     };
+}
+
+const below_bracket = "a word between brackets takes a value from before them";
+
+/// Why `code`, which is in no definition, cannot work: a word between brackets takes what
+/// stands before them. Null if it does not, or if that cannot be seen. `room` is how many
+/// values there are since the bracket `code` stands in, if it stands in one.
+pub fn takesBelow(vm: *Vm, arena: std.mem.Allocator, code: *const Code, room: ?usize) error{OutOfMemory}!?[]const u8 {
+    var c: Checker = .{ .vm = vm, .a = arena, .part = true };
+    c.partOf(code, room) catch |e| switch (e) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.Clash => return if (c.why.ptr == below_bracket.ptr) c.why else null,
+        error.Unknown, error.Diverge => {},
+    };
+    return null;
+}
+
+pub const Arity = struct { in: usize, out: usize };
+
+/// How many values `w` takes and leaves, where that is written down: by its signature, or
+/// for a built-in in the tables here. A bracket's own words count as taking none.
+pub fn arity(vm: *Vm, w: *const Word) ?Arity {
+    if (w.sig) |s| return .{ .in = s.in.len, .out = s.out.len };
+    if (w.impl != .prim) return null;
+    if (vm.kernel.words.get(w.name) != w) {
+        const m = vm.vocabs.get("math") orelse return null;
+        if (m.words.get(w.name) != w) return null;
+        return counted(math_sigs.get(w.name) orelse "n -- n");
+    }
+    if (sigs.get(w.name)) |s| return counted(s);
+    return switch (ops.get(w.name) orelse return null) {
+        .dup => .{ .in = 1, .out = 2 },
+        .drop => .{ .in = 1, .out = 0 },
+        .swap => .{ .in = 2, .out = 2 },
+        .over => .{ .in = 2, .out = 3 },
+        .compare, .logic => .{ .in = 2, .out = 1 },
+        .same_type => .{ .in = 1, .out = 1 },
+        .open, .one, .make, .close, .close_map, .close_set, .close_array, .close_buffer => .{ .in = 0, .out = 0 },
+        else => null,
+    };
+}
+
+fn counted(sig: []const u8) Arity {
+    var n: Arity = .{ .in = 0, .out = 0 };
+    var out = false;
+    var parts = std.mem.tokenizeScalar(u8, sig, ' ');
+    while (parts.next()) |p| {
+        if (std.mem.eql(u8, p, "--")) {
+            out = true;
+        } else if (out) n.out += 1 else n.in += 1;
+    }
+    return n;
+}
+
+/// Does counting alone show that no word in `code` takes from before a bracket? False
+/// where it cannot tell: a branch, a loop, a word whose arity is not written down, or one
+/// that does reach too far. `takesBelow` looks properly then.
+pub fn countsRight(vm: *Vm, code: *const Code, room: ?usize) bool {
+    var depth: usize = room orelse 0;
+    var floors: [16]usize = undefined;
+    var open: usize = 0;
+    var inside = room != null;
+    var floor: usize = 0;
+    for (code.ops) |op| switch (op) {
+        .push, .local_get => depth += 1,
+        .local_set => {
+            if (inside and depth <= floor) return false;
+            depth -|= 1;
+        },
+        .call => |w| {
+            const n = arity(vm, w) orelse return false;
+            if (vm.kernel.words.get(w.name) == w) if (ops.get(w.name)) |o| switch (o) {
+                .open => {
+                    if (open == floors.len) return false;
+                    floors[open] = if (inside) floor else std.math.maxInt(usize);
+                    open += 1;
+                    floor = depth;
+                    inside = true;
+                    continue;
+                },
+                .close, .close_map, .close_set, .close_array, .close_buffer, .make => {
+                    // the bracket `code` stands in may close here
+                    if (open == 0) return op.call == code.ops[code.ops.len - 1].call;
+                    open -= 1;
+                    depth = floor + 1;
+                    inside = floors[open] != std.math.maxInt(usize);
+                    floor = if (inside) floors[open] else 0;
+                    continue;
+                },
+                else => {},
+            };
+            if (inside and depth - floor < n.in) return false;
+            depth = (depth -| n.in) + n.out;
+        },
+        else => return false,
+    };
+    return true;
 }
 
 /// Infer what `word` does to the stack. What the result points to lives in `arena`.
