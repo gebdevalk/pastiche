@@ -1,0 +1,2 @@
+: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < ? b j 1 set! j i + to j end end end c ;
+5000000 work .

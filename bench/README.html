@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Benchmarks</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+    .display.math{display: block; text-align: center; margin: 0.5rem auto;}
+  </style>
+  <link rel="stylesheet" href="../docs/docs.css" />
+</head>
+<body>
+<nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
+<p class="stamp">Benchmarks &middot; rendered 2026-12-28 12:57</p>
+<h1 id="benchmarks">Benchmarks</h1>
+<p>The figures are in <a href="../perf.txt">perf.txt</a>.</p>
+<table>
+<tbody>
+<tr class="odd">
+<td><code>*.pstc</code></td>
+<td>the twelve benchmarks in Pastiche</td>
+</tr>
+<tr class="even">
+<td><code>to-zig/</code></td>
+<td>the same, with the word translated by <code>to-zig:</code></td>
+</tr>
+<tr class="odd">
+<td><code>other/</code></td>
+<td>the same work in C, Zig, Java, Clojure, Gforth, Python, Lua (and
+LuaJIT) and Node</td>
+</tr>
+<tr class="even">
+<td><code>more/</code></td>
+<td>unions and vectors kept as values, the figures under table 1</td>
+</tr>
+<tr class="odd">
+<td><code>measure.py</code></td>
+<td>tables 1 and 2:
+<code>python3 -I bench/measure.py --langs all</code></td>
+</tr>
+<tr class="even">
+<td><code>tiers.py</code></td>
+<td>table 3, interpreter, compiler and to-zig: run it after
+<code>zig build</code></td>
+</tr>
+<tr class="odd">
+<td><code>run.sh</code></td>
+<td>a quick look: each Pastiche program's time and answer</td>
+</tr>
+</tbody>
+</table>
+<p><code>--langs all</code> takes several minutes, most of it Python,
+Lua and Clojure warming up. Measure on a machine that is otherwise
+idle.</p>
+</body>
+</html>

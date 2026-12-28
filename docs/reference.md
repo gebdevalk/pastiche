@@ -405,6 +405,12 @@ checker cannot follow it. That happens when a word
 A signature settles the first. An `any` anywhere in the signature lets the body go unchecked:
 such a word is checked while it runs, and its callers still take the signature at its word.
 
+After `name is Type`, the branch it leads to takes the name to be of that type, so there
+`x is str if x 1 + | 0 end` is refused.
+
+A collection seen to hold more than one kind of value, `[ 1 "a" ]`, is refused where a signature
+says it holds one, as in `[num]`. Say `[any]` for a mixed one.
+
     : twice ( '(--) -- )  q =>  q call q call ;
     : run   ( any -- )  call ;
 

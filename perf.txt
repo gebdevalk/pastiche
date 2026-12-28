@@ -6,7 +6,8 @@ Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
 The pastiche and to-zig columns of sections 1 and 2, all of section 3, and the union
 and Vec figures were measured after aligning the hot words on aaa481f, with the
-programs rewritten in the current block syntax. The C column is from be8f024. The other languages (Zig and Java among
+programs rewritten in the current block syntax. The gforth column was measured on
+2026-12-28. The C column is from be8f024. The other languages (Zig and Java among
 them) and section 4 are from 173b5f0. "Before" in section 4 is 39683c1, the last
 commit without the new collector.
 
@@ -21,23 +22,27 @@ startup included.
 
 1. Compared with other languages (12 benchmarks)
 
-  benchmark              pastiche   to-zig        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
-  Recursive fib                21       24        4        7       38      599       24      237       48      280
-  Integer loop                 43       46       36       39       67      631       66      162       65      567
-  Decimal loop                 22       12        5        6       34      611        5       23       33       79
-  Ratios                       54       54       39       40       77     1077        -        -      116      884
-  Collatz                     276      212      170      100      250      845      518     3591     1079     9059
-  Mandelbrot                   33       15        8        7       37      600        8      145       36      245
-  Array: map, filter, sum      10        9        1        1       43      661       34      154      120      131
-  Decimal vector chain         34       15        8        8       39      806        9      111       41      542
-  Sieve with a buffer          40       34       20       21       54      653       23      343       58      478
-  Structs                      13       10        1        1       38      683        4      251       35      337
-  Maps                         14       14        3        6       50      762        6       18       37       72
-  Text                         49       41       51       39       53      709       40      234       50       73
+The programs are in bench/, and bench/measure.py measures them.
+
+  benchmark              pastiche   to-zig   gforth        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
+  Recursive fib                21       24       35        4        7       38      599       24      237       48      280
+  Integer loop                 43       46       70       36       39       67      631       66      162       65      567
+  Decimal loop                 22       12       33        5        6       34      611        5       23       33       79
+  Ratios                       54       54       65       39       40       77     1077        -        -      116      884
+  Collatz                     276      212      345      170      100      250      845      518     3591     1079     9059
+  Mandelbrot                   33       15       49        8        7       37      600        8      145       36      245
+  Array: map, filter, sum      10        9       21        1        1       43      661       34      154      120      131
+  Decimal vector chain         34       15       44        8        8       39      806        9      111       41      542
+  Sieve with a buffer          40       34       64       20       21       54      653       23      343       58      478
+  Structs                      13       10       21        1        1       38      683        4      251       35      337
+  Maps                         14       14       25        3        6       50      762        6       18       37       72
+  Text                         49       41       64       51       39       53      709       40      234       50       73
 
   pastiche  zig build -Doptimize=ReleaseFast, compiled by its own x86 compiler
   to-zig    the same program with its word translated by to-zig:, the library
             already built. The library itself is built with ReleaseSafe.
+  gforth    1.0.2, gforth-fast. It has no fractions or maps of numbers, so the ones in
+            Ratios and Maps are small ones written for it, as for C.
   C         gcc 14.2.0, -O3 -march=native. C has no hash map, so the one in Maps is a
             small one written for it; Text is snprintf into memory from malloc.
   Zig       0.16.0, ReleaseFast, which skips the overflow checks pastiche makes.
@@ -82,19 +87,19 @@ running: startup, loading and JIT warm-up are left out. Each program's work is
 repeated up to 20 times in one process (fewer once 25 s have passed, and 12 for
 pastiche's Collatz, 20 otherwise) and the best run is shown, timed from inside.
 
-  benchmark              pastiche   to-zig        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
-  Recursive fib                13       15      3.3      6.1       10       11       22      236       20      266
-  Integer loop                 35       37       35       38       37       39       65      160       37      558
-  Decimal loop                 14      4.2      4.2      4.2      4.2      4.2      4.2       21      4.2       69
-  Ratios                       45       45       38       38       38      205        -        -       91      869
-  Collatz                     267      207      169       99      217      231      521     3601     1051     9052
-  Mandelbrot                   24      6.1      6.0      6.0      6.2      6.2      6.7      143      6.0      235
-  Array: map, filter, sum     2.3      0.8      0.6      0.1      0.8      4.8       31      137       76      118
-  Decimal vector chain         26      7.0      6.9      6.9      7.0      100      6.9      110      6.9      532
-  Sieve with a buffer          32       25       17       18       20       24       20      337       21      464
-  Structs                     4.6      1.4      0.2      0.0      0.5      1.2      2.8      247      1.8      325
-  Maps                        5.6      5.9      1.4      3.9      5.3       72      4.1       17      6.8       65
-  Text                         27       28       50       39      3.2       41       39      236       12       60
+  benchmark              pastiche   to-zig   gforth        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
+  Recursive fib                13       15       17      3.3      6.1       10       11       22      236       20      266
+  Integer loop                 35       37       52       35       38       37       39       65      160       37      558
+  Decimal loop                 14      4.2       15      4.2      4.2      4.2      4.2      4.2       21      4.2       69
+  Ratios                       45       45       47       38       38       38      205        -        -       91      869
+  Collatz                     267      207      327      169       99      217      231      521     3601     1051     9052
+  Mandelbrot                   24      6.1       31      6.0      6.0      6.2      6.2      6.7      143      6.0      235
+  Array: map, filter, sum     2.3      0.8      3.2      0.6      0.1      0.8      4.8       31      137       76      118
+  Decimal vector chain         26      7.0       26      6.9      6.9      7.0      100      6.9      110      6.9      532
+  Sieve with a buffer          32       25       45       17       18       20       24       20      337       21      464
+  Structs                     4.6      1.4      3.0      0.2      0.0      0.5      1.2      2.8      247      1.8      325
+  Maps                        5.6      5.9      7.5      1.4      3.9      5.3       72      4.1       17      6.8       65
+  Text                         27       28       47       50       39      3.2       41       39      236       12       60
 
   In Zig's column, 0.0 and 0.1 ms mean the compiler worked most of the loop out
   in advance, so those two are not measurements of the work. C's 0.2 ms for

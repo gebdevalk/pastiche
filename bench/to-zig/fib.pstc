@@ -1,0 +1,3 @@
+: fib ( num -- num )  n => n 2 < if n | n 1 - fib n 2 - fib + end ;
+to-zig: fib
+32 fib .

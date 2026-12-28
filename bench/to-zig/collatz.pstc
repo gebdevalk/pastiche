@@ -1,0 +1,4 @@
+: steps ( num -- num )  to n 0 to c while n 1 = not ? n 2 mod 0 = if n 2 / | n 3 * 1 + end to n c 1 + to c end c ;
+: work ( num -- num )  lim => 0 to best 1 lim for i => i steps best max to best end best ;
+to-zig: work
+1000000 work .

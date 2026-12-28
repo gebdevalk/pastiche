@@ -1,0 +1,6 @@
+struct Note pitch num len num ;
+: song ( num -- [Note] ) n => [ ] to out 0 n for i => out #Note{ i 128 mod i 4 mod 1 + } add to out end out ;
+: up ( [Note] num -- [Note] ) v k => v to out 0 v length for i => out i v i get to x #Note{ x .pitch k + x .len } assoc to out end out ;
+: beats ( [Note] -- num ) v => 0 to s 0 v length for i => s v i get .len + v i get .pitch + to s end s ;
+: go ( num -- num ) n => 0 to t 0 n for i => t 500 song 3 up beats + to t end t ;
+1000 go .

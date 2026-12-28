@@ -1,0 +1,4 @@
+: work ( -- num )  100000 iota '(2 *) map '(3 mod 0 =) filter 0 '(+) fold ;
+to-zig: work
+0 10 for _ => work drop end
+work .

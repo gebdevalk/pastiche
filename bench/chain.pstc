@@ -1,0 +1,2 @@
+: work ( -- num )  0.0 0 100 for _ => 100000 iota '(0.5 *) map '(dup *) map sum + end ;
+work .

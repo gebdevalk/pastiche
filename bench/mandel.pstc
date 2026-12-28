@@ -1,0 +1,4 @@
+: iter ( num num -- num )  to cy to cx 0.0 to x 0.0 to y 0 to n
+  while n 100 < x x * y y * + 4.0 < and ? x x * y y * - cx + to t 2.0 x * y * cy + to y t to x n 1 + to n end n ;
+: work ( num -- num )  s => 0 to total 0 s for j => 0 s for i => i 2.5 * s / 2.0 - j 2.5 * s / 1.25 - iter total + to total end end total ;
+300 work .

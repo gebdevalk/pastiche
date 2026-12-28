@@ -1,0 +1,2 @@
+: go ( num -- num ) n => [ 1 2 3 4 5 ] to q 0 to t 0 n for i => q first to x t x + to t q tail x 1 + 7 mod add to q end t ;
+1000000 go .
