@@ -52,7 +52,7 @@ const names: std.StaticStringMap(Kind) = .initComptime(.{
     .{ "Array", .array },   .{ "Buffer", .buffer }, .{ "i8", .num },        .{ "i16", .num },
     .{ "i32", .num },       .{ "i64", .num },       .{ "u4", .num },        .{ "u7", .num },
     .{ "u8", .num },        .{ "u16", .num },       .{ "u32", .num },       .{ "u64", .num },
-    .{ "f32", .num },       .{ "f64", .num },       .{ "r64", .num },       .{ "r128", .num },
+    .{ "f32", .num },       .{ "f64", .num },       .{ "r32", .num },       .{ "r64", .num },       .{ "r128", .num },
 });
 
 const Parser = struct {

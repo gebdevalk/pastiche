@@ -438,7 +438,7 @@ const Writer = struct {
             .f32, .f64 => .float,
             .bool => .flag,
             .str => .text,
-            .r64, .r128 => .ratio,
+            .r32, .r64, .r128 => .ratio,
             else => return null,
         };
         return try w.shape(t, fields, null);
@@ -463,7 +463,7 @@ const Writer = struct {
         if (eq(u8, t, "bool")) return .flag;
         if (eq(u8, t, "str")) return .text;
         if (eq(u8, t, "ok")) return .{ .kind = .any, .outcome = true };
-        if (eq(u8, t, "r64") or eq(u8, t, "r128")) return .ratio;
+        if (eq(u8, t, "r32") or eq(u8, t, "r64") or eq(u8, t, "r128")) return .ratio;
         if (t.len > 1 and (t[0] == 'i' or t[0] == 'u')) if (std.fmt.parseInt(u8, t[1..], 10)) |_| return .int else |_| {};
         if (t.len > 2 and t[0] == '{') {
             var it = std.mem.tokenizeAny(u8, t[1 .. t.len - 1], " \t\r\n");

@@ -27,9 +27,9 @@ file's `use:` and `in:` end with it.
 
 | Write | Type | |
 |---|---|---|
-| `42` `-7` | `:i64` | whole number |
-| `1/4` | `:r128` | exact fraction |
-| `0.5` | `:f64` | decimal; arithmetic with one gives one, `exact` makes a fraction |
+| `42` `-7` | `:i64` | whole number; also `i8` `i16` `i32`, `u4` `u7` `u8` `u16` `u32` `u64` |
+| `1/4` | `:r128` | exact fraction; also `r32` `r64` |
+| `0.5` | `:f64` | decimal; also `f32`. Arithmetic with one gives one, `exact` makes a fraction |
 | `true` `false` | `:bool` | |
 | `"text"` | `:str` | |
 | `:name` | `:kw` | keyword |
@@ -40,12 +40,33 @@ file's `use:` and `in:` end with it.
 | `'( ... ) lazy-seq` | `:LazySeq` | lazy sequence, whose items are worked out when asked for |
 | `#sorted-map{ 4 :b 0 :a }` | `:SortedMap` | a map in the order of its keys |
 | `#sorted-set{ 3 1 2 }` | `:SortedSet` | a set in order |
-| `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed |
+| `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed: `u8` or any other whole or decimal type |
 | `*u8[ 0 0 ]` | `:Buffer` | the same, changed in place |
 | `'(dup *)` | `:Quot` | quotation |
+| `0 <box>` | `:Box` | holds a value that can be replaced |
+| `#Note{ 60 1/4 }` | `:Note` | a struct of your own |
+| `2 Shape.circle` | `:Shape` | a tagged union of your own |
 | `error.name` | `:error` | an error |
 | `ok` | `:ok` | done, with nothing to give |
 | `nil` | `:nil` | no value |
+
+The type is what `type-of` gives. A number by itself always has the largest: `i64`, `r128` or
+`f64`. The other number types say what a struct field or an array holds, and `is` asks whether a
+number fits one:
+
+| Type | Holds |
+|---|---|
+| `i8` `i16` `i32` `i64` | a whole number of so many bits |
+| `u4` `u7` `u8` `u16` `u32` `u64` | one that is not negative; `u7` is 0 to 127, as in MIDI. A `u64` too goes only to the largest `i64` |
+| `r32` | a fraction whose numerator is -32768 to 32767 and whose denominator is at most 32767: enough for note lengths |
+| `r64` | a fraction whose numerator and denominator have 32 bits each |
+| `r128` | a fraction whose numerator and denominator have 64 bits each |
+| `f32` `f64` | a decimal of so many bits |
+| `num` | any of these |
+
+    1/4 is r32 .  300 is u8 .              \ true false
+
+There are no arrays of fractions. `any` is any value at all.
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
 read and not run. Comments are `\` to the end of the line, and `( a b -- c )`:
@@ -317,11 +338,12 @@ A field's kind is one of:
 | `i8 i16 i32 i64` | a whole number that fits in that many bits, signed |
 | `u4 u7 u8 u16 u32 u64` | one that is not negative and fits; `u7` is 0 to 127 |
 | `f32` `f64` | a decimal number |
-| `r64` | a fraction whose numerator and denominator each fit in 32 bits |
+| `r32` | a fraction whose numerator and denominator each fit in 16 bits |
+| `r64` | the same, in 32 bits |
 | `r128` | any fraction: 64 bits for each |
 | `num` | any of the above |
 | `bool str kw error` | a value of that type |
-| `Vec Map Set Quot Box Array Buffer` | the same; what holds other things has a capital |
+| `Vec List LazySeq Map SortedMap Set SortedSet Quot Box Array Buffer` | the same; what holds other things has a capital |
 | `any` | anything |
 | the name of a struct or union | a value of that type, as in `struct Cue at i64 note Note ;`; declaring the name again does not change what the field takes |
 

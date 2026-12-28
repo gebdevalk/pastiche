@@ -1817,6 +1817,24 @@ test "r64 holds a ratio whose parts fit in 32 bits, r128 any" {
     try expectErr(error.OutOfRange, "struct D d r64 ; #D{ 1/2 } drop #D{ 1/2147483648 }");
 }
 
+test "r32 holds a ratio whose parts fit in 16 bits, in compiled code too" {
+    try expectOut("true true true false false false false ", "1/4 is r32 . 32767/2 is r32 . -32768/1 is r32 . 32768/1 is r32 . -32769/1 is r32 . 1/32768 is r32 . 5 is r32 .");
+    // it is the fraction in its lowest terms that counts
+    try expectOut("true ", "40000/80000 is r32 .");
+    try expectOut("#D{1/4} 1/2 ", "struct D d r32 ; #D{ 1/4 } . : f ( r32 -- r32 ) 2 * ; 1/4 f .");
+    try expectErr(error.OutOfRange, "struct D d r32 ; #D{ 1/32768 }");
+    try expectErr(error.TypeMismatch, "struct D d r32 ; #D{ 1 }");
+    const make = "struct D d r32 ; : mk ( num num -- D ) a b => #D{ a b ratio } ; " ++
+        ": lots ( num num -- num ) from-a from-b => 0 to s 0 200 for i => from-a i + from-b i + mk .d to d s d 0 > if 1 | -1 end + to s end s ; ";
+    try sameCompiled(make ++ "1 1 lots . -500 1 lots . 32567 1 lots . 1 32567 lots . -32768 1 lots .");
+    // one past each end, reached only after the loop is running
+    for ([_][]const u8{ "32570 1 lots", "1 32570 lots", "-32769 1 lots" }) |src| {
+        const text = try std.fmt.allocPrint(testing.allocator, "{s}{s}", .{ make, src });
+        defer testing.allocator.free(text);
+        try expectErr(error.OutOfRange, text);
+    }
+}
+
 test "buffers are read and written by machine code, to the same results and errors" {
     try expectOut("348513 ",
         \\: work ( num -- num )  n => n buffer u8 to b 0 to c 2 n for i => b i get 0 = if c 1 + to c i i * to j while j n < ? b j 1 set! j i + to j end end end c ;

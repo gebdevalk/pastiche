@@ -65,6 +65,8 @@ pub const FieldKind = enum {
     sorted_map,
     sorted_set,
     lazy,
+    /// a ratio whose parts each fit in 16 bits
+    r32,
 
     pub fn check(k: FieldKind, v: Value) error{ TypeMismatch, OutOfRange }!void {
         const ok = switch (k) {
@@ -87,9 +89,10 @@ pub const FieldKind = enum {
             .any => true,
             .none => false,
             .record => v == .record,
-            .r64 => blk: {
+            inline .r32, .r64 => |t| blk: {
                 if (v != .rat) break :blk false;
-                if (std.math.cast(i32, v.rat.num) == null or std.math.cast(i32, v.rat.den) == null) return error.OutOfRange;
+                const T = if (t == .r32) i16 else i32;
+                if (std.math.cast(T, v.rat.num) == null or std.math.cast(T, v.rat.den) == null) return error.OutOfRange;
                 break :blk true;
             },
             .r128 => v == .rat,

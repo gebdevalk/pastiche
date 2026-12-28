@@ -208,7 +208,7 @@ fn fieldTy(vm: *Vm, ty: Ty, i: usize) ?Ty {
         .bool => .flag,
         .str => .str,
         .f32, .f64 => .float,
-        .r64, .r128 => .ratio,
+        .r32, .r64, .r128 => .ratio,
         .i8, .i16, .i32, .i64, .u4, .u7, .u8, .u16, .u32, .u64 => .num,
         .record => recordTy(vm, t.of[i] orelse t),
         else => null,
@@ -3254,7 +3254,17 @@ const Compiler = struct {
     fn check(c: *Compiler, k: records.FieldKind, ty: Ty) Failed!void {
         switch (k) {
             .any => {},
+            // 32 bits for each part is what one is here (`pack`)
             .r64, .r128 => if (ty != .ratio) return error.No,
+            .r32 => {
+                if (ty != .ratio) return error.No;
+                // the numerator is the low half: the same when only 16 bits of it are read
+                try c.bytes(&.{ 0x48, 0x0f, 0xbf, 0xc8, 0x39, 0xc1 }); // movsx rcx, ax; cmp ecx, eax
+                try c.bail(&.{ 0x0f, 0x85 }); // jne
+                // the denominator is the high half, and never negative
+                try c.bytes(&.{ 0x48, 0x89, 0xc1, 0x48, 0xc1, 0xe9, 47 }); // mov rcx, rax; shr rcx, 47
+                try c.bail(&.{ 0x0f, 0x85 }); // jnz
+            },
             .num => if (!ty.number()) return error.No,
             .str => if (ty != .str) return error.No,
             .bool => if (ty != .flag) return error.No,

@@ -274,7 +274,7 @@ fn kindLike(vm: *Vm, word: []const u8) ?[]const u8 {
         } else return "a number's size, as in i64, u8 or f32";
     }
     // what the two sizes of ratio were called
-    if (std.mem.eql(u8, word, "ratio")) return "r64 or r128";
+    if (std.mem.eql(u8, word, "ratio")) return "r32, r64 or r128";
     const low = std.ascii.lowerString(&buf, word);
     for (std.enums.values(vm_mod.records.FieldKind)) |k| {
         if (k == .none or k == .record) continue;

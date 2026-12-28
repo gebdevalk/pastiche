@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 10:31</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 10:54</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -65,18 +65,20 @@ it.</p>
 <tr class="odd">
 <td><code>42</code> <code>-7</code></td>
 <td><code>:i64</code></td>
-<td>whole number</td>
+<td>whole number; also <code>i8</code> <code>i16</code>
+<code>i32</code>, <code>u4</code> <code>u7</code> <code>u8</code>
+<code>u16</code> <code>u32</code> <code>u64</code></td>
 </tr>
 <tr class="even">
 <td><code>1/4</code></td>
 <td><code>:r128</code></td>
-<td>exact fraction</td>
+<td>exact fraction; also <code>r32</code> <code>r64</code></td>
 </tr>
 <tr class="odd">
 <td><code>0.5</code></td>
 <td><code>:f64</code></td>
-<td>decimal; arithmetic with one gives one, <code>exact</code> makes a
-fraction</td>
+<td>decimal; also <code>f32</code>. Arithmetic with one gives one,
+<code>exact</code> makes a fraction</td>
 </tr>
 <tr class="even">
 <td><code>true</code> <code>false</code></td>
@@ -131,7 +133,8 @@ fraction</td>
 <tr class="even">
 <td><code>#u8[ 144 60 100 ]</code></td>
 <td><code>:Array</code></td>
-<td>sized numbers, packed</td>
+<td>sized numbers, packed: <code>u8</code> or any other whole or decimal
+type</td>
 </tr>
 <tr class="odd">
 <td><code>*u8[ 0 0 ]</code></td>
@@ -144,22 +147,86 @@ fraction</td>
 <td>quotation</td>
 </tr>
 <tr class="odd">
+<td><code>0 &lt;box&gt;</code></td>
+<td><code>:Box</code></td>
+<td>holds a value that can be replaced</td>
+</tr>
+<tr class="even">
+<td><code>#Note{ 60 1/4 }</code></td>
+<td><code>:Note</code></td>
+<td>a struct of your own</td>
+</tr>
+<tr class="odd">
+<td><code>2 Shape.circle</code></td>
+<td><code>:Shape</code></td>
+<td>a tagged union of your own</td>
+</tr>
+<tr class="even">
 <td><code>error.name</code></td>
 <td><code>:error</code></td>
 <td>an error</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>ok</code></td>
 <td><code>:ok</code></td>
 <td>done, with nothing to give</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>nil</code></td>
 <td><code>:nil</code></td>
 <td>no value</td>
 </tr>
 </tbody>
 </table>
+<p>The type is what <code>type-of</code> gives. A number by itself
+always has the largest: <code>i64</code>, <code>r128</code> or
+<code>f64</code>. The other number types say what a struct field or an
+array holds, and <code>is</code> asks whether a number fits one:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Type</th>
+<th>Holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>i8</code> <code>i16</code> <code>i32</code>
+<code>i64</code></td>
+<td>a whole number of so many bits</td>
+</tr>
+<tr class="even">
+<td><code>u4</code> <code>u7</code> <code>u8</code> <code>u16</code>
+<code>u32</code> <code>u64</code></td>
+<td>one that is not negative; <code>u7</code> is 0 to 127, as in MIDI. A
+<code>u64</code> too goes only to the largest <code>i64</code></td>
+</tr>
+<tr class="odd">
+<td><code>r32</code></td>
+<td>a fraction whose numerator is -32768 to 32767 and whose denominator
+is at most 32767: enough for note lengths</td>
+</tr>
+<tr class="even">
+<td><code>r64</code></td>
+<td>a fraction whose numerator and denominator have 32 bits each</td>
+</tr>
+<tr class="odd">
+<td><code>r128</code></td>
+<td>a fraction whose numerator and denominator have 64 bits each</td>
+</tr>
+<tr class="even">
+<td><code>f32</code> <code>f64</code></td>
+<td>a decimal of so many bits</td>
+</tr>
+<tr class="odd">
+<td><code>num</code></td>
+<td>any of these</td>
+</tr>
+</tbody>
+</table>
+<pre><code>1/4 is r32 .  300 is u8 .              \ true false</code></pre>
+<p>There are no arrays of fractions. <code>any</code> is any value at
+all.</p>
 <p>What stands between <code>[ ]</code> and <code>{ }</code> is run:
 <code>[ 1 2 + ]</code> is <code>[3]</code>. <code>'[ 1 :a "x" ]</code>
 is data, read and not run. Comments are <code>\</code> to the end of the
@@ -697,30 +764,34 @@ names are not mixed with positions.</p>
 <td>a decimal number</td>
 </tr>
 <tr class="even">
-<td><code>r64</code></td>
-<td>a fraction whose numerator and denominator each fit in 32 bits</td>
+<td><code>r32</code></td>
+<td>a fraction whose numerator and denominator each fit in 16 bits</td>
 </tr>
 <tr class="odd">
+<td><code>r64</code></td>
+<td>the same, in 32 bits</td>
+</tr>
+<tr class="even">
 <td><code>r128</code></td>
 <td>any fraction: 64 bits for each</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>num</code></td>
 <td>any of the above</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>bool str kw error</code></td>
 <td>a value of that type</td>
 </tr>
-<tr class="even">
-<td><code>Vec Map Set Quot Box Array Buffer</code></td>
+<tr class="odd">
+<td><code>Vec List LazySeq Map SortedMap Set SortedSet Quot Box Array Buffer</code></td>
 <td>the same; what holds other things has a capital</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>any</code></td>
 <td>anything</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td>the name of a struct or union</td>
 <td>a value of that type, as in
 <code>struct Cue at i64 note Note ;</code>; declaring the name again
