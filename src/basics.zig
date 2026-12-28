@@ -2,6 +2,7 @@
 const std = @import("std");
 const Io = std.Io;
 const vm_mod = @import("vm.zig");
+const lazy = @import("lazy.zig");
 const prims = @import("prims.zig");
 const rational = @import("rational.zig");
 const options = @import("build_options");
@@ -69,6 +70,10 @@ fn indexOf(vm: *Vm) Error!void {
     const found: ?usize = switch (try vm.pop()) {
         .str => |s| if (x == .str) std.mem.indexOf(u8, s, x.str) else return error.TypeMismatch,
         .vec => |v| for (0..v.len) |i| {
+            if (vm_mod.valuesEqual(v.get(i), x)) break i;
+        } else null,
+        .lazy => |s| try lazy.find(vm, s, x),
+        .list => |v| for (0..v.len) |i| {
             if (vm_mod.valuesEqual(v.get(i), x)) break i;
         } else null,
         else => return error.TypeMismatch,
@@ -356,7 +361,9 @@ fn assert(vm: *Vm) Error!void {
 fn assertEqual(vm: *Vm) Error!void {
     const expected = try vm.pop();
     const got = try vm.pop();
-    if (vm_mod.valuesEqual(got, expected)) return;
+    if (try lazy.same(vm, got, expected)) return;
+    try lazy.show(vm, expected);
+    try lazy.show(vm, got);
     var aw: Io.Writer.Allocating = .init(vm.a);
     aw.writer.writeAll("expected ") catch return error.OutOfMemory;
     try vm_mod.writeValue(&aw.writer, expected, true);

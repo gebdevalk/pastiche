@@ -85,9 +85,9 @@
 : first   ( [a] -- a )             0 get ;
 \ the last item
 : last    ( [a] -- a )             dup length 1 - get ;
-\ the item `pop` would take, left where it is
-: peek    ( [a] -- a )             last ;
-\ `add`: x at the end of a vector, or in a set
+\ the item `pop` would take: the last of a vector, the first of a list
+: peek    ( [a] -- a )             dup top-index get ;
+\ `add`: x at the end of a vector, at the front of a list, or in a set
 : append  add ;
 \ the stack word for `add`; `pop` takes it off again
 : push    add ;
@@ -170,3 +170,42 @@
 \ the map with quot applied to the value under key, which is nil if there is none
 : update  ( {k v} k '(v -- v) -- {k v} )  map key quot =>
     map key  map key nil at-or  quot call  assoc ;
+
+\ Lazy sequences: items are worked out when they are asked for, so there may be no end to them.
+
+\ x, then quot applied to x, then quot applied to that, without end
+: iterate  ( a '(a -- a) -- [a] )  lazy-iterate ;
+\ x over and over, without end
+: repeat   ( a -- [a] )  x =>  '(x repeat) lazy-seq  x add ;
+\ the items of coll over and over, without end
+: cycle    ( [a] -- [a] )  coll =>
+    coll empty? if coll | coll '(coll cycle) lazy-seq concat end ;
+\ the first items, as long as quot says true of them
+: take-while  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    coll '(quot call not) find-index to n
+    n 0 < if coll | coll n take end ;
+<private
+: skip-past  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    while coll empty? if false | coll first quot call end ? coll tail to coll end
+    coll ;
+private>
+\ the items from the first that quot does not say true of
+: skip-while  ( [a] '(a -- bool) -- [a] )  coll quot =>
+    coll is LazySeq if '(coll quot skip-past) lazy-seq | coll quot skip-past end ;
+
+<private
+\ What the words above do for a lazy sequence. The sequence is let go of on the way.
+: lazy-each  ( [a] '(a --) -- )  seq quot =>
+    while seq empty? not ?  seq first quot call  seq tail to seq end ;
+: lazy-fold  ( [a] b '(b a -- b) -- b )  seq acc quot =>
+    while seq empty? not ?  acc seq first quot call to acc  seq tail to seq end
+    acc ;
+: lazy-find-index  ( [a] '(a -- bool) -- num )  seq quot =>
+    0 to k
+    while seq empty? if false | seq first quot call not end ?
+        seq tail to seq
+        k 1+ to k
+    end
+    seq empty? if -1 | k end ;
+: lazy-reverse  >vec reverse ;
+private>

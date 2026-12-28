@@ -27,7 +27,10 @@ const clean: std.StaticStringMap(void) = .initComptime(blk: {
         "str>num", "upper",       "lower",         "replace",     "index-of", "fixed",
         "pad-left", "pad-right",  "assert",        "assert=",     "skip",
         // not `set`: it changes a buffer
-        "rem",      "index",
+        "rem",      "index", "top-index", "lazy-seq", "empty?",
+        "lazy-map", "lazy-filter", "lazy-take-while", "lazy-take", "lazy-zip", "lazy-iterate",
+        "mark>list", "mark>sorted-map", "mark>sorted-set", ">list", ">sorted-map", ">sorted-set",
+        "from", "after", "until", "lowest", "highest",
     };
     var out: [names.len]struct { []const u8 } = undefined;
     for (&out, names) |*o, n| o.* = .{n};

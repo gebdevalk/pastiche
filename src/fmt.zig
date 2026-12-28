@@ -29,7 +29,7 @@ fn is(a: []const u8, comptime any: []const []const u8) bool {
     return false;
 }
 
-/// Cut `src` into pieces. In a data list `(` opens a list; elsewhere it starts a comment.
+/// Cut `src` into pieces. `(` opens a list, or starts a comment that has a `--` in it.
 fn pieces(a: Allocator, src: []const u8) ![]Piece {
     var out: std.ArrayList(Piece) = .empty;
     var lx: Lexer = .{ .src = src };
@@ -45,12 +45,12 @@ fn pieces(a: Allocator, src: []const u8) ![]Piece {
                     lx.skipLine();
                     p.end = lx.pos;
                     while (p.end > p.start and (src[p.end - 1] == '\n' or src[p.end - 1] == '\r')) p.end -= 1;
-                } else if (std.mem.eql(u8, w, "(") and !in_data) {
+                } else if (std.mem.eql(u8, w, "(") and !in_data and Lexer.isComment(src, lx.pos)) {
                     lx.skipComment();
                     p.end = lx.pos;
                 } else if (std.mem.eql(u8, w, "'[")) {
                     p.kind = .data_open;
-                } else if (std.mem.eql(u8, w, "'(") or std.mem.eql(u8, w, "{") or std.mem.eql(u8, w, "[") or
+                } else if (std.mem.eql(u8, w, "'(") or (std.mem.eql(u8, w, "(") and !in_data) or std.mem.eql(u8, w, "{") or std.mem.eql(u8, w, "[") or
                     (w.len > 1 and (w[w.len - 1] == '{' or w[w.len - 1] == '[') and (w[0] == '#' or w[0] == '*')))
                 {
                     p.kind = if (in_data) .data_open else .open;
@@ -187,7 +187,7 @@ pub fn format(a: Allocator, src: []const u8) ![]const u8 {
     for (all, after) |x, y| {
         const was = std.mem.trimEnd(u8, src[x.start..x.end], " \t\r\n");
         const is_now = std.mem.trimEnd(u8, out.items[y.start..y.end], " \t\r\n");
-        if (std.mem.startsWith(u8, was, "(")) continue;
+        if (std.mem.startsWith(u8, was, "(") and was.len > 1) continue;
         if (!std.mem.eql(u8, was, is_now)) return error.WouldChange;
     }
     return out.items;

@@ -635,8 +635,9 @@ const Checker = struct {
                 break :blk .{ .ty = try c.fresh(.vec), .elem = elem };
             },
             .box => c.item(.box),
-            .map => c.item(.map),
-            .set => c.item(.set),
+            .list, .lazy => c.item(.vec),
+            .map, .sorted_map => c.item(.map),
+            .set, .sorted_set => c.item(.set),
             .array => c.item(.array),
             .buffer => c.item(.buffer),
             .word => c.item(.word),
@@ -1189,6 +1190,53 @@ const Checker = struct {
                 if (c.kindOf(coll.ty) == .vec) try c.need(key.ty, .num);
                 try c.push(.{ .ty = coll.ty, .elem = coll.elem, .decl = coll.decl });
             },
+            // of a quotation that leaves a collection, or of a collection
+            .lazy => {
+                const x = try c.pop();
+                if (c.kindOf(x.ty) == .quot) {
+                    if (x.quot != null) {
+                        const depth = c.state.stack.items.len;
+                        try c.apply(x);
+                        if (c.state.stack.items.len != depth + 1) {
+                            c.why = "the quotation of lazy-seq leaves one collection";
+                            return error.Clash;
+                        }
+                        const y = try c.pop();
+                        const k = c.kindOf(y.ty);
+                        if (k == .vec) return c.push(y);
+                        if (k) |other| if (other != .set and other != .array) {
+                            c.why = try std.fmt.allocPrint(c.a, "the quotation of lazy-seq leaves {s}", .{records.typeName(other)});
+                            return error.Clash;
+                        };
+                        return c.push(try c.item(.vec));
+                    }
+                } else if (c.kindOf(x.ty)) |k| switch (k) {
+                    .vec => return c.push(x),
+                    .set, .array => {},
+                    else => {
+                        c.why = try std.fmt.allocPrint(c.a, "lazy-seq is given {s}", .{records.typeName(k)});
+                        return error.Clash;
+                    },
+                };
+                try c.push(try c.item(.vec));
+            },
+            // part of a sorted map or set, or the key at one end
+            .within, .edge => {
+                const key = if (op == .within) try c.pop() else null;
+                const coll = try c.pop();
+                try c.among(coll.ty, &.{ .map, .set });
+                const held: ?*const T = if (coll.decl) |d| switch (d.*) {
+                    .set => |e| e,
+                    .map => |kv| kv[0],
+                    else => null,
+                } else null;
+                const kind = if (c.kindOf(coll.ty) == .map) coll.key else coll.elem;
+                const k = if (held) |t| try c.itemOf(t) else try c.item(kind);
+                if (key) |x| {
+                    try c.unify(x.ty, k.ty);
+                    try c.push(coll);
+                } else try c.push(k);
+            },
             .assoc, .store => {
                 // `set` takes the value before the key, and buffers too
                 const top = try c.pop();
@@ -1335,9 +1383,9 @@ fn valueKind(v: Value) ?Kind {
         .boolean => .bool,
         .str => .str,
         .kw => .kw,
-        .vec => .vec,
-        .map => .map,
-        .set => .set,
+        .vec, .list, .lazy => .vec,
+        .map, .sorted_map => .map,
+        .set, .sorted_set => .set,
         .array => .array,
         .buffer => .buffer,
         .@"error" => .@"error",
@@ -1351,9 +1399,9 @@ fn fieldKind(k: records.FieldKind) ?Kind {
         .bool => .bool,
         .str => .str,
         .kw => .kw,
-        .vec => .vec,
-        .map => .map,
-        .set => .set,
+        .vec, .list, .lazy => .vec,
+        .map, .sorted_map => .map,
+        .set, .sorted_set => .set,
         .array => .array,
         .buffer => .buffer,
         .quot => .quot,
@@ -1395,7 +1443,7 @@ fn kindLetter(ch: u8) ?Kind {
     };
 }
 
-const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant, store, drop_at };
+const Op = enum { one, make, field, assoc, dup, drop, swap, over, pick, compare, logic, same_type, call, curry, open, close, close_map, close_set, close_array, close_buffer, skip, get, remove, concat, fail, catch_, spawn, thread, add, pop_last, variant, store, drop_at, within, edge, lazy };
 
 const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "dup", .dup },          .{ "drop", .drop },           .{ "swap", .swap },
@@ -1413,6 +1461,10 @@ const ops: std.StaticStringMap(Op) = .initComptime(.{
     .{ "mark>struct", .make }, .{ "mark>one", .one }, .{ "field", .field },
     .{ "fail", .fail },          .{ "catch", .catch_ },          .{ "assoc", .assoc },
     .{ "spawn", .spawn },        .{ "pop", .pop_last },  .{ "variant", .variant },
+    .{ "mark>list", .close },  .{ "mark>sorted-map", .close_map }, .{ "mark>sorted-set", .close_set },
+    .{ "lazy-seq", .lazy },
+    .{ "from", .within },      .{ "after", .within },        .{ "until", .within },
+    .{ "lowest", .edge },      .{ "highest", .edge },
     .{ "set", .store },        .{ "rem", .drop_at },
 });
 
@@ -1424,6 +1476,7 @@ pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "denominator", "n -- n" },  .{ "sort", "v -- v" },      .{ "sort-by", "v v -- v" },
     .{ "ident?", "s -- b" },       .{ "=", ". . -- b" },       .{ "nil", "-- ." },
     .{ "true", "-- b" },           .{ "false", "-- b" },       .{ "length", ". -- n" },
+    .{ "top-index", ". -- n" },
     .{ "substr", "s n n -- s" }, .{ ">str", ". -- s" },
     .{ "str>int", "s -- n" },      .{ ".", ". --" },           .{ "print", ". --" },
     .{ "cr", "--" },               .{ "emit", "n --" },        .{ ".s", "--" },
@@ -1452,7 +1505,11 @@ pub const sigs: std.StaticStringMap([]const u8) = .initComptime(.{
     .{ "compile-literal", ". --" }, .{ "compile-word", ". --" }, .{ "date-time", "-- m" },
     .{ "delete-file", "s -- ." },  .{ "make-dir", "s -- ." },    .{ "list-dir", "s -- ." },
     .{ "env", "s -- ." },          .{ "exists?", "s -- b" },     .{ "fixed", "n n -- s" },
-    .{ "index", ". . -- ." },
+    .{ "index", ". . -- ." },      .{ ">list", ". -- v" },
+    .{ "empty?", ". -- b" },       .{ "lazy-map", "v q -- v" },   .{ "lazy-filter", "v q -- v" },
+    .{ "lazy-take-while", "v q -- v" }, .{ "lazy-take", "v n -- v" }, .{ "lazy-zip", "v v -- v" },
+    .{ "lazy-iterate", ". q -- v" },
+    .{ ">sorted-map", "m -- m" },  .{ ">sorted-set", ". -- e" },
     .{ "index-of", ". . -- n" },   .{ "load", "s --" },          .{ "require", "s --" },
     .{ "poll", "-- . b" },         .{ "self", "-- n" },          .{ "parent", "-- n" },
     .{ "send", "n . --" },         .{ "receive", "-- ." },       .{ "wait", "n --" },

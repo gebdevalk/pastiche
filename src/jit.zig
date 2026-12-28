@@ -1552,7 +1552,7 @@ pub fn release(vm: *Vm) void {
 
 // ---- what a word is made of ----
 
-const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false, close_map, assoc, at_or, has, close_vec, append, pop, skip };
+const Prim = enum { add, sub, mul, div, mod, eq, lt, @"and", @"or", not, dup, drop, swap, over, fetch, store, curry, length, mark, one, build, ratio, get, set, new, box, concat, str, upper, lower, true, false, close_map, assoc, at_or, has, close_vec, append, pop, skip, top_index };
 const prim_names = [_]struct { []const u8, Prim }{
     .{ "+", .add },              .{ "-", .sub },         .{ "*", .mul },       .{ "/", .div },
     .{ "mod", .mod },            .{ "=", .eq },          .{ "<", .lt },        .{ "and", .@"and" },
@@ -1564,6 +1564,7 @@ const prim_names = [_]struct { []const u8, Prim }{
     .{ "mark>vec", .close_vec }, .{ "add", .append },    .{ "pop", .pop },     .{ "skip", .skip },
     .{ "mark>map", .close_map }, .{ "assoc", .assoc },   .{ "at-or", .at_or }, .{ "has?", .has },
     .{ "concat", .concat },      .{ ">str", .str },      .{ "upper", .upper }, .{ "lower", .lower },
+    .{ "top-index", .top_index },
 };
 
 const Failed = error{ No, OutOfMemory };
@@ -2351,6 +2352,13 @@ const Compiler = struct {
                     return c.callRecords(&Vecs.has, m.d, 0, @intFromEnum(key.ty));
                 }
                 try c.lookUp(b, key, null, &Maps.tableHas, &Maps.has, .flag);
+            },
+            // no list comes here, so it is that of the last
+            .top_index => {
+                try c.prim(b, .length);
+                try c.load(try popNum(b));
+                try c.bytes(&.{ 0x48, 0x83, 0xe8, 0x01 }); // sub rax, 1
+                try c.store(try push(b, .num));
             },
             .length => {
                 const x = try pop(b);

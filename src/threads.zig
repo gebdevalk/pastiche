@@ -4,6 +4,7 @@
 const std = @import("std");
 const Io = std.Io;
 const vm_mod = @import("vm.zig");
+const Lazy = @import("lazy.zig").Lazy;
 const jit = @import("jit.zig");
 const root = @import("root.zig");
 const prims = @import("prims.zig");
@@ -98,6 +99,26 @@ const Copier = struct {
                 p.* = out;
                 break :blk .{ .set = p };
             },
+            .lazy => |s| .{ .lazy = try c.lazy(s) },
+            .list => |l| blk: {
+                const items = try gpa.alloc(Value, l.len);
+                defer gpa.free(items);
+                l.copyTo(items);
+                for (items) |*item| item.* = try c.value(item.*);
+                const p = try c.a.create(vm_mod.List);
+                p.* = try vm_mod.List.empty.before(c.a, items);
+                break :blk .{ .list = p };
+            },
+            inline .sorted_map, .sorted_set => |t, tag| blk: {
+                const es = try gpa.alloc(vm_mod.Tree.Entry, t.count());
+                defer gpa.free(es);
+                t.copyTo(es);
+                var out: vm_mod.Tree = .empty;
+                for (es) |e| out = try out.put(c.a, try c.value(e.key), try c.value(e.value));
+                const p = try c.a.create(vm_mod.Tree);
+                p.* = out;
+                break :blk @unionInit(Value, @tagName(tag), p);
+            },
             .record => |r| blk: {
                 const out = try c.a.create(records.Record);
                 out.* = .{ .type = try c.recordType(r.type), .values = try c.values(r.values), .tag = r.tag };
@@ -116,6 +137,43 @@ const Copier = struct {
                 break :blk .{ .box = p };
             },
         };
+    }
+
+    /// Cell by cell, so a long one is not gone into deeply. Only what is worked out can be sent,
+    /// as what is not is quotations; a new thread gets those too.
+    fn lazy(c: *Copier, from: *Lazy) Error!*Lazy {
+        var head: *Lazy = undefined;
+        var link = &head;
+        var s = from;
+        while (true) {
+            if (c.known(Lazy, s)) |p| {
+                link.* = p;
+                return head;
+            }
+            const p = try c.a.create(Lazy);
+            link.* = p;
+            p.* = .running;
+            try c.note(s, p);
+            if (c.from == null and s.* != .item and s.* != .empty) return error.TypeMismatch;
+            p.* = switch (s.*) {
+                .item => |x| {
+                    p.* = .{ .item = .{ .first = try c.value(x.first), .next = p } };
+                    link = &p.item.next;
+                    s = x.next;
+                    continue;
+                },
+                .empty => .empty,
+                .running => return error.TypeMismatch,
+                .call => |f| .{ .call = try c.closure(f) },
+                .after => |x| .{ .after = .{ .x = try c.value(x.x), .f = try c.closure(x.f) } },
+                .vec => |x| .{ .vec = .{ .of = (try c.value(.{ .vec = x.of })).vec, .at = x.at } },
+                .array => |x| .{ .array = .{ .of = try arrays.copy(c.a, x.of.*), .at = x.at } },
+                inline .map, .filter, .take_while => |x, tag| @unionInit(Lazy, @tagName(tag), .{ .of = (try c.value(.{ .lazy = x.of })).lazy, .f = try c.closure(x.f) }),
+                inline .take, .skip => |x, tag| @unionInit(Lazy, @tagName(tag), .{ .of = (try c.value(.{ .lazy = x.of })).lazy, .n = x.n }),
+                inline .concat, .zip => |x, tag| @unionInit(Lazy, @tagName(tag), .{ (try c.value(.{ .lazy = x[0] })).lazy, (try c.value(.{ .lazy = x[1] })).lazy }),
+            };
+            return head;
+        }
     }
 
     pub fn recordType(c: *Copier, t: *const records.Type) Error!*const records.Type {

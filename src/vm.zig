@@ -118,7 +118,22 @@ pub const Value = union(enum) {
     ok,
     word: *Word,
     nil,
+    /// these never change either (plist.zig, ptree.zig)
+    list: *const List,
+    sorted_map: *const Tree,
+    /// the members are the keys
+    sorted_set: *const Tree,
+    /// an item is worked out when it is asked for (lazy.zig)
+    lazy: *lazies.Lazy,
 };
+
+const lazies = @import("lazy.zig");
+pub const List = @import("plist.zig").PList(Value);
+/// keys in the order of `<`
+pub const Tree = @import("ptree.zig").PTree(Value, Value, struct {
+    pub const Error = @import("vm.zig").Error;
+    pub const order = @import("prims.zig").order;
+});
 
 pub const Vec = @import("pvec.zig").PVec(Value);
 
@@ -218,6 +233,29 @@ pub fn orderIntFloat(i: i64, f: f64) ?std.math.Order {
     return if (f > below) .lt else .eq;
 }
 
+fn sameItems(x: anytype, y: anytype) bool {
+    if (x.len != y.len) return false;
+    for (0..x.len) |i| if (!valuesEqual(x.get(i), y.get(i))) return false;
+    return true;
+}
+fn sameSorted(x: *const Tree, y: *const Tree) bool {
+    if (x.count() != y.count()) return false;
+    for (0..x.count()) |i| {
+        const p = x.nth(i);
+        const q = y.nth(i);
+        if (!valuesEqual(p.key, q.key) or !valuesEqual(p.value, q.value)) return false;
+    }
+    return true;
+}
+fn sameAsHashed(x: *const Tree, y: *const Map) bool {
+    if (x.count() != y.count) return false;
+    for (0..x.count()) |i| {
+        const e = x.nth(i);
+        if (!valuesEqual(e.value, y.get(e.key) orelse return false)) return false;
+    }
+    return true;
+}
+
 pub fn valuesEqual(a: Value, b: Value) bool {
     if (!descend()) return false;
     defer ascend();
@@ -252,12 +290,15 @@ pub fn valuesEqual(a: Value, b: Value) bool {
         .quot => |x| b == .quot and b.quot == x,
         .box => |x| b == .box and b.box == x,
         .map => |x| blk: {
+            if (b == .sorted_map) break :blk sameAsHashed(b.sorted_map, x);
             if (b != .map) break :blk false;
             if (x == b.map) break :blk true;
             if (x.count != b.map.count) break :blk false;
             break :blk x.within(b.map.*, valuesEqual);
         },
         .vec => |x| blk: {
+            if (b == .list) break :blk sameItems(x, b.list);
+            if (b == .lazy) break :blk lazies.equal(b.lazy, a);
             if (b != .vec) break :blk false;
             if (x == b.vec) break :blk true;
             if (x.len != b.vec.len) break :blk false;
@@ -269,7 +310,29 @@ pub fn valuesEqual(a: Value, b: Value) bool {
             for (x.values, b.record.values) |p, q| if (!valuesEqual(p, q)) break :blk false;
             break :blk true;
         },
-        .set => |x| b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
+        .set => |x| if (b == .sorted_set)
+            sameAsHashed(b.sorted_set, x)
+        else
+            b == .set and x.count == b.set.count and x.within(b.set.*, valuesEqual),
+        // a list is equal to a vector of the same items, and a sorted map or set to one that
+        // is not, as in Clojure
+        .list => |x| switch (b) {
+            .list => |y| x == y or sameItems(x, y),
+            .vec => |y| sameItems(x, y),
+            .lazy => |y| lazies.equal(y, a),
+            else => false,
+        },
+        .lazy => |x| lazies.equal(x, b),
+        .sorted_map => |x| switch (b) {
+            .sorted_map => |y| x == y or sameSorted(x, y),
+            .map => |y| sameAsHashed(x, y),
+            else => false,
+        },
+        .sorted_set => |x| switch (b) {
+            .sorted_set => |y| x == y or sameSorted(x, y),
+            .set => |y| sameAsHashed(x, y),
+            else => false,
+        },
         .array => |x| b == .array and x.same(b.array.*),
         .buffer => |x| b == .buffer and b.buffer == x,
         .nil => b == .nil,
@@ -411,6 +474,8 @@ pub const Word = struct {
     jit: jit.State = .untried,
     /// its translation to Zig, good for as long as `impl` is what was translated (gear.zig)
     gear: ?*const gear.Gear = null,
+    /// what does this for a lazy sequence
+    lazy: ?*const lazies.Instead = null,
     /// how busy it is, while busy words are looked for (auto.zig)
     heat: auto.Heat = .{},
     impl: union(enum) {
@@ -514,7 +579,7 @@ const Builder = struct {
 
 // -------------------------------------------------------------------- vm --
 
-pub const Brace = union(enum) { vec, array: records.FieldKind, buffer: records.FieldKind, map, set, record: *OpenRecord };
+pub const Brace = union(enum) { vec, list, array: records.FieldKind, buffer: records.FieldKind, map, set, sorted_map, sorted_set, record: *OpenRecord };
 
 /// A struct literal not yet closed.
 pub const OpenRecord = struct {
@@ -1832,6 +1897,7 @@ pub const Vm = struct {
                     .stopped => return tasks_mod.stopNative(self, c),
                     .no => {},
                 };
+                if (w.lazy) |x| if (lazies.other(self, x, c)) |o| return self.callWord(o);
                 try self.enter(c);
             },
             .closure => |c| try self.callClosure(c),
@@ -1851,6 +1917,7 @@ pub const Vm = struct {
             .stopped => return tasks_mod.stopNative(self, c),
             .no => {},
         };
+        if (w.lazy) |x| if (lazies.other(self, x, c)) |o| return self.callWord(o);
         try self.enter(c);
     }
 
@@ -2120,6 +2187,8 @@ pub const Vm = struct {
         if (try self.blockWord(w)) return;
         if (try self.fieldWord(w)) return;
         // `#note{` opens a struct
+        if (std.mem.eql(u8, w, "#sorted-map{")) return self.openBrace(.sorted_map);
+        if (std.mem.eql(u8, w, "#sorted-set{")) return self.openBrace(.sorted_set);
         // `#u8[` opens an array, `*u8[` a buffer
         if (w.len > 2 and (w[0] == '#' or w[0] == '*') and w[w.len - 1] == '[') {
             const elem = arrays.elementKind(w[1 .. w.len - 1]) orelse return error.UnknownWord;
@@ -2293,17 +2362,31 @@ pub const Vm = struct {
         try self.emit(.@"try");
     }
 
-    /// `]` closes a vector; `}` a map or a struct
-    pub fn closeBrace(self: *Vm, comptime curly: bool) Error!void {
+    /// Is a list the innermost thing open? Then `)` closes it, and not a quotation.
+    pub fn inList(self: *Vm) bool {
+        const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
+        return self.braces.items.len > floor and self.braces.getLast() == .list;
+    }
+
+    /// `]` closes a vector or array, `)` a list, `}` a map, a set or a struct
+    pub fn closeBrace(self: *Vm, comptime closer: u8) Error!void {
         // a body cannot close a bracket opened outside it
         const floor = if (self.builders.getLastOrNull()) |body| body.braces else 0;
         if (self.braces.items.len <= floor) return error.Syntax;
         const b = self.braces.pop().?;
-        if ((b == .vec or b == .array or b == .buffer) == curly) return error.Syntax;
+        const closes: u8 = switch (b) {
+            .vec, .array, .buffer => ']',
+            .list => ')',
+            .map, .set, .sorted_map, .sorted_set, .record => '}',
+        };
+        if (closes != closer) return error.Syntax;
         const name = switch (b) {
             .vec => "mark>vec",
             .map => "mark>map",
             .set => "mark>set",
+            .list => "mark>list",
+            .sorted_map => "mark>sorted-map",
+            .sorted_set => "mark>sorted-set",
             inline .array, .buffer => |elem, tag| name: {
                 try self.emit(.{ .push = .{ .kw = try self.intern(@tagName(elem)) } });
                 break :name "mark>" ++ @tagName(tag);
@@ -2594,7 +2677,7 @@ pub const Vm = struct {
             if (i >= src.len or src[i] != '\\') break;
             i = std.mem.indexOfScalarPos(u8, src, i, '\n') orelse src.len;
         }
-        if (i + 1 >= src.len or src[i] != '(' or !std.ascii.isWhitespace(src[i + 1])) return null;
+        if (i + 1 >= src.len or src[i] != '(' or !Lexer.isComment(src, i + 1)) return null;
         const end = Lexer.commentEnd(src, i + 1) orelse return null;
         var d: Declared = .{ .offset = i, .text = src[i .. end + 1], .in = 0, .out = 0 };
         var after = false;
@@ -2620,7 +2703,7 @@ pub const Vm = struct {
         while (true) {
             const at = lx.pos;
             const t = (try lx.next(self.a)) orelse break;
-            if (t == .word and std.mem.eql(u8, t.word, "(")) {
+            if (t == .word and std.mem.eql(u8, t.word, "(") and Lexer.isComment(lx.src, lx.pos)) {
                 lx.skipComment();
             } else if (t == .word and std.mem.eql(u8, t.word, "\\")) {
                 lx.skipLine();
@@ -2704,7 +2787,7 @@ pub fn writeValue(w: *Io.Writer, v: Value, repr: bool) Io.Writer.Error!void {
     return writeValueDepth(w, v, repr, 0);
 }
 
-fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Error!void {
+pub fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Error!void {
     if (depth > 6) return w.writeAll("...");
     switch (v) {
         .int => |i| try w.print("{d}", .{i}),
@@ -2764,6 +2847,27 @@ fn writeValueDepth(w: *Io.Writer, v: Value, repr: bool, depth: u8) Io.Writer.Err
             try w.writeAll("#{");
             var first = true;
             try writeSet(w, s.root, depth, &first);
+            try w.writeByte('}');
+        },
+        .list => |l| {
+            try w.writeByte('(');
+            for (0..l.len) |i| {
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, l.get(i), true, depth + 1);
+            }
+            try w.writeByte(')');
+        },
+        .lazy => |s| try lazies.write(w, s, depth),
+        .sorted_map, .sorted_set => |t| {
+            try w.writeAll(if (v == .sorted_map) "#sorted-map{" else "#sorted-set{");
+            for (0..t.count()) |i| {
+                const e = t.nth(i);
+                if (i != 0) try w.writeByte(' ');
+                try writeValueDepth(w, e.key, true, depth + 1);
+                if (v != .sorted_map) continue;
+                try w.writeByte(' ');
+                try writeValueDepth(w, e.value, true, depth + 1);
+            }
             try w.writeByte('}');
         },
         .@"error" => |n| try w.print("error.{s}", .{n}),

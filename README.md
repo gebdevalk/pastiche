@@ -44,17 +44,20 @@ a value in front of what it takes. `words` lists what is visible.
 | `'(dup *)` | quotation: code held back |
 | `'[ 1 :a "x" ]` | data held back: read, not run |
 | `"text"` | string |
+| `#sorted-map{ 2 :b 1 :a }` `#sorted-set{ 3 1 }` | a map and a set in the order of their keys |
+| `( 1 2 3 )` | list, added to at the front; without a `--` in it |
+| `0 '1+ iterate` `'( ... ) lazy-seq` | lazy sequences, which may have no end |
 | `:name` | keyword |
-| `( a -- b )` | stack effect comment (`\` comments to the end of the line) |
+| `( a -- b )` | signature or comment: there is a `--` in it (`\` comments to the end of the line) |
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`.
 
 **Values never change.** `add`, `assoc`, `remove` and `pop` give a new vector or map that
-shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`). The one thing that does
+shares all but a few nodes with the old (`src/pvec.zig`, `src/pmap.zig`, `src/ptree.zig`, `src/plist.zig`). The one thing that does
 change is a `box` (`<box> @ !`). In these words the collection lies deepest: `( vec i x -- vec' )`,
 `( map key -- val ? )`. A map's entries are in no particular order; `<map>` is the empty one and
 `>map` makes one from a vector. `'[ ]` also takes `nil`, `true`, `false`, `./.` (the value before
-again) and inner lists, as `'[ ]` or `( )`.
+again), inner vectors as `[ ]` and lists as `( )`.
 
 Names are case sensitive. Single values have lowercase types (`num`, `str`); containers and your own types have a capital (`Vec`, `Note`).
 

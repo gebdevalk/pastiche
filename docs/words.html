@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html" aria-current="page">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Words &middot; rendered 2026-12-28 09:20</p>
+<p class="stamp">Words &middot; rendered 2026-12-28 10:31</p>
 <h1 id="words">Words</h1>
 <p>Written by <code>docs/gen-words.py</code> from what <code>help</code>
 says.</p>
@@ -65,12 +65,13 @@ them</td>
 <tr class="odd">
 <td><code>(</code></td>
 <td><code>( -- )</code></td>
-<td>a comment up to <code>)</code></td>
+<td>start a list, <code>( 1 2 3 )</code>; with a <code>--</code> in it,
+<code>( a -- b )</code>, a comment</td>
 </tr>
 <tr class="even">
 <td><code>)</code></td>
 <td><code>( -- )</code></td>
-<td>end a quotation</td>
+<td>end a quotation or a list</td>
 </tr>
 <tr class="odd">
 <td><code>*</code></td>
@@ -211,55 +212,76 @@ them</td>
 <td>a string as a keyword</td>
 </tr>
 <tr class="even">
+<td><code>&gt;list</code></td>
+<td><code>( vec -- list )</code></td>
+<td>the same items as a list; <code>&gt;vec</code> goes back</td>
+</tr>
+<tr class="odd">
 <td><code>&gt;map</code></td>
 <td><code>( vec -- map )</code></td>
 <td>keys and values in turn</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>&gt;set</code></td>
 <td><code>( vec -- set )</code></td>
 <td>the items, each once</td>
 </tr>
+<tr class="odd">
+<td><code>&gt;sorted-map</code></td>
+<td><code>( map -- map' )</code></td>
+<td>the same entries, in the order of their keys</td>
+</tr>
 <tr class="even">
+<td><code>&gt;sorted-set</code></td>
+<td><code>( vec -- set )</code></td>
+<td>the items of a vector or set, each once, in order</td>
+</tr>
+<tr class="odd">
 <td><code>&gt;str</code></td>
 <td><code>( x -- s )</code></td>
 <td>as <code>.</code> would print it</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>&gt;vec</code></td>
 <td><code>( array -- vec )</code></td>
-<td>the items of an array or buffer</td>
+<td>the items of an array, buffer or list</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>@</code></td>
 <td><code>( box -- x )</code></td>
 <td>what a box holds; <code>0 &lt;box&gt; constant name</code> makes one
 with a name</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>[</code></td>
 <td><code>( -- )</code></td>
 <td>start a vector: [ 1 2 3 ]</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>\</code></td>
 <td><code>( -- )</code></td>
 <td>a comment to the end of the line</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>]</code></td>
 <td><code>( -- )</code></td>
 <td>end a vector</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>abs</code></td>
 <td></td>
 <td>the value without its sign</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>add</code></td>
 <td><code>( coll x -- coll' )</code></td>
-<td>a vector with x at the end, or a set with x in it</td>
+<td>a vector with x at the end, a list with x at the front, or a set
+with x in it</td>
+</tr>
+<tr class="odd">
+<td><code>after</code></td>
+<td><code>( coll key -- coll' )</code></td>
+<td>of a sorted map or set, what is later than key</td>
 </tr>
 <tr class="even">
 <td><code>all?</code></td>
@@ -279,7 +301,8 @@ with a name</td>
 <tr class="odd">
 <td><code>append</code></td>
 <td></td>
-<td><code>add</code>: x at the end of a vector, or in a set</td>
+<td><code>add</code>: x at the end of a vector, at the front of a list,
+or in a set</td>
 </tr>
 <tr class="even">
 <td><code>append-file</code></td>
@@ -404,7 +427,8 @@ changed</td>
 <tr class="odd">
 <td><code>concat</code></td>
 <td><code>( a b -- c )</code></td>
-<td>two strings, vectors, arrays, maps or sets joined</td>
+<td>two strings, vectors, lists, arrays, maps or sets joined; sorted, or
+a list, if a is</td>
 </tr>
 <tr class="even">
 <td><code>cond</code></td>
@@ -434,76 +458,86 @@ defining word is a few lines of the language.</td>
 <td>quot' pushes x, then runs quot</td>
 </tr>
 <tr class="even">
+<td><code>cycle</code></td>
+<td><code>( [a] -- [a] )</code></td>
+<td>the items of coll over and over, without end</td>
+</tr>
+<tr class="odd">
 <td><code>date-time</code></td>
 <td><code>( -- map )</code></td>
 <td>now: :year :month :day :hour :minute :second :weekday</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>debug</code></td>
 <td><code>( quot -- )</code></td>
 <td>run it a step at a time: enter steps, n goes over, c goes on, q
 stops</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>define</code></td>
 <td><code>( name quot -- )</code></td>
 <td>create or redefine a word at run time</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>delete-file</code></td>
 <td><code>( path -- ok )</code></td>
 <td>remove a file</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>denominator</code></td>
 <td><code>( n -- int )</code></td>
 <td>the lower part of a fraction</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>depth</code></td>
 <td><code>( -- n )</code></td>
 <td>how many items are on the stack</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>deq</code></td>
 <td><code>( vec -- vec' x )</code></td>
 <td>dequeue: the vector without its first item, and that item</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>difference</code></td>
 <td><code>( a b -- set )</code></td>
 <td>in a and not in b</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>drop</code></td>
 <td><code>( x -- )</code></td>
 <td>remove the top item</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>dup</code></td>
 <td><code>( x -- x x )</code></td>
 <td>copy the top item</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>each</code></td>
 <td><code>( [a] '(a --)</code></td>
 <td>run quot on every item</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>each-pair</code></td>
 <td><code>( {k v} '(k v --)</code></td>
 <td>run quot ( key value -- ) for every entry of a map</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>edit</code></td>
 <td><code>( -- )</code></td>
 <td><code>edit name</code> opens it in $VISUAL or $EDITOR and loads what
 you save</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>emit</code></td>
 <td><code>( n -- )</code></td>
 <td>print the character with code n</td>
+</tr>
+<tr class="odd">
+<td><code>empty?</code></td>
+<td><code>( coll -- ? )</code></td>
+<td>is there nothing in it</td>
 </tr>
 <tr class="even">
 <td><code>enq</code></td>
@@ -609,31 +643,41 @@ including, limit</td>
 <td>a copy that cannot</td>
 </tr>
 <tr class="even">
+<td><code>from</code></td>
+<td><code>( coll key -- coll' )</code></td>
+<td>of a sorted map or set, what is at key or later</td>
+</tr>
+<tr class="odd">
 <td><code>gc</code></td>
 <td><code>( -- )</code></td>
 <td>free what nothing can reach any more</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>gcd</code></td>
 <td><code>( a b -- g )</code></td>
 <td>greatest common divisor</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>get</code></td>
 <td><code>( coll key -- x )</code></td>
 <td>at a position (below 0 from the end), under a key or in a field; an
 error if nothing</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>has?</code></td>
 <td><code>( coll x -- ? )</code></td>
 <td>a member of a vector, set or array, a key of a map, a part of a
 string</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>help</code></td>
 <td><code>( -- )</code></td>
 <td><code>help name</code> shows what a word does</td>
+</tr>
+<tr class="even">
+<td><code>highest</code></td>
+<td><code>( coll -- key )</code></td>
+<td>the last key of a sorted map, or member of a sorted set</td>
 </tr>
 <tr class="odd">
 <td><code>ident?</code></td>
@@ -694,24 +738,36 @@ absent</td>
 <td>what <code>is name</code> runs</td>
 </tr>
 <tr class="even">
+<td><code>iterate</code></td>
+<td><code>( a '(a -- a)</code></td>
+<td>x, then quot applied to x, then quot applied to that, without
+end</td>
+</tr>
+<tr class="odd">
 <td><code>join</code></td>
 <td><code>( vec sep -- str )</code></td>
 <td>the strings with sep between them</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>keys</code></td>
 <td><code>( map -- vec )</code></td>
 <td>the keys, in no particular order</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>kw&gt;str</code></td>
 <td><code>( kw -- str )</code></td>
 <td>a keyword as a string</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>last</code></td>
 <td><code>( [a] -- a )</code></td>
 <td>the last item</td>
+</tr>
+<tr class="odd">
+<td><code>lazy-seq</code></td>
+<td><code>( '( -- coll ) -- seq )</code></td>
+<td>a sequence the quotation gives when it is first asked for an item;
+or a collection as such a sequence</td>
 </tr>
 <tr class="even">
 <td><code>lcm</code></td>
@@ -726,7 +782,7 @@ absent</td>
 <tr class="even">
 <td><code>length</code></td>
 <td><code>( seq -- n )</code></td>
-<td>items in a string, vector, map, set, array or buffer</td>
+<td>items in any collection, or bytes in a string</td>
 </tr>
 <tr class="odd">
 <td><code>lines</code></td>
@@ -756,29 +812,39 @@ the next value of each name</td>
 <td>in small letters (ASCII)</td>
 </tr>
 <tr class="even">
+<td><code>lowest</code></td>
+<td><code>( coll -- key )</code></td>
+<td>the first key of a sorted map, or member of a sorted set</td>
+</tr>
+<tr class="odd">
 <td><code>make-dir</code></td>
 <td><code>( path -- ok )</code></td>
 <td>make a folder, and those above it</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>map</code></td>
 <td><code>( [a] '(a -- b)</code></td>
 <td>a new vector of quot applied to each item</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mark</code></td>
 <td><code>( -- )</code></td>
 <td>start collecting values</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>mark&gt;array</code></td>
 <td><code>( x ... kind -- array )</code></td>
 <td>what <code>#u8[ ... ]</code> runs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>mark&gt;buffer</code></td>
 <td><code>( x ... kind -- buf )</code></td>
 <td>what <code>*u8[ ... ]</code> runs</td>
+</tr>
+<tr class="even">
+<td><code>mark&gt;list</code></td>
+<td><code>( ... -- list )</code></td>
+<td>what was pushed since the mark</td>
 </tr>
 <tr class="odd">
 <td><code>mark&gt;map</code></td>
@@ -794,6 +860,16 @@ the next value of each name</td>
 <td><code>mark&gt;set</code></td>
 <td><code>( x ... -- set )</code></td>
 <td>the values since the mark</td>
+</tr>
+<tr class="even">
+<td><code>mark&gt;sorted-map</code></td>
+<td><code>( k v ... -- map )</code></td>
+<td>the keys and values since the mark, sorted by key</td>
+</tr>
+<tr class="odd">
+<td><code>mark&gt;sorted-set</code></td>
+<td><code>( x ... -- set )</code></td>
+<td>the values since the mark, sorted</td>
 </tr>
 <tr class="even">
 <td><code>mark&gt;struct</code></td>
@@ -824,7 +900,7 @@ for the variant</td>
 <tr class="odd">
 <td><code>members</code></td>
 <td><code>( set -- vec )</code></td>
-<td>in no particular order; <code>sort</code> puts them in one</td>
+<td>in no particular order, but those of a sorted set in theirs</td>
 </tr>
 <tr class="even">
 <td><code>merge</code></td>
@@ -915,7 +991,8 @@ drop it</td>
 <tr class="odd">
 <td><code>peek</code></td>
 <td><code>( [a] -- a )</code></td>
-<td>the item <code>pop</code> would take, left where it is</td>
+<td>the item <code>pop</code> would take: the last of a vector, the
+first of a list</td>
 </tr>
 <tr class="even">
 <td><code>peek-name</code></td>
@@ -940,7 +1017,8 @@ drop it</td>
 <tr class="even">
 <td><code>pop</code></td>
 <td><code>( vec -- vec' x )</code></td>
-<td>a new vector without the last item, and that item</td>
+<td>a vector without its last item, or a list without its first, and
+that item</td>
 </tr>
 <tr class="odd">
 <td><code>postpone</code></td>
@@ -1021,81 +1099,91 @@ again</td>
 x</td>
 </tr>
 <tr class="even">
+<td><code>repeat</code></td>
+<td><code>( a -- [a] )</code></td>
+<td>x over and over, without end</td>
+</tr>
+<tr class="odd">
 <td><code>replace</code></td>
 <td><code>( s old new -- s' )</code></td>
 <td>every old part replaced by new</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>require</code></td>
 <td><code>( path -- )</code></td>
 <td><code>load</code> a file the first time only</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>reverse</code></td>
 <td><code>( [a] -- [a] )</code></td>
 <td>the items in the opposite order</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>rot</code></td>
 <td><code>( a b c -- b c a )</code></td>
 <td>Stack words built from the kernel's dup drop swap over</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>run-program</code></td>
 <td><code>( vec -- map )</code></td>
 <td>run a program and arguments: :out :err :status</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>run-tasks</code></td>
 <td><code>( -- )</code></td>
 <td>run the spawned tasks until each has come to its end</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>save</code></td>
 <td><code>( -- )</code></td>
 <td><code>save "file"</code> writes what has been defined to a file</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>see</code></td>
 <td><code>( -- )</code></td>
 <td><code>see name</code> shows the source of a word,
 <code>see Name</code> of a type</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>see-zig:</code></td>
 <td><code>( -- )</code></td>
 <td><code>see-zig: name</code> prints the Zig a word was translated
 into</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>seed</code></td>
 <td><code>( n -- )</code></td>
 <td>the same n gives the same random numbers</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>self</code></td>
 <td><code>( -- id )</code></td>
 <td>this thread; the first is 0</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>send</code></td>
 <td><code>( id x -- )</code></td>
 <td>put a copy of x in that thread's mailbox</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>set</code></td>
 <td><code>( coll x key -- coll' )</code></td>
 <td>x at an index, key or field; a buffer is changed and left</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>set!</code></td>
 <td><code>( buf i x -- )</code></td>
 <td>change one item</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>skip</code></td>
 <td><code>( seq n -- seq' )</code></td>
 <td>a vector or array without its first n, without copying</td>
+</tr>
+<tr class="even">
+<td><code>skip-while</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
+<td>the items from the first that quot does not say true of</td>
 </tr>
 <tr class="odd">
 <td><code>sleep</code></td>
@@ -1186,41 +1274,52 @@ error.invalid-number</td>
 <td>the first n items, or all there are</td>
 </tr>
 <tr class="even">
+<td><code>take-while</code></td>
+<td><code>( [a] '(a -- bool)</code></td>
+<td>the first items, as long as quot says true of them</td>
+</tr>
+<tr class="odd">
 <td><code>thaw</code></td>
 <td><code>( array -- buf )</code></td>
 <td>a copy that can be changed</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>thread</code></td>
 <td><code>( quot -- id )</code></td>
 <td>run quot in a thread with a copy of what it needs</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>time</code></td>
 <td><code>( quot -- )</code></td>
 <td>run it, then print how long it took</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>to</code></td>
 <td><code>( x -- )</code></td>
 <td><code>x to name</code> sets a local, making it the first time</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>to-array</code></td>
 <td><code>( vec kind -- array )</code></td>
 <td>what <code>&gt;array kind</code> runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>to-zig!:</code></td>
 <td><code>( -- )</code></td>
 <td><code>to-zig!: name</code> is <code>to-zig:</code> for a word it
 would leave be as too slow</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>to-zig:</code></td>
 <td><code>( -- )</code></td>
 <td><code>to-zig: name</code> translates a word to Zig and runs it as
 that (a trial)</td>
+</tr>
+<tr class="even">
+<td><code>top-index</code></td>
+<td><code>( coll -- i )</code></td>
+<td>the index of the item <code>pop</code> would take: the last, or the
+first of a list</td>
 </tr>
 <tr class="odd">
 <td><code>trim</code></td>
@@ -1266,111 +1365,116 @@ and leaves</td>
 union and <code>Name.variant</code> words</td>
 </tr>
 <tr class="odd">
+<td><code>until</code></td>
+<td><code>( coll key -- coll' )</code></td>
+<td>of a sorted map or set, what is before key</td>
+</tr>
+<tr class="even">
 <td><code>unuse:</code></td>
 <td><code>( -- )</code></td>
 <td><code>unuse: name</code> stops searching it</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>update</code></td>
 <td><code>( {k v} k '(v -- v)</code></td>
 <td>the map with quot applied to the value under key, which is nil if
 there is none</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>upper</code></td>
 <td><code>( s -- s' )</code></td>
 <td>in capitals (ASCII)</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>use:</code></td>
 <td><code>( -- )</code></td>
 <td><code>use: name</code> searches a vocabulary's words</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>values</code></td>
 <td><code>( {k v} -- [v] )</code></td>
 <td>the values, in the order of <code>keys</code></td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>variant</code></td>
 <td><code>( x of -- union )</code></td>
 <td>what a <code>Name.variant</code> word runs</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>vocabs</code></td>
 <td><code>( -- )</code></td>
 <td>print the search order</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>wait</code></td>
 <td><code>( id -- )</code></td>
 <td>wait until a thread has ended</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>when'</code></td>
 <td><code>( flag -- )</code></td>
 <td><code>flag when' '(body)</code>: run it when the flag is true</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>while</code></td>
 <td><code>( -- )</code></td>
 <td><code>while test ? ... end</code>: for as long as the test leaves
 true</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>while'</code></td>
 <td><code>( x -- x' )</code></td>
 <td><code>x while' '(test) '(step)</code>: the test is given a copy of
 x, the step x itself</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>words</code></td>
 <td><code>( -- )</code></td>
 <td>list the words in reach</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>write-file</code></td>
 <td><code>( text path -- ok|error )</code></td>
 <td>write a file</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>yield</code></td>
 <td><code>( -- )</code></td>
 <td>in a task: let the others that are due run first</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>zig-call</code></td>
 <td><code>( ... n -- x )</code></td>
 <td>call the Zig function a word was made from</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>zig-later:</code></td>
 <td><code>( -- )</code></td>
 <td><code>zig-later: name</code> is <code>to-zig:</code> without the
 wait: built behind, then used</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>zig-wait</code></td>
 <td><code>( -- )</code></td>
 <td>wait for what <code>zig-later:</code> or <code>auto-zig</code> is
 building</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>zig-words</code></td>
 <td><code>( -- )</code></td>
 <td>list the words that run as Zig</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>zip</code></td>
 <td><code>( [a] [b] -- [Vec] )</code></td>
 <td>pairs of the items of a and b, as long as the shorter</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>{</code></td>
 <td><code>( -- )</code></td>
 <td>start a map, keys and values in turn: { :a 1 }</td>
 </tr>
-<tr class="odd">
+<tr class="even">
 <td><code>}</code></td>
 <td><code>( -- )</code></td>
 <td>end a map, or a struct</td>

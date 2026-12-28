@@ -39,7 +39,8 @@ pub const Lexer = struct {
         self.tok_start = self.pos;
 
         const c = self.src[self.pos];
-        if (isDelimiter(c)) {
+        // `(` in the middle of a word is part of it, as in `kernel/(`
+        if (isDelimiter(c) or c == '(') {
             self.pos += 1;
             return .{ .word = self.src[self.pos - 1 .. self.pos] };
         }
@@ -96,6 +97,32 @@ pub const Lexer = struct {
     /// `( '(a -- b) -- )`; with one left open the comment ends at the first `)`.
     pub fn skipComment(self: *Lexer) void {
         if (commentEnd(self.src, self.pos)) |end| self.pos = end + 1 else self.pos = self.src.len;
+    }
+
+    /// Is what follows a `(` a comment, as `( a b -- c )` is, and not a list? It is if there is
+    /// a `--` in it that is not in a string, a line comment or other parentheses.
+    pub fn isComment(src: []const u8, from: usize) bool {
+        var depth: usize = 0;
+        var i = from;
+        while (i < src.len) {
+            const c = src[i];
+            const starts = i == from or isSpace(src[i - 1]) or src[i - 1] == '(' or isDelimiter(src[i - 1]);
+            const ends = i + 1 >= src.len or isSpace(src[i + 1]);
+            if (c == '(') {
+                depth += 1;
+            } else if (c == ')') {
+                if (depth == 0) return false;
+                depth -= 1;
+            } else if (starts and c == '"') {
+                i += 1;
+                while (i < src.len and src[i] != '"') i += if (src[i] == '\\') 2 else 1;
+            } else if (starts and ends and c == '\\') {
+                while (i < src.len and src[i] != '\n') i += 1;
+            } else if (depth == 0 and starts and std.mem.startsWith(u8, src[i..], "--") and
+                (i + 2 >= src.len or isSpace(src[i + 2]) or src[i + 2] == ')')) return true;
+            i += 1;
+        }
+        return false;
     }
 
     /// Where the `)` of a comment whose inside starts at `from` is.

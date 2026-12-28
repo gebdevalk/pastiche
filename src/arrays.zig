@@ -164,16 +164,16 @@ fn newBuffer(vm: *Vm) Error!void {
 /// ( vec kind -- array )  what `>array kind` runs
 fn toArray(vm: *Vm) Error!void {
     const elem = try popElem(vm);
-    const v = switch (try vm.pop()) {
-        .vec => |v| v,
-        else => return error.TypeMismatch,
-    };
+    const v = try @import("prims.zig").popVec(vm);
     const x = try make(vm.a, elem, v.len);
     for (0..v.len) |i| try x.set(i, v.get(i));
     try vm.push(.{ .array = x });
 }
-/// ( array|buf -- vec )
+/// ( array|buf|list -- vec )
 fn toVec(vm: *Vm) Error!void {
+    if (vm.stack.getLastOrNull()) |top| if (top == .list or top == .vec or top == .lazy) {
+        return vm.push(.{ .vec = try @import("prims.zig").popVec(vm) });
+    };
     const x = try popAny(vm);
     const values = try vm.a.alloc(Value, x.len);
     for (values, 0..) |*v, i| v.* = x.get(i);

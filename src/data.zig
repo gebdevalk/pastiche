@@ -1,7 +1,7 @@
 //! Data lists, `'[ ... ]`. What is inside is read, not run: numbers, ratios,
 //! keywords, strings, nil, true and false, `./.` (the value before again) and lists
-//! inside, as `'[ ]` or `( )`. Each time it is reached it makes a vector,
-//! which, as every vector, never changes.
+//! inside: `'[ ]` or `[ ]` a vector, `( )` a list. Each time it is reached it makes a
+//! vector, which, as every vector, never changes.
 const std = @import("std");
 const vm_mod = @import("vm.zig");
 const rational = @import("rational.zig");
@@ -41,7 +41,7 @@ fn nest(vm: *Vm, closer: u8) Error!void {
 fn close(vm: *Vm, closer: u8) Error!void {
     if (vm.data.open.pop().? != closer) return error.Syntax;
     vm.data.last = null;
-    try emitWord(vm, "mark>vec");
+    try emitWord(vm, if (closer == ')') "mark>list" else "mark>vec");
 }
 
 /// One token read while a list is open.

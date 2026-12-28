@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="README.html" aria-current="page">pastiche</a> · <a href="docs/tutorial.html">tutorial</a> · <a href="docs/reference.html">reference</a> · <a href="docs/projects.html">projects</a> · <a href="docs/threads.html">threads</a> · <a href="docs/words.html">words</a> · <a href="editor/vscode-pastiche/README.html">editor</a> · <a href="docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche &middot; rendered 2026-12-28 09:20</p>
+<p class="stamp">Pastiche &middot; rendered 2026-12-28 10:31</p>
 <h1 id="pastiche">Pastiche</h1>
 <p>A Factor-flavoured Forth in Zig 0.16.</p>
 <pre><code>zig build                      the interpreter, zig-out/bin/pastiche (ReleaseSafe; -Doptimize=Debug)
@@ -111,13 +111,26 @@ quotations after them instead, for what is short:
 <td>string</td>
 </tr>
 <tr class="odd">
+<td><code>#sorted-map{ 2 :b 1 :a }</code>
+<code>#sorted-set{ 3 1 }</code></td>
+<td>a map and a set in the order of their keys</td>
+</tr>
+<tr class="even">
+<td><code>( 1 2 3 )</code></td>
+<td>list, added to at the front; without a <code>--</code> in it</td>
+</tr>
+<tr class="odd">
+<td><code>0 '1+ iterate</code> <code>'( ... ) lazy-seq</code></td>
+<td>lazy sequences, which may have no end</td>
+</tr>
+<tr class="even">
 <td><code>:name</code></td>
 <td>keyword</td>
 </tr>
-<tr class="even">
+<tr class="odd">
 <td><code>( a -- b )</code></td>
-<td>stack effect comment (<code>\</code> comments to the end of the
-line)</td>
+<td>signature or comment: there is a <code>--</code> in it
+(<code>\</code> comments to the end of the line)</td>
 </tr>
 </tbody>
 </table>
@@ -126,15 +139,16 @@ line)</td>
 <p><strong>Values never change.</strong> <code>add</code>,
 <code>assoc</code>, <code>remove</code> and <code>pop</code> give a new
 vector or map that shares all but a few nodes with the old
-(<code>src/pvec.zig</code>, <code>src/pmap.zig</code>). The one thing
+(<code>src/pvec.zig</code>, <code>src/pmap.zig</code>,
+<code>src/ptree.zig</code>, <code>src/plist.zig</code>). The one thing
 that does change is a <code>box</code> (<code>&lt;box&gt; @ !</code>).
 In these words the collection lies deepest:
 <code>( vec i x -- vec' )</code>, <code>( map key -- val ? )</code>. A
 map's entries are in no particular order; <code>&lt;map&gt;</code> is
 the empty one and <code>&gt;map</code> makes one from a vector.
 <code>'[ ]</code> also takes <code>nil</code>, <code>true</code>,
-<code>false</code>, <code>./.</code> (the value before again) and inner
-lists, as <code>'[ ]</code> or <code>( )</code>.</p>
+<code>false</code>, <code>./.</code> (the value before again), inner
+vectors as <code>[ ]</code> and lists as <code>( )</code>.</p>
 <p>Names are case sensitive. Single values have lowercase types
 (<code>num</code>, <code>str</code>); containers and your own types have
 a capital (<code>Vec</code>, <code>Note</code>).</p>

@@ -90,7 +90,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html" aria-current="page">tutorial</a> · <a href="../docs/reference.html">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-28 09:20</p>
+<p class="stamp">A Pastiche tutorial &middot; rendered 2026-12-28 10:31</p>
 <h1 id="a-pastiche-tutorial">A Pastiche tutorial</h1>
 <p>Pastiche is a small stack language. This tutorial goes through it one
 idea at a time. The examples are run by
@@ -379,6 +379,49 @@ major 4 has? .  major 3 has? . cr
 <pre class="text"><code>true false
 true
 [0 7] [0 3 4 7] [4]</code></pre>
+<h2 id="sorted-maps-and-lists">Sorted maps and lists</h2>
+<p>A map is in no particular order. <code>#sorted-map{ }</code> keeps
+its keys in order, so you can ask for what lies between two of them, or
+for the next one. Here the keys are beats:</p>
+<pre class="forth"><code>#sorted-map{ 4 :snare 0 :kick 6 :hat 2 :hat } to beats
+beats . cr
+beats 2 from 5 until . cr
+beats 4 after lowest . cr
+beats 3 :clap assoc keys .</code></pre>
+<pre class="text"><code>#sorted-map{0 :kick 2 :hat 4 :snare 6 :hat}
+#sorted-map{2 :hat 4 :snare}
+6
+[0 2 3 4 6]</code></pre>
+<p><code>#sorted-set{ }</code> is a set in order. The other words for
+maps and sets work on these as well.</p>
+<p>A list is added to at the front, where a vector is added to at the
+end.</p>
+<pre class="forth"><code>( 2 3 ) 1 add dup . first . cr
+( 1 2 3 ) &#39;(10 *) map .</code></pre>
+<pre class="text"><code>(1 2 3) 1
+[10 20 30]</code></pre>
+<h2 id="lazy-sequences">Lazy sequences</h2>
+<p>A lazy sequence works an item out when you ask for it. So it can go
+on for ever, as long as you take only some of it. <code>iterate</code>
+starts with a value and keeps applying a quotation:</p>
+<pre class="forth"><code>1 &#39;(2 *) iterate to powers
+powers 8 take . cr
+powers &#39;(1000 &gt;) find . cr
+[ :kick :hat :snare :hat ] cycle 6 take .</code></pre>
+<pre class="text"><code>(1 2 4 8 16 32 64 128)
+1024
+(:kick :hat :snare :hat :kick :hat)</code></pre>
+<p><code>map</code>, <code>filter</code> and <code>zip</code> of a lazy
+sequence are lazy too:</p>
+<pre class="forth"><code>[ :a :b :c ] 0 &#39;1+ iterate zip . cr
+0 &#39;1+ iterate &#39;(dup *) map &#39;(2 mod 0=) filter 4 take .</code></pre>
+<pre class="text"><code>([:a 0] [:b 1] [:c 2])
+(0 4 16 36)</code></pre>
+<p>To say yourself how one goes on, give <code>lazy-seq</code> a
+quotation. It is run when the next item is wanted:</p>
+<pre class="forth"><code>: fibs ( num num -- [num] ) a b =&gt; &#39;(b a b + fibs) lazy-seq a add ;
+0 1 fibs 10 take .</code></pre>
+<pre class="text"><code>(0 1 1 2 3 5 8 13 21 34)</code></pre>
 <h2 id="arrays-and-buffers">Arrays and buffers</h2>
 <p>An array holds numbers of one size, packed side by side:
 <code>#u8[ ]</code> takes a byte for each. It never changes. A buffer,

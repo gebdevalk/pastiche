@@ -36,6 +36,10 @@ file's `use:` and `in:` end with it.
 | `[ 1 2 3 ]` | `:Vec` | vector |
 | `{ :pitch 60 }` | `:Map` | keys and values in turn |
 | `#{ 60 64 67 }` | `:Set` | each value once, in no order |
+| `( 1 2 3 )` | `:List` | list, added to at the front |
+| `'( ... ) lazy-seq` | `:LazySeq` | lazy sequence, whose items are worked out when asked for |
+| `#sorted-map{ 4 :b 0 :a }` | `:SortedMap` | a map in the order of its keys |
+| `#sorted-set{ 3 1 2 }` | `:SortedSet` | a set in order |
 | `#u8[ 144 60 100 ]` | `:Array` | sized numbers, packed |
 | `*u8[ 0 0 ]` | `:Buffer` | the same, changed in place |
 | `'(dup *)` | `:Quot` | quotation |
@@ -44,7 +48,8 @@ file's `use:` and `in:` end with it.
 | `nil` | `:nil` | no value |
 
 What stands between `[ ]` and `{ }` is run: `[ 1 2 + ]` is `[3]`. `'[ 1 :a "x" ]` is data,
-read and not run. Comments are `\` to the end of the line, and `( a b -- c )`.
+read and not run. Comments are `\` to the end of the line, and `( a b -- c )`:
+it is the `--` that makes it a comment, and without one it is a list.
 
 Values never change. `add`, `assoc`, `remove` and `pop` give a new vector or map that
 shares most of the old one. The exception is a box: `<box>` makes one, `@` reads it, `!`
@@ -67,6 +72,74 @@ vectors and maps it never changes: each word gives a new one.
 | `members` | a vector of them, in no particular order |
 
 `map`, `filter` and `each` take vectors, so go through `members`: `s members sort '. each`.
+
+### Sorted maps and sets
+
+`#sorted-map{ ... }` and `#sorted-set{ ... }` keep their keys in the order of `<`, and are shown
+and walked in it. All the words for maps and sets work on them, and these besides:
+
+| Word | |
+|---|---|
+| `from ( c key -- c' )` | what is at key or later |
+| `after ( c key -- c' )` | what is later than key |
+| `until ( c key -- c' )` | what is before key |
+| `lowest`, `highest ( c -- key )` | the key at either end; an error if it is empty |
+| `>sorted-map`, `>sorted-set` | from a map, and from a vector or set |
+
+    #sorted-map{ 4 :d 0 :a 2 :b } to events
+    events 1 from 4 until .                \ #sorted-map{2 :b}
+    events 2 after lowest .                \ 4
+
+None of them looks at every key, so they are quick in a large map. The keys are numbers,
+strings, keywords or vectors, and those of one map all of one kind, as others are in no order.
+Looking something up is about as quick as in a plain map.
+
+### Lists
+
+A list, `( 1 2 3 )`, is for adding at the front, which copies nothing: `add` and `push` put an item
+there, and `pop` and `peek` take from there. A vector does the same at its end, so a list is only
+needed when the last one added has to come first. The words for vectors read a list too; `get`
+is nearly as quick. `map`, `filter`, `sort` and `reverse` make a vector of it, `>list` a list of a
+vector and `>vec` a vector of a list. A list cannot be a map's key.
+
+    ( 2 3 ) 1 add dup . first .       \ (1 2 3) 1
+
+As in Clojure, a list is equal to a vector of the same items, and a sorted map or set to a plain
+one.
+
+### Lazy sequences
+
+As in Clojure, an item of a lazy sequence is worked out when it is first asked for, and then
+kept. So one may have no end.
+
+| Word | |
+|---|---|
+| `iterate ( x quot -- seq )` | x, quot of x, quot of that, and so on |
+| `repeat ( x -- seq )` | x over and over |
+| `cycle ( coll -- seq )` | the items of coll over and over |
+| `lazy-seq ( quot -- seq )` | what quot leaves, a collection, which is run when the first item is asked for |
+| `lazy-seq ( coll -- seq )` | the items of a vector, list, set or array |
+
+    0 '1+ iterate '(dup *) map '(2 mod 0=) filter 5 take .   \ (0 4 16 36 64)
+
+    : fibs ( num num -- [num] ) a b => '(b a b + fibs) lazy-seq a add ;
+    0 1 fibs 8 take .                                        \ (0 1 1 2 3 5 8 13)
+
+`map`, `filter`, `take`, `take-while`, `skip`, `skip-while`, `tail`, `concat` and `zip` of a lazy
+sequence give another and work nothing out yet. Of a vector they give a vector, at once: `lazy-seq`
+in front of them makes the difference. `add` puts an item in front, and `pop` and `peek` take from
+there. `get`, `first`, `find`, `any?`, `has?` and `index` go as far as they must. `len`, `last`,
+`fold`, `sum`, `sort`, `reverse` and `>vec` need all of it, and do not return if there is no end;
+nor does `each`, which goes through it item by item. `set` and `rem` do not work on one.
+
+`.` and `>str` work out and write the first 100 items, and `...` if there are more. `.s` and
+the prompt work nothing out: `(0 1 ...)` is one of which two items are known.
+
+An item is kept as long as its sequence is. To go through a very long one in little memory, do
+not leave it in a local or on the stack. A quotation in one leaves one value, and `yield` and `sleep`
+in it do not let other tasks run. Sequences made of one another more than 1000 deep are an error, as
+is one that needs its own item. Only one that is all worked out can be sent to a thread, so send
+`>vec` of it; a new thread may be given any.
 
 ### Arrays and buffers
 
@@ -109,7 +182,9 @@ and `concat` work on strings too: a part of one, and two joined. `join` is for s
 else: it puts a separator between the strings of a vector.
 
 `at-or` gives a default when the key is missing, `assoc` replaces an item, and for sets `concat`
-goes with `intersect` and `difference`.
+goes with `intersect` and `difference`. A sorted map or set does as `Map` and `Set`, and a list as
+`Vec`, but that `add` puts x at its front. What `concat` makes is as the first of the two: sorted if
+that is.
 
 ### Short words
 
@@ -214,7 +289,7 @@ handed to something, as to `map`.
 ## Types
 
 Built-in types of single values have lowercase names (`i64`, `r128`, `str`). Types that
-hold other things have a capital: `Vec`, `Map`, `Set`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `Stack` and
+hold other things have a capital: `Vec`, `Map`, `Set`, `List`, `LazySeq`, `SortedMap`, `SortedSet`, `Quot`, `Box`, `Array`, `Buffer`, and your own (`Note`). `Stack` and
 `Queue` are other names for `Vec`, to say how a vector is used: `( Queue -- Queue )`, `x is Stack`. `type-of` gives a value's type as a keyword (`:i64`, `:Note`), and `x is Map` tests
 one by name.
 
@@ -314,10 +389,15 @@ must do what it says, and every caller is checked against it:
 | `num` `bool` `str` `kw` `ok` `error` | one value of that kind; `u7`, `i64`, `r64` and the like are `num` |
 | `[x]` `#{x}` `<x>` `{k v}` | a vector, set, box or map of those |
 | `Vec` `Map` `Set` `Box` `Quot` `Array` `Buffer` | the same, contents not said |
+| `List` `LazySeq` `SortedMap` `SortedSet` | as `Vec`, `Vec`, `Map` and `Set`: see below |
 | `'(a -- b)` | a quotation that takes and leaves those |
 | `Note` | that struct or union |
 | `a` ... `z` | any type, the same wherever the letter stands |
 | `any` | anything, checked while running |
+
+The checker does not tell a list or lazy sequence from a vector, or a sorted map or set from a plain one: `[a]` is
+any of the three, and so is `List`. Giving a plain map to `from` is an error only when it runs. The fields of a
+struct are held to it: one declared `SortedMap` takes no other.
 
 A comment with other words in it, or with a letter only on the output side, stays a comment.
 Then only the numbers of values are compared, with a warning when they differ. Not yet
@@ -478,7 +558,7 @@ or -1. For output, `fixed ( n places )` gives that many decimals and `pad-left`,
 
 ## Vectors and maps
 
-`reverse`, `take ( v n )`, `skip ( v n )`, `tail` (all but the first), `find ( v quot )` (or nil), `find-index` (or -1),
+`reverse`, `take ( v n )`, `skip ( v n )`, `tail` (all but the first), `take-while` and `skip-while ( v quot )`, `empty?`, `find ( v quot )` (or nil), `find-index` (or -1),
 `any?`, `all?`, `has?`, `index-of` and `zip` look through or reshape a vector; they make
 new ones. `merge ( a b )` joins maps, b winning, and `update ( m key quot )` applies quot to
 one value.

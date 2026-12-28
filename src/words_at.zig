@@ -6,6 +6,8 @@ const vm_mod = @import("vm.zig");
 const prims = @import("prims.zig");
 const sets = @import("sets.zig");
 const arrays = @import("arrays.zig");
+const sorted = @import("sorted.zig");
+const lazy = @import("lazy.zig");
 const Vm = vm_mod.Vm;
 const Value = vm_mod.Value;
 const Vec = vm_mod.Vec;
@@ -35,6 +37,8 @@ fn store(vm: *Vm) Error!void {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             try vm.push(try prims.mapValue(vm, try m.put(vm.a, key, x)));
         },
+        .list => |l| try vm.push(try sorted.listValue(vm, try l.set(vm.a, try position(key, l.len), x))),
+        .sorted_map => |t| try vm.push(try sorted.mapValue(vm, try sorted.put(vm, t.*, key, x))),
         .array => |a| {
             const i = try position(key, a.len);
             const changed = try arrays.copy(vm.a, a.*);
@@ -75,6 +79,16 @@ fn without(vm: *Vm) Error!void {
             if (!vm_mod.isKey(key)) return error.TypeMismatch;
             try vm.push(try prims.mapValue(vm, try m.remove(vm.a, key)));
         },
+        .list => |l| {
+            const gone = try position(key, l.len);
+            const items = try vm.a.alloc(Value, gone);
+            defer vm.a.free(items);
+            for (items, 0..) |*x, i| x.* = l.get(i);
+            // what comes after it is shared
+            try vm.push(try sorted.listValue(vm, try (try l.skip(vm.a, gone + 1)).before(vm.a, items)));
+        },
+        .sorted_set => |t| try vm.push(try sorted.setValue(vm, try sorted.without(vm, t.*, key))),
+        .sorted_map => |t| try vm.push(try sorted.mapValue(vm, try sorted.without(vm, t.*, key))),
         else => return error.TypeMismatch,
     }
 }
@@ -88,17 +102,22 @@ fn find(vm: *Vm) Error!void {
             return error.TypeMismatch
         else if (std.mem.indexOf(u8, s, x.str)) |i| .{ .int = @intCast(i) } else .nil,
         .vec => |v| for (0..v.len) |i| {
-            if (vm_mod.valuesEqual(v.get(i), x)) break Value{ .int = @intCast(i) };
+            if (try lazy.same(vm, v.get(i), x)) break Value{ .int = @intCast(i) };
         } else .nil,
-        inline .array, .buffer => |a| for (0..a.len) |i| {
-            if (vm_mod.valuesEqual(a.get(i), x)) break Value{ .int = @intCast(i) };
+        .lazy => |l| if (try lazy.find(vm, l, x)) |i| Value{ .int = @intCast(i) } else .nil,
+        inline .array, .buffer, .list => |a| for (0..a.len) |i| {
+            if (try lazy.same(vm, a.get(i), x)) break Value{ .int = @intCast(i) };
+        } else .nil,
+        .sorted_map => |t| for (0..t.count()) |i| {
+            const e = t.nth(i);
+            if (try lazy.same(vm, e.value, x)) break e.key;
         } else .nil,
         .map => |m| blk: {
             const entries = try vm.a.alloc(vm_mod.Map.Entry, m.count);
             defer vm.a.free(entries);
             m.copyTo(entries);
             break :blk for (entries) |e| {
-                if (vm_mod.valuesEqual(e.value, x)) break e.key;
+                if (try lazy.same(vm, e.value, x)) break e.key;
             } else .nil;
         },
         else => return error.TypeMismatch,

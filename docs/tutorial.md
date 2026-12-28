@@ -444,6 +444,82 @@ true
 [0 7] [0 3 4 7] [4]
 ```
 
+## Sorted maps and lists
+
+A map is in no particular order. `#sorted-map{ }` keeps its keys in order, so you can ask for
+what lies between two of them, or for the next one. Here the keys are beats:
+
+```forth
+#sorted-map{ 4 :snare 0 :kick 6 :hat 2 :hat } to beats
+beats . cr
+beats 2 from 5 until . cr
+beats 4 after lowest . cr
+beats 3 :clap assoc keys .
+```
+
+```text
+#sorted-map{0 :kick 2 :hat 4 :snare 6 :hat}
+#sorted-map{2 :hat 4 :snare}
+6
+[0 2 3 4 6]
+```
+
+`#sorted-set{ }` is a set in order. The other words for maps and sets work on these as well.
+
+A list is added to at the front, where a vector is added to at the end.
+
+```forth
+( 2 3 ) 1 add dup . first . cr
+( 1 2 3 ) '(10 *) map .
+```
+
+```text
+(1 2 3) 1
+[10 20 30]
+```
+
+## Lazy sequences
+
+A lazy sequence works an item out when you ask for it. So it can go on for ever, as long as you
+take only some of it. `iterate` starts with a value and keeps applying a quotation:
+
+```forth
+1 '(2 *) iterate to powers
+powers 8 take . cr
+powers '(1000 >) find . cr
+[ :kick :hat :snare :hat ] cycle 6 take .
+```
+
+```text
+(1 2 4 8 16 32 64 128)
+1024
+(:kick :hat :snare :hat :kick :hat)
+```
+
+`map`, `filter` and `zip` of a lazy sequence are lazy too:
+
+```forth
+[ :a :b :c ] 0 '1+ iterate zip . cr
+0 '1+ iterate '(dup *) map '(2 mod 0=) filter 4 take .
+```
+
+```text
+([:a 0] [:b 1] [:c 2])
+(0 4 16 36)
+```
+
+To say yourself how one goes on, give `lazy-seq` a quotation. It is run when the next item is
+wanted:
+
+```forth
+: fibs ( num num -- [num] ) a b => '(b a b + fibs) lazy-seq a add ;
+0 1 fibs 10 take .
+```
+
+```text
+(0 1 1 2 3 5 8 13 21 34)
+```
+
 ## Arrays and buffers
 
 An array holds numbers of one size, packed side by side: `#u8[ ]` takes a byte for each. It

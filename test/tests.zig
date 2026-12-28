@@ -275,10 +275,10 @@ test "syntax is words" {
     try expectErr(error.UnknownWord, "<< 1 >>");
     try expectOut("3 ", "in: m : << 1 ; : >> 2 ; in: kernel use: m << >> + .");
     // the same goes for the syntax words: a vocabulary's own ( wins over the comment
-    try expectOut("1 ", "( a comment ) 1 .");
+    try expectOut("1 ", "( a comment -- ) 1 .");
     try expectOut("5 ", "in: m : ( 5 ; in: kernel use: m ( .");
     // ...and kernel/( reaches the real one again
-    try expectOut("1 ", "in: m : ( 5 ; in: kernel use: m kernel/( a comment ) 1 .");
+    try expectOut("1 ", "in: m : ( 5 ; in: kernel use: m kernel/( a comment -- ) 1 .");
     // a syntax word can't be run
     try expectErr(error.Syntax, "'( ; ) call");
     try expectErr(error.Syntax, ")");
@@ -443,7 +443,7 @@ test "the lexer" {
     try expectOut("3 ", "1 2 '(+) call .");
     // comments
     try expectOut("2 ", "\\ one\n2 . \\ three");
-    try expectOut("1 ", "( a ( comment ) 1 .");
+    try expectOut("1 ", "( a ( nested ) comment -- ) 1 .");
     // the end of the input inside a string
     try expectErr(error.UnterminatedString, "\"abc");
     try expectErr(error.UnterminatedString, "1 . \"abc\\");
@@ -509,10 +509,10 @@ test "refer: an alias for a vocabulary" {
 
 test "data lists" {
     try expectOut("[1 -2 1/2 :a \"x\" nil true] ", "'[ 1 -2 1/2 :a \"x\" nil true ] .");
-    try expectOut("[] [[1] [2 3]] ", "'[] . '[ '[ 1 ] ( 2 3 ) ] .");
+    try expectOut("[] [[1] (2 3)] ", "'[] . '[ '[ 1 ] ( 2 3 ) ] .");
     try expectOut("[7 7] ", "'[ 7 ./. ] .");
     // it may run over lines
-    try expectOut("[60 [64 67]] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
+    try expectOut("[60 (64 67)] ", "'[ 60\n \\ a comment\n ( 64 67 ) ] .");
     // a new list each time, in a definition and in a quotation
     // pushing into one does not change what is written
     try expectOut("[1 2] ", ": f ( -- a ) '[ 1 2 ] ; f 9 add drop f .");
@@ -1618,9 +1618,9 @@ test "a local that hides a built-in word is warned about" {
 test "a definition names its inputs before =>" {
     try expectOut("2 1 ", ": f ( num num -- ) a b => b . a . ; 1 2 f");
     try expectOut("2 1 ", ": f a b => b . a . ; 1 2 f");
-    try expectOut("8 ", ": h ( n -- ) \\ a note\n  ( more )\n  n => n . ; 8 h");
+    try expectOut("8 ", ": h ( n -- ) \\ a note\n  ( more -- )\n  n => n . ; 8 h");
     // without names the body is read as it stands, comments too
-    try expectOut("9 ", ": k ( x -- ) ( y )\n  . ; : l ; l 9 k");
+    try expectOut("9 ", ": k ( x -- ) ( y -- )\n  . ; : l ; l 9 k");
     try expectOut("0 1 2 ", "0 2 for _ => 0 2 for _ => end end 0 3 for i => i . end");
 }
 
@@ -1632,7 +1632,7 @@ test "a stack comment that does not match the code is warned about" {
     try root.loadPrelude(&vm);
     // right, passing through, no comment, open counts, prose, and code that cannot be followed
     try vm.eval(": a ( x y -- z ) + ; : b ( x y -- x z ) 1 + ; : c 1 ; : d ( ... -- n ) 1 ;");
-    try vm.eval(": e ( not an effect ) 1 ; : f ( '(--) -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
+    try vm.eval(": e \\ not an effect\n 1 ; : f ( '(--) -- ) call ; : g ( \"name\" -- ) parse-name drop ;");
     try testing.expectEqual(0, vm.warnings.items.len);
     try vm.eval(": h ( a -- b ) + ;");
     try testing.expectEqual(1, vm.warnings.items.len);
@@ -2796,7 +2796,7 @@ test "if', when' and while' take the quotations after them" {
         \\: f ( num -- )
         \\    dup 10 < if'
         \\        '(drop "low " print)       \ the first
-        \\        ( the rest )
+        \\        ( the rest -- )
         \\        '(15 = if' '("middle " print) '("near " print)) ;
         \\15 f
     );
@@ -2843,4 +2843,178 @@ test "what concat and merge join is checked" {
     try expectOut("[0 1 9] ", ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v [ 9 ] concat ; 2 f .");
     try expectOut("[0 \"a\"] ", ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v [ \"a\" ] concat ; 1 f .");
     try expectOut("[1 \"a\"] ", ": f ( bool -- [num] ) [ ] to v if v 1 add to v end v [ \"a\" ] concat ; true f .");
+}
+
+test "a list is added to at the front, and never changes" {
+    try expectOut("(1 2 3) (0 1 2 3) (1 2 3) ", "( 1 2 3 ) dup 0 add swap dup . swap . .");
+    try expectOut("3 1 3 2 3 ", "( 1 2 3 ) to l l len . l first . l last . l 1 get . l -1 get .");
+    try expectOut("(2 3) () 1 (2 3) 1 ", "( 1 2 3 ) to l l tail . l 5 skip . l pop . . l peek .");
+    try expectOut("(1 9 3) (1 9 3) (1 3) (1 3) ", "( 1 2 3 ) to l l 9 1 set . l 1 9 assoc . l 1 rem . l 2 remove .");
+    try expectOut("1 nil true false ", "( 1 2 3 ) to l l 2 index . l 7 index . l 3 has? . l 4 has? .");
+    try expectOut("(1 2 3 4) (1 2 3 4) [3 4 1 2] ", "( 1 2 ) ( 3 4 ) concat . ( 1 2 ) [ 3 4 ] concat . [ 3 4 ] ( 1 2 ) concat .");
+    // the words for vectors read one, and make vectors
+    try expectOut("[2 4 6] 6 [3 2 1] [1 2 3] #u8[1 2] ", "( 1 2 3 ) to l l '(2 *) map . l sum . l reverse . ( 3 1 2 ) sort . ( 1 2 ) >array u8 .");
+    try expectOut("(1 2) [1 2] :List true false ", "[ 1 2 ] >list dup . dup >vec . dup type-of . dup is List . is Vec .");
+    // equal to a vector of the same items
+    try expectOut("true true false false ", "( 1 2 ) [ 1 2 ] = . [ 1 2 ] ( 1 2 ) = . ( 1 2 ) ( 2 1 ) = . ( ) ( 1 ) = .");
+    try expectErr(error.OutOfRange, "( ) pop");
+    try expectErr(error.OutOfRange, "( 1 ) 1 get");
+    try expectErr(error.Syntax, "( 1 }");
+    try expectOut("200000 199999 0 100000 ", "( ) to l 0 200000 for i => l i add to l end l len . l first . l last . l 99999 get .");
+}
+
+test "a sorted map keeps its keys in order" {
+    const m = "#sorted-map{ 4 :d 1 :a 3 :c 2 :b } to m ";
+    try expectOut("#sorted-map{1 :a 2 :b 3 :c 4 :d} [1 2 3 4] [:a :b :c :d] 4 ", m ++ "m . m keys . m values . m len .");
+    try expectOut(":c true false nil 9 3 ", m ++ "m 3 get . m 1 has? . m 9 has? . m 9 nil at-or . m \"x\" 9 at-or . m :c index .");
+    try expectOut("#sorted-map{1 :a 2 :z 3 :c 4 :d} #sorted-map{0 :o 1 :a 2 :b 3 :c 4 :d} #sorted-map{1 :a 3 :c 4 :d} ", m ++ "m :z 2 set . m 0 :o assoc . m 2 rem .");
+    // the part between two keys, and the next one
+    try expectOut("#sorted-map{2 :b 3 :c} #sorted-map{3 :c 4 :d} 3 1 4 3 ", m ++ "m 2 from 4 until . m 2 after . m 2 after lowest . m lowest . m highest . m 2.5 from lowest .");
+    try expectOut("#sorted-map{} #sorted-map{} ", m ++ "m 9 from . m 0 until .");
+    try expectOut("#sorted-map{1 2 3 4} {3 4} #sorted-map{1 :x 5 6} ", "#sorted-map{ 3 4 } { 1 2 } concat . { } #sorted-map{ 3 4 } concat . #sorted-map{ 1 2 } #sorted-map{ 5 6 1 :x } merge .");
+    try expectOut("#sorted-map{\"a\" 1 \"b\" 2} #sorted-map{[1 2] 0 [1 3] 0 [2] 0} ", "{ \"b\" 2 \"a\" 1 } >sorted-map . #sorted-map{ [ 2 ] 0 [ 1 3 ] 0 [ 1 2 ] 0 } .");
+    try expectOut("1 10 2 20 ", "#sorted-map{ 2 20 1 10 } '(k v => k . v .) each-pair");
+    try expectOut("true true :SortedMap true false ", m ++ "m { 1 :a 2 :b 3 :c 4 :d } = . { 1 :a 2 :b 3 :c 4 :d } m = . m type-of . m is SortedMap . m is Map .");
+    // keys that are in no order with one another
+    try expectErr(error.TypeMismatch, "#sorted-map{ 1 2 \"a\" 3 }");
+    try expectErr(error.TypeMismatch, "#sorted-map{ true 1 }");
+    try expectErr(error.OutOfRange, m ++ "m 9 get");
+    try expectErr(error.OutOfRange, "#sorted-map{ } lowest");
+    try expectErr(error.TypeMismatch, "{ 1 2 } 1 from");
+}
+
+test "a sorted set keeps its members in order" {
+    const s = "#sorted-set{ 5 1 3 1 } to s ";
+    try expectOut("#sorted-set{1 3 5} 3 [1 3 5] true false ", s ++ "s . s len . s members . s 3 has? . s 4 has? .");
+    try expectOut("#sorted-set{1 2 3 5} #sorted-set{1 5} #sorted-set{1 3} 1 5 ", s ++ "s 2 add . s 3 rem . s 5 remove . s lowest . s highest .");
+    try expectOut("#sorted-set{3 5} #sorted-set{5} #sorted-set{1} ", s ++ "s 3 from . s 3 after . s 3 until .");
+    try expectOut("#sorted-set{1 3} #sorted-set{5} #sorted-set{1 3 5 7} true true ", s ++ "s #{ 1 3 9 } intersect . s #sorted-set{ 1 3 } difference . s #{ 7 } concat . #{ 1 5 } s subset? . s #{ 5 3 1 } = .");
+    try expectOut("#sorted-set{\"a\" \"b\"} #sorted-set{1 2} ", "[ \"b\" \"a\" \"b\" ] >sorted-set . #{ 2 1 } >sorted-set .");
+    // each time the lowest, as from a queue in which some go first
+    try expectOut("[1 1] [1 2] [2 0] ", "#sorted-set{ [ 2 0 ] [ 1 2 ] [ 1 1 ] } to q while q len 0 > ? q lowest dup . q swap rem to q end");
+}
+
+test "lists and sorted collections in definitions, structs, tasks and threads" {
+    try expectOut("#sorted-map{4 :b} 8 ", ": next ( {num kw} num -- num ) after lowest ; : part ( {num kw} num -- {num kw} ) from ; #sorted-map{ 4 :b 0 :a } 2 part . #sorted-map{ 8 :b 0 :a } 2 next .");
+    try expectOut("6 (0 1 2 3) ", ": f ( [num] -- num ) sum ; : g ( [num] -- [num] ) 0 add ; ( 1 2 3 ) f . ( 1 2 3 ) g .");
+    for ([_][]const u8{
+        ": f ( {num kw} -- {num kw} ) \"a\" from ;",
+        ": f ( {num kw} -- str ) lowest ;",
+        ": f ( #{num} -- str ) highest ;",
+        ": f ( -- [num] ) ( \"a\" ) ;",
+        ": f ( -- {num num} ) #sorted-map{ \"a\" 1 } ;",
+        ": f ( [num] -- [num] ) 1 from ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    try expectOut("#Song{#sorted-map{0 60} (1)} ", "struct Song  notes SortedMap  tags List ; #Song{ #sorted-map{ 0 60 } ( 1 ) } .");
+    try expectErr(error.TypeMismatch, "struct Song  notes SortedMap ; #Song{ { 0 60 } }");
+    try expectErr(error.Syntax, "struct List  a num ;");
+    try expectOut("(1 [2]) #sorted-map{1 \"a\"} #sorted-set{1 2} ", "self to me '( parent ( 1 [ 2 ] ) send parent #sorted-map{ 1 \"a\" } send parent #sorted-set{ 2 1 } send ) thread to t receive . receive . receive . t wait");
+    try expectOut("4950 ", "'( ( ) to l 0 100 for i => l i add to l end l sum . ) spawn run-tasks");
+}
+
+test "lists and sorted collections give compiled words the same results" {
+    try sameCompiled(
+        \\: total ( [num] -- num ) v => 0 to s 0 v length for i => s v i get + to s end s ;
+        \\: ends ( [num] -- num ) v => v first v last + ;
+        \\: grow ( [num] num -- [num] ) v n => 0 n for i => v i add to v end v ;
+        \\: take-all ( [num] -- num ) v => 0 to s while v length 0 > ? v pop s + to s to v end s ;
+        \\: count ( {num num} num -- {num num} ) m n => 0 n for i => m i 7 mod m i 7 mod 0 at-or 1 + assoc to m end m ;
+        \\: seen ( #{num} num -- num ) s n => 0 to c 0 n for i => s i has? if c 1 + to c end end c ;
+        \\[ 1 2 3 ] total . ( 1 2 3 ) total . [ 4 5 ] ends . ( 4 5 ) ends . [ 4 5 ] total .
+        \\[ 1 ] 3 grow . ( 1 ) 3 grow . [ 1 2 ] take-all . ( 1 2 ) take-all .
+        \\{ } 50 count len . #sorted-map{ } 50 count . { } 50 count len .
+        \\#{ 1 3 } 9 seen . #sorted-set{ 1 3 } 9 seen .
+        \\: mine ( num -- [num] ) n => ( ) to v 0 n for i => v i add to v end v ; 5 mine . 5 mine first .
+        \\: sorted ( num -- {num num} ) n => #sorted-map{ } to m 0 n for i => m n i - i assoc to m end m ; 5 sorted . 5 sorted lowest .
+        \\: tops ( [num] num -- num ) v n => 0 to s 0 n for i => s v i add peek + to s end s ;
+        \\[ 1 2 ] 9 tops . ( 1 2 ) 9 tops . [ 1 2 ] peek . ( 1 2 ) peek .
+        \\( 1 2 3 4 ) '(2 *) map '(4 >) filter . ( 1 2 3 ) 0 '+ fold .
+    );
+}
+
+test "parentheses are a list, or a comment if there is a -- in them" {
+    try expectOut("(1 2 3) () (1 2 3) ", "( 1 2 3 ) . ( ) . (1 2 3) .");
+    // what is in one is run, as in the other brackets
+    try expectOut("(3 (4 [5]) {:a (6)}) ", "( 1 2 + ( 4 [ 5 ] ) { :a ( 6 ) } ) .");
+    try expectOut("5 (1 2) ", "( a b -- c ) 5 . (a -- b) ( 1 ( x -- y ) 2 ) .");
+    // a -- that is not its own makes no comment of it
+    try expectOut("(\"a -- b\" 1) (1 2) ", "( \"a -- b\" 1 ) . ( 1 \\ one -- two )\n 2 ) .");
+    try expectOut("(\"--\") (3 -1) 1 ", "( \"--\" ) . ( 3 -1 ) . ( 1 '((num -- num) dup) drop ) len .");
+    // in quotations and definitions, with and without a signature
+    try expectOut("(1 2) [(1) (2)] ", "'( ( 1 2 ) ) call . [ 1 2 ] '( x => ( x ) ) map .");
+    try expectOut("(1 2) (7 8) 3 ", ": a ( 1 2 ) ; : b ( num -- [num] ) x => ( x x 1 + ) ; : c ( num num -- num ) ( 1 2 3 ) len nip nip ; a . 7 b . 1 2 c .");
+    try expectOut("(1 9) ", "true if ( 1 9 ) | ( ) end .");
+    try expectOut("#Song{(1 2)} ", "struct Song  tags List = ( 1 2 ) ; #Song{ } .");
+    for ([_][]const u8{ "( 1 ]", "[ 1 )", "( 1 }", "( '( 1 ] )", ": f ( 1 2 ;" }) |src| try expectErr(error.Syntax, src);
+    try expectErr(error.UnknownWord, "( the rest )");
+}
+
+test "a lazy sequence is worked out as far as it is asked for, and once" {
+    try expectOut("(0 1 2 3 4) ", "0 '1+ iterate 5 take .");
+    try expectOut("(0 4 16) ", "0 '1+ iterate '(dup *) map '(2 mod 0=) filter 3 take .");
+    try expectOut("(0 1 1 2 3 5 8 13) ", ": fibs ( num num -- [num] ) a b => '(b a b + fibs) lazy-seq a add ; 0 1 fibs 8 take .");
+    try expectOut("none 1 10 10 2 3 3 (10 20 30) ", "[ 1 2 3 ] lazy-seq '(dup . 10 *) map to s \"none \" print s first . s first . s len . s .");
+    // what comes after the last one taken is not asked for
+    try expectOut("1 2 (1 2) ", "1 '1+ iterate '(dup .) map 2 take to s s len drop s .");
+    try expectOut("(1 2 3 1 2) (7 7) [] ", "[ 1 2 3 ] cycle 5 take . 7 repeat 2 take . [ ] cycle .");
+    try expectOut("([:a 0] [:b 1]) (3 4) (1 2 0 1) (0 1 9) ", "[ :a :b ] 0 '1+ iterate zip . 0 '1+ iterate 3 skip 2 take . [ 1 2 ] 0 '1+ iterate concat 4 take . 0 '1+ iterate 2 take [ 9 ] concat .");
+    try expectOut("51 true false 7 nil true 100000 ", "0 '1+ iterate to n n '(50 >) find . n '(50 >) any? . n '(50 <) all? . n 7 index . n 3 take 7 index . n 7 has? . n 100000 get .");
+    try expectOut("(0 1 2) 5 [1 2] [3 1] [1 2] ", "0 '1+ iterate '(3 <) take-while . 0 '1+ iterate '(5 <) skip-while first . [ 1 2 3 1 ] '(3 <) take-while . [ 1 2 3 1 ] '(3 <) skip-while . [ 1 2 ] '(3 <) take-while .");
+    try expectOut("0 1 2 6 [2 1 0] [0 1 2] 2 1 [0 1 2] (0 1 2) 0 (1 2) 0 ", "0 '1+ iterate 3 take to s s '(.) each s 3 '+ fold . s reverse . s sort . s last . s -2 get . s >vec . s >list . s pop . . s peek .");
+    try expectOut("(1) (1 2) (2 4 6) () () false true true ", "#{ 1 } lazy-seq . ( 1 2 ) lazy-seq . #u8[ 1 2 3 ] lazy-seq '(2 *) map . nil lazy-seq . '( [ ] ) lazy-seq . 0 '1+ iterate empty? . { } empty? . [ ] lazy-seq empty? .");
+    // equal by content, going no further than it must
+    try expectOut("true false true true false true ", "0 '1+ iterate to n n 2 take [ 0 1 ] = . [ 0 1 ] n = . [ n 2 take ] [ [ 0 1 ] ] = . { :a n 2 take } { :a ( 0 1 ) } = . n 5 '1+ iterate = . [ [ 0 1 ] ] n 2 take has? .");
+    try expectOut(":LazySeq true false (0 1) ", "0 '1+ iterate 2 take to s s type-of . s is LazySeq . s is Vec . s >str print \" \" print");
+    // many, one after the other, are not inside one another
+    try expectOut("(:end) 100000 ", ": down ( num -- [any] ) n => '( n 0 = if [ :end ] | n 1 - down end ) lazy-seq ; 100000 down . : f ( num -- num ) n => 0 '1+ iterate to s 0 n for _ => s tail to s end s first ; 100000 f .");
+    try expectOut("1229 ", ": sieve ( [num] -- [num] ) s => '( s first to p s tail '(p mod 0 <>) filter sieve p add ) lazy-seq ; 2 '1+ iterate sieve 200 get .");
+}
+
+test "what goes wrong in a lazy sequence" {
+    try expectErr(error.TypeMismatch, "5 lazy-seq");
+    try expectErr(error.OutOfRange, "[ 1 ] lazy-seq 1 get");
+    try expectErr(error.OutOfRange, "[ ] lazy-seq pop");
+    try expectErr(error.DivideByZero, "[ 1 0 ] lazy-seq '(1 swap /) map len");
+    try expectErr(error.TooDeep, "0 '1+ iterate to s 0 2000 for _ => s '1+ map to s end s first");
+    // one that needs itself, and a quotation that leaves two values
+    try expectErr(error.Failed, "nil <box> to b '( b @ first 1 add ) lazy-seq b ! b @ first");
+    try expectErr(error.Failed, "0 '1+ iterate '(1 2) map first");
+    for ([_][]const u8{
+        ": f ( -- [num] ) '( \"a\" ) lazy-seq ;",
+        ": f ( -- [num] ) '( [ \"a\" ] ) lazy-seq ;",
+        ": f ( -- [str] ) 0 '1+ iterate ;",
+        ": f ( -- [num] ) 5 lazy-seq ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+}
+
+test "lazy sequences in structs, tasks, threads and compiled words" {
+    try expectOut("#S{(0 1)} ", "struct S  xs LazySeq ; #S{ 0 '1+ iterate 2 take } .");
+    // a `yield` in one does nothing: what asked for the item is waiting
+    try expectOut("(0 2 4) 1 ", "'( 0 '1+ iterate '(yield 2 *) map 3 take . ) spawn '( 1 . ) spawn run-tasks");
+    // one that is worked out can be sent; a new thread can have one that is not
+    try expectOut("(0 1 2) (0 1 2 3) ", "self to me 0 '1+ iterate to n '( parent 0 '1+ iterate 3 take dup len drop send parent n 4 take dup len drop send ) thread to t receive . receive . t wait");
+    try expectOut("(1 1 1) ", "1 repeat 3 take dup len drop to s '( parent s send ) thread to t receive . t wait");
+    try sameCompiled(
+        \\: total ( [num] -- num ) v => 0 to s 0 v length for i => s v i get + to s end s ;
+        \\: more ( [num] -- [num] ) '(1 +) map ;
+        \\: big ( [num] num -- [num] ) n => '(n >) filter ;
+        \\[ 1 2 3 ] total . 0 '1+ iterate 50 take total . [ 4 5 ] more . 0 '1+ iterate more 3 take .
+        \\[ 1 9 ] 5 big . 0 '1+ iterate 5 big 3 take . 300 iota more total . 300 iota lazy-seq more total .
+        \\: ones ( num -- num ) n => 1 repeat n take 0 '+ fold ; 200 ones . 0 '1+ iterate 5 take 0 '+ fold .
+    );
+}
+
+test "going through a long lazy sequence keeps none of it" {
+    var heap: root.Heap = .{};
+    defer heap.deinit();
+    var aw: Io.Writer.Allocating = .init(testing.allocator);
+    defer aw.deinit();
+    var vm = try root.Vm.init(heap.allocator(), &aw.writer);
+    vm.heap = &heap;
+    try root.loadPrelude(&vm);
+    // in use after the first and the last of these: 48 bytes an item, were they kept
+    try evalWhole(&vm, "0 <box> constant one 0 <box> constant two : look ( num -- ) i => i 1000 = if gc mem one ! end i 200000 = if gc mem two ! end ; " ++
+        ": f ( -- num ) 0 '1+ iterate '(dup look 200000 >) filter first ; f . two @ one @ - 1000000 < . " ++
+        "0 '1+ iterate '(dup look) map 200002 skip first . two @ one @ - 1000000 < .");
+    try testing.expectEqualStrings("200001 true 200002 true ", aw.written());
 }

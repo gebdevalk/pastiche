@@ -46,6 +46,8 @@ const names: std.StaticStringMap(Kind) = .initComptime(.{
     .{ "ok", .ok },         .{ "error", .@"error" }, .{ "Vec", .vec },
     // a stack or a queue is a vector, named for how it is used
     .{ "Stack", .vec },     .{ "Queue", .vec },
+    // and these are told apart from `Vec`, `Map` and `Set` only while running
+    .{ "List", .vec },      .{ "LazySeq", .vec },         .{ "SortedMap", .map }, .{ "SortedSet", .set },
     .{ "Map", .map },       .{ "Set", .set },       .{ "Box", .box },       .{ "Quot", .quot },
     .{ "Array", .array },   .{ "Buffer", .buffer }, .{ "i8", .num },        .{ "i16", .num },
     .{ "i32", .num },       .{ "i64", .num },       .{ "u4", .num },        .{ "u7", .num },

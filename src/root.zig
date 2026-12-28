@@ -26,6 +26,7 @@ pub fn loadPrelude(v: *Vm) !void {
         return e;
     };
     @import("jit.zig").mark(v);
+    try @import("lazy.zig").mark(v);
     try v.enterHome();
     if (coverage.enabled) coverage.seal();
 }
@@ -87,6 +88,8 @@ test {
     _ = @import("rational.zig");
     _ = @import("pvec.zig");
     _ = @import("pmap.zig");
+    _ = @import("plist.zig");
+    _ = @import("ptree.zig");
     _ = @import("table.zig");
     _ = @import("heap.zig");
     _ = @import("system.zig");
