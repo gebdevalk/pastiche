@@ -26,7 +26,7 @@
 </head>
 <body>
 <nav class="docs"><a href="../README.html">pastiche</a> · <a href="../docs/tutorial.html">tutorial</a> · <a href="../docs/reference.html" aria-current="page">reference</a> · <a href="../docs/projects.html">projects</a> · <a href="../docs/threads.html">threads</a> · <a href="../docs/words.html">words</a> · <a href="../editor/vscode-pastiche/README.html">editor</a> · <a href="../docs/zig-vs-pstc.html">internals</a></nav>
-<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 09:20</p>
+<p class="stamp">Pastiche language reference &middot; rendered 2026-12-28 09:29</p>
 <h1 id="pastiche-language-reference">Pastiche language reference</h1>
 <p>Pastiche is a stack language: words take their inputs from a stack
 and leave their results there. <code>3 4 + .</code> prints
@@ -686,9 +686,11 @@ and every caller is checked against it:</p>
 </table>
 <p>A comment with other words in it, or with a letter only on the output
 side, stays a comment. Then only the numbers of values are compared,
-with a warning when they differ. Not yet checked: what a box or map
-holds unless a signature says it, so such a value is accepted wherever
-it goes, and code at the prompt or at the top of a file.</p>
+with a warning when they differ. Not yet checked: what a box holds
+unless a signature says it, a vector, set or map of mixed things or one
+said to be just <code>Vec</code>, <code>Set</code> or <code>Map</code>,
+so such a value is accepted wherever it goes, and code at the prompt or
+at the top of a file.</p>
 <h2 id="machine-code">Machine code</h2>
 <p>On x86-64 Linux, a word that only computes with whole numbers,
 decimals, ratios, flags, strings, vectors, maps, structs and unions is

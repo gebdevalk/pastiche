@@ -53,6 +53,8 @@ const Item = struct {
     order: []const Value = &.{},
     /// what every item of a vector is, when that is known
     elem: ?Kind = null,
+    /// of a map whose values are `elem`: the kind of its keys
+    key: ?Kind = null,
     /// what a signature said it is
     decl: ?*const T = null,
 };
@@ -396,7 +398,17 @@ const Checker = struct {
             },
             .map => |kv| {
                 try c.need(x.ty, .map);
-                if (x.decl) |d| if (d.* == .map) for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
+                if (x.decl) |d| if (d.* == .map) {
+                    for (d.map, kv) |have, want| try c.accept(try c.itemOf(have), want, b);
+                    return;
+                };
+                // one written out may go on to hold other things, so it does not say what a
+                // letter stands for
+                for ([_]?Kind{ x.key, x.elem }, kv) |have, want| {
+                    const k = have orelse continue;
+                    if (want.* == .variable and b[want.variable - 'a'] == null) continue;
+                    try c.accept(try c.item(k), want, b);
+                }
             },
             .quot => |s| {
                 try c.need(x.ty, .quot);
@@ -412,6 +424,15 @@ const Checker = struct {
                 };
             },
         }
+    }
+
+    /// The kind that every `by`th of `given` has, from `from` on; null if they differ.
+    fn allOf(c: *Checker, given: []const Item, from: usize, by: usize) ?Kind {
+        if (from >= given.len) return null;
+        const k = c.kindOf(given[from].ty);
+        var i = from + by;
+        while (i < given.len) : (i += by) if (c.kindOf(given[i].ty) != k) return null;
+        return k;
     }
 
     /// May `x` be put in a collection whose signature says it holds `t`? A letter is the
@@ -841,6 +862,8 @@ const Checker = struct {
         for (x.stack.items, y.stack.items) |*p, q| {
             const same = c.find(p.ty) == c.find(q.ty);
             if (p.elem != q.elem) p.elem = null;
+            if (p.key != q.key) p.key = null;
+            if (p.lit != q.lit) p.lit = null;
             if (same and sameQuot(p.*, q)) continue;
             const kp = kindIn(bound[0], p.ty);
             const kq = kindIn(bound[1], q.ty);
@@ -849,6 +872,7 @@ const Checker = struct {
                 .ty = if (same) p.ty else try c.fresh(if (kp == kq) kp else null),
                 .quot = if (sameQuot(p.*, q)) p.quot else null,
                 .elem = p.elem,
+                .key = p.key,
                 .decl = if (same) p.decl else null,
             };
         }
@@ -917,12 +941,15 @@ const Checker = struct {
         const n = @min(before.len, after.len);
         for (before[0..n], after[0..n], after_kinds[0..n]) |*p, q, k| {
             if (p.elem != q.elem) p.elem = null;
+            if (p.key != q.key) p.key = null;
+            if (p.lit != q.lit) p.lit = null;
             if (p.ty == q.ty) continue;
             const same = k != null and c.kindOf(p.ty) == k;
             p.* = .{
                 .ty = if (same) p.ty else try c.fresh(null),
                 .of = if (p.of == q.of) p.of else null,
                 .elem = p.elem,
+                .key = p.key,
             };
         }
     }
@@ -1095,7 +1122,30 @@ const Checker = struct {
                 // two of a kind
                 try c.unify(a.ty, b.ty);
                 try c.among(a.ty, &.{ .str, .vec, .array, .map, .set });
-                try c.push(.{ .ty = a.ty, .elem = if (a.elem == b.elem) a.elem else null, .decl = a.decl });
+                // an empty literal is what it is joined to
+                const vec = c.kindOf(a.ty) == .vec;
+                if (vec and a.lit == 0) return c.push(b);
+                if (vec and b.lit == 0) return c.push(a);
+                // what a signature says the first holds, the two joined still hold
+                if (a.decl) |d| {
+                    switch (d.*) {
+                        .vec, .set => |e| if (try c.elemOf(b)) |x| try c.putIn(x, e),
+                        .map => |kv| {
+                            for (kv) |t| if (t.* == .variable) {
+                                _ = try c.itemOf(t);
+                            };
+                            var own = c.own;
+                            try c.accept(b, d, &own);
+                        },
+                        else => {},
+                    }
+                    return c.push(.{ .ty = a.ty, .elem = a.elem, .key = a.key, .decl = d });
+                }
+                try c.push(.{
+                    .ty = a.ty,
+                    .elem = if (a.elem == b.elem) a.elem else null,
+                    .key = if (a.key == b.key) a.key else null,
+                });
             },
             .skip => {
                 _ = try c.popKind(.num);
@@ -1123,6 +1173,11 @@ const Checker = struct {
                         }
                         out.elem = k;
                     }
+                }
+                if (op == .close_set and !c.loose) out.elem = c.allOf(given, 0, 1);
+                if (op == .close_map and !c.loose) {
+                    out.key = c.allOf(given, 0, 2);
+                    out.elem = c.allOf(given, 1, 2);
                 }
                 c.state.stack.shrinkRetainingCapacity(mark);
                 try c.push(out);

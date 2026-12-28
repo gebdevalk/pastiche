@@ -321,8 +321,9 @@ must do what it says, and every caller is checked against it:
 
 A comment with other words in it, or with a letter only on the output side, stays a comment.
 Then only the numbers of values are compared, with a warning when they differ. Not yet
-checked: what a box or map holds unless a signature says it, so such a value is accepted
-wherever it goes, and code at the prompt or at the top of a file.
+checked: what a box holds unless a signature says it, a vector, set or map of mixed things or
+one said to be just `Vec`, `Set` or `Map`, so such a value is accepted wherever it goes, and
+code at the prompt or at the top of a file.
 
 ## Machine code
 

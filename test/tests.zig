@@ -2815,3 +2815,32 @@ test "if', when' and while' take the quotations after them" {
         "'(true if' '(1))",
     }) |src| try expectErr(error.Syntax, src);
 }
+
+test "what concat and merge join is checked" {
+    for ([_][]const u8{
+        ": f ( [num] [str] -- [num] ) concat ;",
+        ": f ( [num] -- [num] ) [ \"a\" ] concat ;",
+        ": f ( -- [num] ) [ ] [ \"a\" ] concat ;",
+        ": f ( [a] -- [a] ) [ 1 ] concat ;",
+        ": f ( #{num} #{str} -- #{num} ) concat ;",
+        ": f ( #{num} -- #{num} ) #{ \"a\" } concat ;",
+        ": f ( {str num} {num str} -- {str num} ) concat ;",
+        ": f ( {str num} -- {str num} ) { 1 \"a\" } concat ;",
+        ": f ( {str num} {num str} -- {str num} ) merge ;",
+        ": f ( {str num} -- {str num} ) { 1 \"a\" } merge ;",
+        ": f ( {str num} -- {str num} ) { \"a\" \"b\" } merge ;",
+        ": f ( -- {str num} ) { 1 2 } ;",
+    }) |src| try expectErr(error.TypeMismatch, src);
+    try expectOut("[1 2] [1] [2] ", ": f ( [num] [num] -- [num] ) concat ; [ 1 ] [ 2 ] f . [ 1 ] [ ] f . [ ] [ 2 ] f .");
+    try expectOut("[1 2] [2 1] ", ": f ( [num] -- [num] ) [ ] concat [ 2 ] concat ; : g ( [num] -- [num] ) [ 2 ] swap concat ; [ 1 ] f . [ 1 ] g .");
+    try expectOut("[1 2] ", ": f ( [a] [a] -- [a] ) concat ; [ 1 ] [ 2 ] f .");
+    try expectOut("2 2 ", ": f ( {str num} -- {str num} ) { \"b\" 2 } merge ; : g ( {str num} -- {str num} ) { \"b\" 2 } concat ; { \"a\" 1 } f len . { \"a\" 1 } g len .");
+    // maps and vectors that hold different things are left alone
+    try expectOut("2 x ", ": f ( -- Map ) { :a 1 } { :b \"x \" } merge ; f len . f :b get print");
+    try expectOut("[1 \"a\"] [1 \"a\"] ", ": f ( -- Vec ) [ 1 ] [ \"a\" ] concat ; : g ( Vec -- Vec ) [ \"a\" ] concat ; f . [ 1 ] g .");
+    try expectOut("[0 0 1 1] ", ": f ( num -- [num] ) n => [ ] to v 0 n for i => v [ i i ] concat to v end v ; 2 f .");
+    // one that was empty before a loop or a branch need not be so after it
+    try expectOut("[0 1 9] ", ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v [ 9 ] concat ; 2 f .");
+    try expectOut("[0 \"a\"] ", ": f ( num -- [num] ) n => [ ] to v 0 n for i => v i add to v end v [ \"a\" ] concat ; 1 f .");
+    try expectOut("[1 \"a\"] ", ": f ( bool -- [num] ) [ ] to v if v 1 add to v end v [ \"a\" ] concat ; true f .");
+}
