@@ -1,17 +1,19 @@
 Pastiche performance
 
-Date     2026-12-26
-Branch   no-to-zig: pastiche's own compiler made faster for whole numbers, maps,
-         unions and vectors
+Date     2026-12-28
+Branch   develop: aaa481f with the hot words aligned
 Machine  AMD Ryzen 7 5700U, 16 threads, Linux
 
-The pastiche, to-zig and C columns of sections 1 and 2, all of section 3, and the
-union and Vec figures were measured at be8f024, and the pastiche figures for the two
-chain benchmarks and for mapping into a Vec again at 0cdd68d, which puts plain
-quotations into the loop of a chain.
-The other languages (Zig and Java among them) and section 4 are from 173b5f0 (branch
-gc-thread). "Before" in section 4 is 39683c1, the last commit without the new
-collector.
+The pastiche and to-zig columns of sections 1 and 2, all of section 3, and the union
+and Vec figures were measured after aligning the hot words on aaa481f, with the
+programs rewritten in the current block syntax. The C column is from be8f024. The other languages (Zig and Java among
+them) and section 4 are from 173b5f0. "Before" in section 4 is 39683c1, the last
+commit without the new collector.
+
+At aaa481f itself the interpreted integer loop and Text were up to 14% slower than at
+be8f024. The loop ran no new code: the built-in words had landed differently in the
+program, and they now start on 64-byte boundaries. Text also wrote its numbers the
+long way, through the printing of every kind of value.
 
 Times in sections 1 and 3 are milliseconds for one whole run of the program,
 startup included.
@@ -20,18 +22,18 @@ startup included.
 1. Compared with other languages (12 benchmarks)
 
   benchmark              pastiche   to-zig        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
-  Recursive fib                20       23        4        7       38      599       24      237       48      280
+  Recursive fib                21       24        4        7       38      599       24      237       48      280
   Integer loop                 43       46       36       39       67      631       66      162       65      567
   Decimal loop                 22       12        5        6       34      611        5       23       33       79
-  Ratios                       53       53       39       40       77     1077        -        -      116      884
-  Collatz                     274      210      170      100      250      845      518     3591     1079     9059
-  Mandelbrot                   33       14        8        7       37      600        8      145       36      245
+  Ratios                       54       54       39       40       77     1077        -        -      116      884
+  Collatz                     276      212      170      100      250      845      518     3591     1079     9059
+  Mandelbrot                   33       15        8        7       37      600        8      145       36      245
   Array: map, filter, sum      10        9        1        1       43      661       34      154      120      131
   Decimal vector chain         34       15        8        8       39      806        9      111       41      542
-  Sieve with a buffer          40       33       20       21       54      653       23      343       58      478
-  Structs                      12        9        1        1       38      683        4      251       35      337
-  Maps                         13       13        3        6       50      762        6       18       37       72
-  Text                         50       40       51       39       53      709       40      234       50       73
+  Sieve with a buffer          40       34       20       21       54      653       23      343       58      478
+  Structs                      13       10        1        1       38      683        4      251       35      337
+  Maps                         14       14        3        6       50      762        6       18       37       72
+  Text                         49       41       51       39       53      709       40      234       50       73
 
   pastiche  zig build -Doptimize=ReleaseFast, compiled by its own x86 compiler
   to-zig    the same program with its word translated by to-zig:, the library
@@ -54,23 +56,23 @@ startup included.
   compiler does the first two as well: a chain is one loop, and such a map a hash
   table.
 
-  Before this branch pastiche took 1100 ms for Collatz, 268 for Maps and 60 for the
-  sieve.
+  Before the no-to-zig work pastiche took 1100 ms for Collatz, 268 for Maps and
+  60 for the sieve.
 
   Unions are not among the 12. A word that makes 2,000,000 small unions and takes
-  each apart with match took 464 ms before this branch and takes 115 now; to-zig
-  takes 319 and Java 53.
+  each apart with match took 464 ms before the no-to-zig work and takes 114 now;
+  to-zig takes 328 and Java 53.
 
-  Nor are vectors kept as values. Before this branch and now, in ms:
+  Nor are vectors kept as values. Before the no-to-zig work and now, in ms:
     build a Vec of 1000 numbers and add it up, 1000 times       143 ->  39
-    map 100 numbers to a named Vec, 100,000 times              2531 -> 172
-    make, transpose and add up 500 notes, 1000 times            405 -> 223
-    use a Vec as a queue, 1,000,000 times                       260 -> 124
-    use a Vec as a stack, 300,000 times                         171 -> 140
+    map 100 numbers to a named Vec, 100,000 times              2531 -> 168
+    make, transpose and add up 500 notes, 1000 times            405 -> 216
+    use a Vec as a queue, 1,000,000 times                       260 -> 120
+    use a Vec as a stack, 300,000 times                         171 -> 139
 
   to-zig: differs from the pastiche column in two programs: the integer loop is
   written as a word there (pastiche's is a top-level loop on a box), and fib has
-  a signature and uses if/else.
+  a signature and uses if.
 
 
 2. Warmed up (the same 12 programs)
@@ -81,18 +83,18 @@ repeated up to 20 times in one process (fewer once 25 s have passed, and 12 for
 pastiche's Collatz, 20 otherwise) and the best run is shown, timed from inside.
 
   benchmark              pastiche   to-zig        C      Zig     Java  Clojure   LuaJIT      Lua     Node   Python
-  Recursive fib                12       15      3.3      6.1       10       11       22      236       20      266
-  Integer loop                 35       38       35       38       37       39       65      160       37      558
+  Recursive fib                13       15      3.3      6.1       10       11       22      236       20      266
+  Integer loop                 35       37       35       38       37       39       65      160       37      558
   Decimal loop                 14      4.2      4.2      4.2      4.2      4.2      4.2       21      4.2       69
   Ratios                       45       45       38       38       38      205        -        -       91      869
-  Collatz                     266      201      169       99      217      231      521     3601     1051     9052
+  Collatz                     267      207      169       99      217      231      521     3601     1051     9052
   Mandelbrot                   24      6.1      6.0      6.0      6.2      6.2      6.7      143      6.0      235
-  Array: map, filter, sum     2.2      0.8      0.6      0.1      0.8      4.8       31      137       76      118
-  Decimal vector chain         26      6.9      6.9      6.9      7.0      100      6.9      110      6.9      532
+  Array: map, filter, sum     2.3      0.8      0.6      0.1      0.8      4.8       31      137       76      118
+  Decimal vector chain         26      7.0      6.9      6.9      7.0      100      6.9      110      6.9      532
   Sieve with a buffer          32       25       17       18       20       24       20      337       21      464
   Structs                     4.6      1.4      0.2      0.0      0.5      1.2      2.8      247      1.8      325
-  Maps                        5.4      5.8      1.4      3.9      5.3       72      4.1       17      6.8       65
-  Text                         27       29       50       39      3.2       41       39      236       12       60
+  Maps                        5.6      5.9      1.4      3.9      5.3       72      4.1       17      6.8       65
+  Text                         27       28       50       39      3.2       41       39      236       12       60
 
   In Zig's column, 0.0 and 0.1 ms mean the compiler worked most of the loop out
   in advance, so those two are not measurements of the work. C's 0.2 ms for
@@ -106,12 +108,12 @@ pastiche's Collatz, 20 otherwise) and the best run is shown, timed from inside.
 3. Interpreter, compiler and to-zig: (6 benchmarks, ReleaseSafe build)
 
   benchmark        interpreted  compiler  as Zig  first build
-  integer loop             222        18      18         2370
-  recursion (fib)          104        12      12          101
-  decimal loop             152        24      14          104
-  map lookups              139        85      67          130
-  map updates               88        65      65          131
-  string building           61        46      39          121
+  integer loop             226        17      17         2354
+  recursion (fib)           97        12      11           96
+  decimal loop             143        24      14          104
+  map lookups              134        85      67          126
+  map updates               83        64      60          134
+  string building           60        46      39          122
 
   interpreted   PASTICHE_JIT=0
   compiler      the x86 compiler (src/jit.zig), the default

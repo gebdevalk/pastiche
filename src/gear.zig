@@ -1916,7 +1916,7 @@ fn hField(ctx: *anyopaque, x: *const rt.Val, n: u32, of: u32, out: *rt.Val) call
     out.* = valOf(v.record.values[n]);
     return 0;
 }
-fn hConcat(ctx: *anyopaque, x: *const Slot, y: *const Slot, out: *Slot) callconv(.c) u32 {
+fn hConcat(ctx: *anyopaque, x: *const Slot, y: *const Slot, out: *Slot) align(64) callconv(.c) u32 {
     const r = strings.concat(making(ctx), rt.text(x.*), rt.text(y.*)) catch return Ctx.of(ctx).stop(error.OutOfMemory);
     out.* = rt.str(r);
     return 0;
@@ -1926,7 +1926,7 @@ fn hUpper(ctx: *anyopaque, x: *const Slot, out: *Slot) callconv(.c) u32 {
     out.* = rt.str(r);
     return 0;
 }
-fn hToStr(ctx: *anyopaque, x: i64, out: *Slot) callconv(.c) u32 {
+fn hToStr(ctx: *anyopaque, x: i64, out: *Slot) align(64) callconv(.c) u32 {
     const r = strings.of(making(ctx), .{ .int = x }) catch return Ctx.of(ctx).stop(error.OutOfMemory);
     out.* = rt.str(r);
     return 0;
