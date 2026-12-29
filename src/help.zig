@@ -196,6 +196,7 @@ const kernel = [_]Entry{
     .{ "match", "( union -- ... )  `match | :a ? ... | :b x ? ... | _ ... end`: run the arm for the variant" },
     .{ "variant", "( x of -- union )  what a `Name.variant` word runs" },
     .{ "pure", "( -- )  check that the word just defined has no effect" },
+    .{ "tostackspeak", "( -- )  `tostackspeak name` writes a word that uses locals in stack words only" },
     .{ "see", "( -- )  `see name` shows the source of a word, `see Name` of a type" },
     .{ "edit", "( -- )  `edit name` opens it in $VISUAL or $EDITOR and loads what you save" },
     .{ "save", "( -- )  `save \"file\"` writes what has been defined to a file" },

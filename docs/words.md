@@ -252,6 +252,7 @@ Written by `docs/gen-words.py` from what `help` says.
 | `to-zig!:` | `( -- )` | `to-zig!: name` is `to-zig:` for a word it would leave be as too slow |
 | `to-zig:` | `( -- )` | `to-zig: name` translates a word to Zig and runs it as that (a trial) |
 | `top-index` | `( coll -- i )` | the index of the item `pop` would take: the last, or the first of a list |
+| `tostackspeak` | `( -- )` | `tostackspeak name` writes a word that uses locals in stack words only |
 | `trim` | `( str -- str )` | without blanks at either end |
 | `true` | `( -- ? )` | truth |
 | `try` | `( x -- x )` | in a definition: if x is an error, leave the word with it |

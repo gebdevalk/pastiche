@@ -737,6 +737,16 @@ something it imports changes. It is built with Zig 0.16.0's safety checks on.
 that source in `$VISUAL` or `$EDITOR` (else `vi`) and loads what you save; a new name starts
 from a template. With VS Code, use `EDITOR="code --wait"`.
 
+`'name .` prints just the body of your word `name`. Any other quotation prints as `'(...)`.
+
+`tostackspeak name` prints a word that uses locals again in stack words only:
+
+    : h ( num num -- num )  a b => a a * b b * + ;
+    tostackspeak h          \ : h  ( num num -- num )  dup * swap dup * + ;
+
+It works on a straight line of words: no `if`, loops, `match`, `try` or quotations. It does not
+change the word. With many values in play the result can be long and hard to read.
+
     edit area          \ change the word, save, quit
     edit               \ the last one again
 

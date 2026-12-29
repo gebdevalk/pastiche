@@ -3098,3 +3098,20 @@ test "a collection seen to hold more than one kind is refused where a signature 
     }) |src| try expectErr(error.TypeMismatch, src);
     try expectOut("[1 \"a\"] [1 \"a\"] [1 2.5] ", ": f ( -- [any] ) [ 1 \"a\" ] ; f . [ 1 \"a\" ] . : g ( -- [num] ) [ 1 2.5 ] ; g .");
 }
+
+test "tostackspeak writes a word with locals in stack words" {
+    const locals = ": h ( num num -- num )  a b => a a * b b * + ;";
+    try expectOut(": h  ( num num -- num )  dup * swap dup * + ;\n", locals ++ " tostackspeak h");
+    try expectOut(": s  swap ;\n", ": s a b => b a ; tostackspeak s");
+    try expectOut(": t  ( num -- num num )  dup 1 + tuck * swap ;\n", ": t ( num -- num num )  to n n 1 + to m n m * m ; tostackspeak t");
+    // what it writes does what the word did
+    try expectOut("44 44 ", ": q ( num num num num -- num )  a b c x => a x * x * b x * + c + ; 3 4 5 3 q . " ++
+        ": q2  3 pick over * over * 3 pick rot * + swap rot drop rot drop + ; 3 4 5 3 q2 .");
+    try expectErr(error.Failed, ": f a => a 0 > if a | 0 end ; tostackspeak f");
+}
+
+test "printing 'name shows the body of the word" {
+    try expectOut("a b => a a * b b * + ", ": h ( num num -- num )  a b => a a * b b * + ; 'h .");
+    try expectOut("dup * ", ": sq dup * ; 'sq .");
+    try expectOut("'(...) ", "'(dup *) .");
+}

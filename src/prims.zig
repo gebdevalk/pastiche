@@ -146,6 +146,7 @@ const immediates = [_]Entry{
     .{ "struct", structP },
     .{ "union", unionP },
     .{ "see", edit.see },
+    .{ "tostackspeak", @import("stackspeak.zig").toStackSpeak },
     .{ "edit", edit.edit },
     .{ "save", edit.save },
     .{ "try", tryP },
@@ -981,15 +982,38 @@ fn loadP(vm: *Vm) Error!void {
 // ---------------------------------------------------------------- output --
 
 fn dot(vm: *Vm) Error!void {
-    const v = try vm.pop();
-    try lazy.show(vm, v);
-    try vm_mod.writeValue(vm.out, v, false);
+    try print(vm);
     try vm.out.writeByte(' ');
 }
 fn print(vm: *Vm) Error!void {
     const v = try vm.pop();
     try lazy.show(vm, v);
+    if (bodyOf(v)) |body| return vm.out.writeAll(body);
     try vm_mod.writeValue(vm.out, v, false);
+}
+/// What `'name .` shows: the body of the definition `name`, as it was written. Null for any
+/// other value, and for a word with no source.
+fn bodyOf(v: Value) ?[]const u8 {
+    if (v != .quot or v.quot.curried.len != 0) return null;
+    const ops = v.quot.code.ops;
+    if (ops.len != 1 or ops[0] != .call) return null;
+    const source = ops[0].call.source;
+    // after `: name` and its signature, up to the last `;`
+    const name = std.mem.indexOf(u8, source, ops[0].call.name) orelse return null;
+    var rest = std.mem.trimStart(u8, source[name + ops[0].call.name.len ..], " \t\r\n");
+    if (std.mem.startsWith(u8, rest, "( ")) {
+        var deep: usize = 0;
+        for (rest, 0..) |c, i| {
+            if (c == '(') deep += 1;
+            if (c == ')') deep -= 1;
+            if (deep == 0) {
+                rest = rest[i + 1 ..];
+                break;
+            }
+        }
+    }
+    const end = std.mem.lastIndexOfScalar(u8, rest, ';') orelse return null;
+    return std.mem.trim(u8, rest[0..end], " \t\r\n");
 }
 fn cr(vm: *Vm) Error!void {
     try vm.out.writeByte('\n');

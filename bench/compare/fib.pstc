@@ -1,0 +1,2 @@
+: fib ( num -- num )  dup 2 < not if dup 1- fib swap 2 - fib + end ;
+40 fib .
